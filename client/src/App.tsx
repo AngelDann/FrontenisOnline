@@ -22,7 +22,7 @@ import { SoloSetupModal } from './components/SoloSetupModal';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { FrontenisScene } from './game/FrontenisScene';
 import { gamepadManager, type GamepadInfo } from './game/GamepadManager';
-import { InputController } from './game/InputController';
+import { InputController, type FirstPersonLookState, type ServeChargeState } from './game/InputController';
 import { getSocket, type TypedSocket } from './lib/network';
 import { soundEngine } from './lib/soundEngine';
 import {
@@ -102,6 +102,18 @@ export default function App() {
 
   const [matchState, setMatchState] = useState<MatchState | null>(null);
   const [effectActiveUI, setEffectActiveUI] = useState(false);
+  const [localAimXUI, setLocalAimXUI] = useState(0);
+  const [serveChargeUI, setServeChargeUI] = useState<ServeChargeState>({
+    charging: false,
+    power: 0.15,
+    side: 'forehand',
+  });
+  const [fpLookUI, setFpLookUI] = useState<FirstPersonLookState>({
+    yaw: 0,
+    pitch: 0.06,
+    pointerLocked: false,
+    lookingBack: false,
+  });
   const [lastSoloConfig, setLastSoloConfig] = useState<MatchConfig>({
     mode: '1v1',
     ruleSet: 'olimpico',
@@ -173,6 +185,7 @@ export default function App() {
     inputRef.current?.setScheme(settings.controlScheme);
     inputRef.current?.setSensitivity(settings.mouseSensitivity);
     inputRef.current?.setDeadzone(settings.gamepadDeadzone);
+    inputRef.current?.setCameraMode(settings.cameraMode);
     vibrationRef.current = settings.gamepadVibration;
     sceneRef.current?.setCameraMode(settings.cameraMode);
     saveSettings(settings);
@@ -249,7 +262,13 @@ export default function App() {
     const onMatchSfx = (ev: Parameters<typeof soundEngine.play>[0]) => {
       soundEngine.play(ev);
       const kind = typeof ev === 'string' ? ev : ev.kind;
-      if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
+      if (kind === 'hit_smash') {
+        gamepadManager.rumble(0.85, 130, vibrationRef.current);
+      } else if (kind === 'hit_perfect') {
+        gamepadManager.rumble(0.55, 80, vibrationRef.current);
+      } else if (kind === 'hit_weak') {
+        gamepadManager.rumble(0.18, 40, vibrationRef.current);
+      } else if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
         gamepadManager.rumble(kind === 'hit_effect' ? 0.48 : 0.34, 65, vibrationRef.current);
       } else if (kind === 'chapa') {
         gamepadManager.rumble(0.75, 160, vibrationRef.current);
@@ -310,6 +329,11 @@ export default function App() {
       settings.mouseSensitivity,
       settings.gamepadDeadzone,
     );
+    inputCtrl.setCameraMode(settings.cameraMode);
+    inputCtrl.setAimResolvers({
+      screenToAim: (ndcX, ndcY) => scene.projectScreenToFrontisAim(ndcX, ndcY),
+      centerToAim: () => scene.projectCameraCenterToFrontisAim(),
+    });
     inputCtrl.setActionCallbacks({
       onToggleCamera: () => {
         soundEngine.playUiClick();
@@ -346,8 +370,21 @@ export default function App() {
         return;
       }
 
-      const sampled = inputCtrl.sample();
       const pid = profileRef.current.id;
+      const activeState =
+        curScreen === 'playing_online'
+          ? onlineStateRef.current
+          : localEngineRef.current?.state ?? null;
+      const canChargeServe = Boolean(
+        activeState &&
+          activeState.phase === 'serve_ready' &&
+          activeState.serverPlayerId === pid,
+      );
+      inputCtrl.setServeContext(canChargeServe);
+
+      const sampled = inputCtrl.sample(dt);
+      const fpLook = inputCtrl.getFirstPersonLook();
+      const serveCharge = inputCtrl.getServeChargeState();
 
       if (curScreen === 'playing_local' || curScreen === 'playing_tutorial') {
         const engine = localEngineRef.current;
@@ -427,13 +464,16 @@ export default function App() {
           scene.setTutorialTarget(null);
         }
 
-        scene.syncAndRender(snap, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt);
+        scene.syncAndRender(snap, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt, fpLook);
 
         uiThrottle += dt;
-        if (uiThrottle >= 0.06) {
+        if (uiThrottle >= 0.04) {
           uiThrottle = 0;
           setMatchState(engine.getSnapshot());
           setEffectActiveUI(sampled.effectHeld);
+          setLocalAimXUI(sampled.aimX);
+          setServeChargeUI(serveCharge);
+          setFpLookUI(fpLook);
         }
       } else if (curScreen === 'playing_online') {
         const sock = socketRef.current;
@@ -445,9 +485,9 @@ export default function App() {
 
         const state = onlineStateRef.current;
         if (state) {
-          scene.syncAndRender(state, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt);
+          scene.syncAndRender(state, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt, fpLook);
           uiThrottle += dt;
-          if (uiThrottle >= 0.06) {
+          if (uiThrottle >= 0.04) {
             uiThrottle = 0;
             setMatchState({
               ...state,
@@ -457,6 +497,9 @@ export default function App() {
               ball: { ...state.ball },
             });
             setEffectActiveUI(sampled.effectHeld);
+            setLocalAimXUI(sampled.aimX);
+            setServeChargeUI(serveCharge);
+            setFpLookUI(fpLook);
           }
         } else {
           scene.renderIdleBackground(dt);
@@ -687,6 +730,9 @@ export default function App() {
             isOnline={screen === 'playing_online'}
             pingMs={pingMs}
             effectActive={effectActiveUI}
+            localAimX={localAimXUI}
+            serveChargeState={serveChargeUI}
+            fpLook={fpLookUI}
             onToggleCamera={() => {
               soundEngine.playUiClick();
               setSettings((s) => ({
@@ -694,6 +740,7 @@ export default function App() {
                 cameraMode: s.cameraMode === 'first-person' ? 'third-person' : 'first-person',
               }));
             }}
+            onTogglePointerLock={() => inputRef.current?.togglePointerLock()}
             onToggleMusic={() => {
               soundEngine.unlock();
               setSettings((s) => ({
@@ -705,7 +752,7 @@ export default function App() {
             onToggleMute={() => setSettings((s) => ({ ...s, muted: !s.muted }))}
             onOpenSettings={() => setShowSettingsModal(true)}
             onExit={handleExitToMenu}
-            onQuickShot={(type) => inputRef.current?.triggerShot(type)}
+            onQuickShot={(type, side) => inputRef.current?.triggerShot(type, side)}
           />
         )}
 

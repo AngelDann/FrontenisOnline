@@ -147,8 +147,12 @@ export class FirstPersonRacket {
     const bobX = speed > 0.35 ? Math.sin(this.bobPhase) * 0.016 : 0;
     const bobY = speed > 0.35 ? Math.abs(Math.cos(this.bobPhase)) * 0.02 : 0;
 
-    // Brillo cian reactivo al Efecto +
-    if (effectActive) {
+    // Brillo reactivo al Efecto + o al Remate
+    if (player.swingTimer > 0 && player.lastSwingQuality === 'remate') {
+      this.frameMat.color.set('#fb7185');
+      this.stringsMat.color.set('#facc15');
+      this.stringsMat.opacity = 0.7;
+    } else if (effectActive) {
       this.frameMat.color.set('#67e8f9');
       this.stringsMat.color.set('#67e8f9');
       this.stringsMat.opacity = 0.56;
@@ -161,19 +165,60 @@ export class FirstPersonRacket {
     if (player.swingTimer > 0) {
       const p = 1 - player.swingTimer / 0.28;
       const arc = Math.sin(p * Math.PI);
-      const sideSign = player.swingSide === 'forehand' ? 1 : -1;
+      const isBackhand = player.swingSide === 'backhand';
       const isAlta = player.swingType === 'alta';
+      const isSmash = player.lastSwingQuality === 'remate';
 
-      this.root.position.set(
-        this.restPos.x - sideSign * arc * 0.24 + bobX,
-        this.restPos.y + arc * (isAlta ? 0.24 : 0.09) + bobY,
-        this.restPos.z - arc * 0.14,
-      );
-      this.pivot.rotation.set(
-        this.restRot.x - arc * (isAlta ? 1.15 : 0.72),
-        this.restRot.y + sideSign * arc * 1.15,
-        this.restRot.z + sideSign * arc * 0.65,
-      );
+      if (isSmash) {
+        // Remate explosivo desde arriba hacia abajo
+        this.root.position.set(
+          this.restPos.x - (isBackhand ? 0.36 : 0.08) * arc + bobX,
+          this.restPos.y + 0.34 - p * 0.32 + bobY,
+          this.restPos.z - arc * 0.22,
+        );
+        this.pivot.rotation.set(
+          this.restRot.x - 1.35 + p * 1.9,
+          this.restRot.y + (isBackhand ? -0.95 : 0.95) * arc,
+          this.restRot.z + (isBackhand ? -0.55 : 0.55) * arc,
+        );
+      } else if (isBackhand) {
+        // Revés: la raqueta cruza al lado izquierdo y barre hacia la derecha
+        this.root.position.set(
+          this.restPos.x - 0.52 + p * 0.42 + bobX,
+          this.restPos.y + arc * (isAlta ? 0.22 : 0.08) + bobY,
+          this.restPos.z - arc * 0.16,
+        );
+        this.pivot.rotation.set(
+          this.restRot.x - arc * (isAlta ? 1.1 : 0.68),
+          this.restRot.y + 1.25 - p * 2.15,
+          this.restRot.z - 0.85 + p * 1.45,
+        );
+      } else {
+        // Derecha: se abre a la derecha y cruza hacia la izquierda
+        this.root.position.set(
+          this.restPos.x + 0.14 - p * 0.38 + bobX,
+          this.restPos.y + arc * (isAlta ? 0.24 : 0.09) + bobY,
+          this.restPos.z - arc * 0.14,
+        );
+        this.pivot.rotation.set(
+          this.restRot.x - arc * (isAlta ? 1.15 : 0.72),
+          this.restRot.y - 0.7 + p * 1.95,
+          this.restRot.z + 0.55 - p * 1.25,
+        );
+      }
+    } else if (player.serveCharging) {
+      // Preparación cargando el saque
+      const chargeSide = player.swingSide === 'backhand' ? -1 : 1;
+      const lerp = Math.min(1, dt * 12);
+      const targetX = this.restPos.x + chargeSide * 0.14 + (chargeSide < 0 ? -0.28 : 0);
+      const targetY = this.restPos.y + 0.1;
+      const targetZ = this.restPos.z + 0.16;
+      this.root.position.x += (targetX - this.root.position.x) * lerp;
+      this.root.position.y += (targetY - this.root.position.y) * lerp;
+      this.root.position.z += (targetZ - this.root.position.z) * lerp;
+      this.pivot.rotation.x += (this.restRot.x + 0.45 - this.pivot.rotation.x) * lerp;
+      this.pivot.rotation.y += (this.restRot.y - chargeSide * 0.85 - this.pivot.rotation.y) * lerp;
+      this.pivot.rotation.z += (this.restRot.z + chargeSide * 0.4 - this.pivot.rotation.z) * lerp;
     } else {
       const targetX = this.restPos.x + bobX;
       const targetY = this.restPos.y + bobY + (effectActive ? 0.03 : 0);

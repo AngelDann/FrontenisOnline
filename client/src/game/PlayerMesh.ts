@@ -259,15 +259,34 @@ export class PlayerMesh {
       this.bodyGroup.position.y *= 0.82;
     }
 
-    // Animación de swing de raqueta (derecha / revés / globo)
+    // Animación de swing de raqueta (derecha / revés / globo / remate / carga de saque)
     if (player.swingTimer > 0) {
       const p = 1 - player.swingTimer / 0.28;
       const arc = Math.sin(p * Math.PI);
-      const sideSign = player.swingSide === 'forehand' ? 1 : -1;
-      this.rightArm.rotation.x = -0.5 - arc * (player.swingType === 'alta' ? 1.85 : 1.15);
-      this.rightArm.rotation.z = sideSign * (0.2 + arc * 0.85);
-      this.racketGlow.opacity = 0.34 + arc * 0.46;
-      this.racketGlow.color.set(player.effectActive ? '#67e8f9' : '#d9ff3f');
+      const isBackhand = player.swingSide === 'backhand';
+      const isSmash = player.lastSwingQuality === 'remate';
+      if (isSmash) {
+        this.rightArm.rotation.x = -2.45 + p * 2.15;
+        this.rightArm.rotation.z = isBackhand ? -0.55 : 0.45;
+        this.racketGlow.opacity = 0.85;
+        this.racketGlow.color.set('#facc15');
+      } else if (isBackhand) {
+        this.rightArm.rotation.x = -0.65 - arc * (player.swingType === 'alta' ? 1.55 : 0.95);
+        this.rightArm.rotation.z = -0.85 + p * 1.45;
+        this.racketGlow.opacity = 0.4 + arc * 0.48;
+        this.racketGlow.color.set(player.effectActive ? '#67e8f9' : '#38bdf8');
+      } else {
+        this.rightArm.rotation.x = -0.5 - arc * (player.swingType === 'alta' ? 1.85 : 1.15);
+        this.rightArm.rotation.z = 0.75 - p * 1.35;
+        this.racketGlow.opacity = 0.34 + arc * 0.46;
+        this.racketGlow.color.set(player.effectActive ? '#67e8f9' : '#d9ff3f');
+      }
+    } else if (player.serveCharging) {
+      const isBackhand = player.swingSide === 'backhand';
+      this.rightArm.rotation.x = 0.55;
+      this.rightArm.rotation.z = isBackhand ? -0.75 : 0.7;
+      this.racketGlow.opacity = 0.62;
+      this.racketGlow.color.set('#facc15');
     } else {
       this.rightArm.rotation.x = -0.22;
       this.rightArm.rotation.z = 0.14;

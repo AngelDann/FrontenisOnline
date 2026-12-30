@@ -4,9 +4,57 @@ export type GameMode = '1v1' | '2v2';
 export type RuleSet = 'olimpico' | 'preolimpico';
 export type MatchFormat = 'quick7' | 'set15' | 'official_bo3';
 export type ShotType = 'rasante' | 'alta';
+export type SwingSide = 'forehand' | 'backhand';
+export type ShotQuality = 'malo' | 'regular' | 'bueno' | 'perfecto' | 'remate';
 export type BotDifficulty = 'facil' | 'medio' | 'dificil';
 export type ControlScheme = 'mouse-keyboard' | 'keyboard-only' | 'gamepad';
 export type CameraMode = 'third-person' | 'first-person';
+
+export interface ShotQualityMeta {
+  label: string;
+  short: string;
+  color: string;
+  trailColor: string;
+  glowColor: string;
+}
+
+export const SHOT_QUALITY_META: Record<ShotQuality, ShotQualityMeta> = {
+  malo: {
+    label: 'DÉBIL',
+    short: 'Débil',
+    color: '#94a3b8',
+    trailColor: '#94a3b8',
+    glowColor: '#cbd5e1',
+  },
+  regular: {
+    label: 'REGULAR',
+    short: 'Regular',
+    color: '#fef08a',
+    trailColor: '#e2e8f0',
+    glowColor: '#fef08a',
+  },
+  bueno: {
+    label: '¡BUENO!',
+    short: 'Bueno',
+    color: '#d9ff3f',
+    trailColor: '#a3e635',
+    glowColor: '#d9ff3f',
+  },
+  perfecto: {
+    label: '¡PERFECTO!',
+    short: 'Perfecto',
+    color: '#38bdf8',
+    trailColor: '#c084fc',
+    glowColor: '#38bdf8',
+  },
+  remate: {
+    label: '¡REMATE!',
+    short: 'Remate',
+    color: '#fb7185',
+    trailColor: '#ff4500',
+    glowColor: '#facc15',
+  },
+};
 
 export type MatchPhase =
   | 'serve_ready'
@@ -46,6 +94,9 @@ export interface PlayerInput {
   aimY: number; // -1 bajo, 0 medio, +1 alto
   effectHeld: boolean;
   shotRequest: ShotType | null;
+  swingSide?: SwingSide;
+  servePower?: number; // 0..1 potencia al soltar saque
+  serveCharging?: boolean;
 }
 
 export interface PlayerState {
@@ -64,7 +115,9 @@ export interface PlayerState {
   facingZ: number;
   swingTimer: number; // > 0 mientras ejecuta animación de golpe
   swingType: ShotType;
-  swingSide: 'forehand' | 'backhand';
+  swingSide: SwingSide;
+  lastSwingQuality: ShotQuality;
+  serveCharging: boolean;
   aimX: number;
   aimY: number;
   effectActive: boolean;
@@ -88,6 +141,9 @@ export interface BallState {
   lastHitterId: string | null;
   lastShotLabel: string;
   lastShotDir: 'left' | 'center' | 'right' | 'down-left';
+  lastShotQuality: ShotQuality;
+  lastShotSide: SwingSide;
+  lastShotId: number;
   touchedSideWall: boolean;
   touchedBackWall: boolean;
 }
@@ -131,6 +187,9 @@ export type SfxKind =
   | 'hit_rasante'
   | 'hit_alta'
   | 'hit_effect'
+  | 'hit_smash'
+  | 'hit_perfect'
+  | 'hit_weak'
   | 'wall_frontis'
   | 'wall_side'
   | 'wall_back'

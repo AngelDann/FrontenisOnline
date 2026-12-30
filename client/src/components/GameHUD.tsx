@@ -1,11 +1,14 @@
 import {
   POINT_REASON_LABELS,
+  SHOT_QUALITY_META,
   type CameraMode,
   type ControlScheme,
   type MatchState,
+  type SwingSide,
   type Team,
 } from '@frontenis/shared';
-import { Eye, Music, Settings, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Compass, Eye, Lock, Music, Settings, Unlock, Video, Volume2, VolumeX, X } from 'lucide-react';
+import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
 import { AvatarBadge } from './AvatarBadge';
 
 interface GameHUDProps {
@@ -20,12 +23,26 @@ interface GameHUDProps {
   isOnline: boolean;
   pingMs: number | null;
   effectActive: boolean;
+  localAimX: number;
+  serveChargeState: ServeChargeState;
+  fpLook: FirstPersonLookState;
   onToggleCamera: () => void;
+  onTogglePointerLock: () => void;
   onToggleMusic: () => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onExit: () => void;
-  onQuickShot?: (type: 'rasante' | 'alta') => void;
+  onQuickShot?: (type: 'rasante' | 'alta', side?: SwingSide) => void;
+}
+
+function headingLabelFromYaw(yaw: number): string {
+  const deg = (yaw * 180) / Math.PI;
+  const norm = ((deg % 360) + 360) % 360;
+  // yaw 0 = frontis (-Z), +90 = izquierda (-X), 180 = rebote (+Z), 270 = derecha (+X)
+  if (norm < 45 || norm >= 315) return 'FRONTIS';
+  if (norm >= 45 && norm < 135) return 'PARED IZQ';
+  if (norm >= 135 && norm < 225) return 'REBOTE · ATRÁS';
+  return 'CONTRACANCHA';
 }
 
 export function GameHUD({
@@ -40,7 +57,11 @@ export function GameHUD({
   isOnline,
   pingMs,
   effectActive,
+  localAimX,
+  serveChargeState,
+  fpLook,
   onToggleCamera,
+  onTogglePointerLock,
   onToggleMusic,
   onToggleMute,
   onOpenSettings,
@@ -58,9 +79,8 @@ export function GameHUD({
       ? `${teamBPlayers[0].nickname.slice(0, 7)} / ${teamBPlayers[1].nickname.slice(0, 7)}`
       : teamBPlayers[0]?.nickname ?? 'Equipo B';
 
-  const isMyTurn =
-    (state.phase === 'serve_ready' && state.serverPlayerId === localPlayerId) ||
-    (state.phase === 'rally' && state.activeTeam === localTeam);
+  const isMyServe = state.phase === 'serve_ready' && state.serverPlayerId === localPlayerId;
+  const isMyTurn = isMyServe || (state.phase === 'rally' && state.activeTeam === localTeam);
 
   const reasonMeta = state.lastPointReason ? POINT_REASON_LABELS[state.lastPointReason] : null;
   const didIWinPoint = state.lastPointWinner === localTeam;
@@ -77,11 +97,28 @@ export function GameHUD({
     ? `WSS · ${pingMs !== null ? `${pingMs} MS` : '-- MS'}`
     : `LOCAL · ${state.config.botDifficulty.toUpperCase()}`;
 
+  const qualityMeta = SHOT_QUALITY_META[state.ball.lastShotQuality ?? 'bueno'];
+  const sideLabel = state.ball.lastShotSide === 'backhand' ? 'Revés' : 'Derecha';
+
+  const servePowerPct = Math.round(
+    (serveChargeState.charging ? serveChargeState.power : 0.15) * 100,
+  );
+  const serveDirLabel =
+    localAimX < -0.25 ? '← Pared' : localAimX > 0.25 ? '→ Derecha' : '↑ Centro';
+  const headingLabel = headingLabelFromYaw(fpLook.yaw);
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
-      {/* FILA SUPERIOR (fiel al estilo del video) */}
+      {/* Crosshair sutil al centro cuando la mira libre 360° está activa en 1P */}
+      {cameraMode === 'first-person' && fpLook.pointerLocked && (
+        <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
+          <div className="w-2.5 h-2.5 rounded-full border-2 border-limefront bg-white/70 shadow-[0_0_8px_rgba(217,255,63,0.9)]" />
+        </div>
+      )}
+
+      {/* FILA SUPERIOR */}
       <div className="flex items-start justify-between gap-3">
-        {/* Sup. izquierda: Logo + Velocímetro */}
+        {/* Sup. izquierda: Logo + Velocímetro + Brújula 1P */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-2 drop-shadow-md">
             <svg viewBox="0 0 32 32" className="w-7 h-7">
@@ -113,6 +150,37 @@ export function GameHUD({
               {state.rallyCount} {state.rallyCount === 1 ? 'golpe' : 'golpes'}
             </span>
           </div>
+
+          {cameraMode === 'first-person' && (
+            <div className="flex items-center gap-2 pointer-events-auto">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
+                <Compass className="w-3.5 h-3.5" />
+                <span>{headingLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onTogglePointerLock}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold transition ${
+                  fpLook.pointerLocked
+                    ? 'text-limefront border-limefront/50'
+                    : 'text-white hover:border-cyan-400/50'
+                }`}
+                title="Alternar cámara libre 360° con mouse (tecla F)"
+              >
+                {fpLook.pointerLocked ? (
+                  <>
+                    <Lock className="w-3 h-3" />
+                    <span>360° Activo · Esc</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-3 h-3" />
+                    <span>Libre 360° (F)</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Sup. centro: Marcador principal + subcápsula SETS/MODO/PING */}
@@ -247,19 +315,109 @@ export function GameHUD({
         </div>
       )}
 
-      {/* FILA INFERIOR: Cápsulas de turno / golpe + guía PC */}
+      {/* FILA INFERIOR: Barra de potencia de saque, calidad de golpe, turno y controles */}
       <div className="flex flex-col items-center gap-2">
         {/* Aviso compacto en primera persona cuando la pelota pasa atrás */}
-        {ballBehindInFP && (
+        {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-4 py-1.5 rounded-full bg-amber-500/25 border border-amber-300/60 backdrop-blur-md text-xs font-bold text-amber-100 shadow-md animate-pulse">
-            ↩ Pelota atrás · Rebote
+            ↩ Pelota atrás · Mantén R o gira con Q / E / Mouse
           </div>
         )}
 
-        {/* Cápsula de último golpe cuando el balón vuela */}
-        {state.phase === 'rally' && state.ball.lastShotLabel && (
-          <div className="px-4 py-1.5 rounded-full hud-glass text-xs font-bold text-white shadow-md">
-            {state.ball.lastShotLabel}
+        {/* Toast estilo Nintendo Sports de calidad de golpe durante el rally */}
+        {state.phase === 'rally' && state.ball.lastShotId > 0 && (
+          <div
+            key={state.ball.lastShotId}
+            className="px-4 py-1.5 rounded-full hud-glass flex items-center gap-2.5 shadow-md animate-pop-in"
+            style={{
+              borderColor: `${qualityMeta.color}88`,
+              boxShadow:
+                state.ball.lastShotQuality === 'remate'
+                  ? `0 0 22px ${qualityMeta.glowColor}55`
+                  : state.ball.lastShotQuality === 'perfecto'
+                    ? `0 0 16px ${qualityMeta.glowColor}44`
+                    : undefined,
+            }}
+          >
+            <span
+              className="font-display font-black italic text-sm tracking-wide"
+              style={{ color: qualityMeta.color }}
+            >
+              {qualityMeta.label}
+            </span>
+            <span className="text-slate-400 text-xs">·</span>
+            <span className="text-xs font-bold text-white">{sideLabel}</span>
+            <span className="text-slate-400 text-xs">·</span>
+            <span className="text-xs font-mono font-bold text-slate-200">
+              {state.lastShotSpeedKmh} km/h
+            </span>
+          </div>
+        )}
+
+        {/* Barra de potencia de saque (solo visible para el sacador) */}
+        {isMyServe && (
+          <div className="w-[340px] max-w-[92vw] px-4 py-3 rounded-2xl hud-glass border border-white/20 shadow-hud">
+            <div className="flex items-center justify-between text-[11px] font-bold mb-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-limefront uppercase tracking-wider">Potencia de saque</span>
+                <span className="px-2 py-0.5 rounded-full bg-white/10 text-white text-[10px]">
+                  {serveChargeState.side === 'backhand' ? 'Revés' : 'Derecha'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-slate-200">
+                <span>{serveDirLabel}</span>
+                <span className="font-mono text-white tabular-nums">{servePowerPct}%</span>
+              </div>
+            </div>
+
+            <div className="relative h-4 rounded-full overflow-hidden bg-slate-950/90 border border-white/20">
+              {/* Zonas coloreadas: FALTA | SEGURO | PERFECTO | PASA/MÁX */}
+              <div className="absolute inset-0 flex opacity-45">
+                <div className="w-[25%] bg-rose-500" />
+                <div className="w-[47%] bg-lime-400" />
+                <div className="w-[18%] bg-cyan-400" />
+                <div className="w-[10%] bg-orange-500" />
+              </div>
+
+              {/* Relleno activo */}
+              {serveChargeState.charging && (
+                <div
+                  className="absolute inset-y-0 left-0 transition-none"
+                  style={{
+                    width: `${servePowerPct}%`,
+                    background:
+                      servePowerPct < 25
+                        ? 'linear-gradient(90deg, #f43f5e, #fb7185)'
+                        : servePowerPct < 72
+                          ? 'linear-gradient(90deg, #a3e635, #d9ff3f)'
+                          : servePowerPct <= 90
+                            ? 'linear-gradient(90deg, #38bdf8, #facc15)'
+                            : 'linear-gradient(90deg, #f97316, #ef4444)',
+                  }}
+                />
+              )}
+
+              {/* Aguja marcadora */}
+              <div
+                className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_#fff]"
+                style={{ left: `calc(${servePowerPct}% - 2px)` }}
+              />
+            </div>
+
+            <div className="flex justify-between text-[9px] font-bold tracking-wider uppercase mt-1 px-0.5">
+              <span className="text-rose-300">Falta</span>
+              <span className="text-lime-300">Seguro</span>
+              <span className="text-cyan-300">Perfecto</span>
+              <span className="text-orange-300">
+                {state.config.ruleSet === 'olimpico' ? 'Pasa' : 'Máx'}
+              </span>
+            </div>
+
+            <div className="text-center text-[10px] text-slate-300 mt-1">
+              {controlScheme === 'gamepad'
+                ? 'Mantén RT (Derecha) / LT (Revés) y suelta para sacar'
+                : 'Mantén Clic Izq (Derecha) / Clic Der (Revés) y suelta para sacar'}
+            </div>
           </div>
         )}
 
@@ -275,11 +433,11 @@ export function GameHUD({
         >
           <span>
             {state.phase === 'serve_ready'
-              ? state.serverPlayerId === localPlayerId
-                ? 'Tu saque · Elige tu golpe'
+              ? isMyServe
+                ? 'Tu saque · Apunta y carga potencia'
                 : `Saque de ${state.players.find((p) => p.id === state.serverPlayerId)?.nickname ?? 'rival'}`
               : isMyTurn
-                ? 'Elige tu golpe'
+                ? 'Tu turno · Derecha / Revés'
                 : 'Turno del rival'}
           </span>
           {effectActive && isMyTurn && (
@@ -289,32 +447,42 @@ export function GameHUD({
           )}
         </div>
 
-        {/* Guía compacta + botones rápidos opcionales (1 / 2) */}
+        {/* Guía compacta + botones rápidos */}
         {showControlsHint && (
           <div className="flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
             <div className="px-3 py-1 rounded-full bg-slate-950/70 border border-white/10 text-[11px] text-slate-300">
+              {cameraMode === 'first-person'
+                ? 'Q/E Girar 360° · R Ver atrás · C Centrar · F Libre 360° · '
+                : ''}
               {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · Stick Der Mira · A/✕ Rasante · B/○ Alta · LT/RT Efecto+ · View/R3 1P/3P'
+                ? 'Stick Izq Mover · Stick Der Mira · RT/A Derecha · LT/X Revés · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
                 : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Mouse Mira · Clic Izq Rasante · Clic Der Alta · Shift/Espacio Efecto+ · V Vista 1P/3P'
-                  : 'WASD Mover y Dirigir · J/1 Rasante · K/2 Alta · L/Shift/Espacio Efecto+ · V Vista 1P/3P'}
+                  ? 'WASD Mover · Mouse Mira · Clic Izq Derecha · Clic Der Revés · Apuntar arriba Globo · Shift/Espacio Efecto+ · V 1P/3P'
+                  : 'WASD Mover · J/1 Derecha · K/2 Revés · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
             </div>
 
             {onQuickShot && (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onQuickShot('rasante')}
+                  onClick={() => onQuickShot('rasante', 'forehand')}
                   className="px-3 py-1 rounded-full bg-limefront text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
                 >
-                  1 Rasante
+                  Derecha
                 </button>
                 <button
                   type="button"
-                  onClick={() => onQuickShot('alta')}
+                  onClick={() => onQuickShot('rasante', 'backhand')}
+                  className="px-3 py-1 rounded-full bg-cyan-300 text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
+                >
+                  Revés
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQuickShot('alta', 'forehand')}
                   className="px-3 py-1 rounded-full bg-white text-slate-950 text-[11px] font-extrabold hover:brightness-95 transition"
                 >
-                  2 Alta
+                  Globo
                 </button>
               </div>
             )}

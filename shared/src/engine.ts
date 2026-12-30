@@ -20,6 +20,7 @@ import {
   clamp,
   computeShotVelocity,
   createInitialBall,
+  evaluateShotQuality,
   predictNextBounce,
   speedToKmh,
   stepBallPhysics,
@@ -41,6 +42,7 @@ import type {
   PointReason,
   SfxEvent,
   ShotType,
+  SwingSide,
   Team,
 } from './types.js';
 
@@ -78,10 +80,18 @@ function spawnPosition(team: Team, role: PlayerRole): { x: number; z: number } {
   return team === 'A' ? { x: 3.8, z: 16.5 } : { x: 6.6, z: 18.2 };
 }
 
+interface ShotBufferEntry {
+  type: ShotType;
+  side?: SwingSide;
+  servePower?: number;
+  timer: number;
+  initialTimer: number;
+}
+
 export class FrontenisMatchEngine {
   public state: MatchState;
   private inputs = new Map<string, PlayerInput>();
-  private shotBuffers = new Map<string, { type: ShotType; timer: number }>();
+  private shotBuffers = new Map<string, ShotBufferEntry>();
   private serveElapsed = 0;
   private callbacks: EngineCallbacks;
 
@@ -111,6 +121,8 @@ export class FrontenisMatchEngine {
         swingTimer: 0,
         swingType: 'rasante',
         swingSide: 'forehand',
+        lastSwingQuality: 'bueno',
+        serveCharging: false,
         aimX: 0,
         aimY: 0,
         effectActive: false,
@@ -160,16 +172,25 @@ export class FrontenisMatchEngine {
       aimY: clamp(input.aimY, -1, 1),
       effectHeld: Boolean(input.effectHeld),
       shotRequest: null,
+      swingSide: input.swingSide,
+      servePower: input.servePower,
+      serveCharging: Boolean(input.serveCharging),
     });
     if (input.shotRequest) {
       this.shotBuffers.set(playerId, {
         type: input.shotRequest,
+        side: input.swingSide,
+        servePower: input.servePower,
         timer: SHOT_BUFFER_SECONDS,
+        initialTimer: SHOT_BUFFER_SECONDS,
       });
     } else if (prev.shotRequest && !this.shotBuffers.has(playerId)) {
       this.shotBuffers.set(playerId, {
         type: prev.shotRequest,
+        side: prev.swingSide,
+        servePower: prev.servePower,
         timer: SHOT_BUFFER_SECONDS,
+        initialTimer: SHOT_BUFFER_SECONDS,
       });
     }
   }
@@ -192,6 +213,7 @@ export class FrontenisMatchEngine {
       p.vx = 0;
       p.vz = 0;
       p.swingTimer = 0;
+      p.serveCharging = false;
       p.hitCooldown = 0;
       if (p.id === state.serverPlayerId) {
         p.x = p.team === 'A' ? 3.8 : 6.2;
@@ -255,7 +277,13 @@ export class FrontenisMatchEngine {
       if (player.isBot) {
         input = computeBotInput(state, player, state.config.botDifficulty, this.serveElapsed);
         if (input.shotRequest) {
-          this.shotBuffers.set(player.id, { type: input.shotRequest, timer: SHOT_BUFFER_SECONDS });
+          this.shotBuffers.set(player.id, {
+            type: input.shotRequest,
+            side: input.swingSide,
+            servePower: input.servePower,
+            timer: SHOT_BUFFER_SECONDS,
+            initialTimer: SHOT_BUFFER_SECONDS,
+          });
         }
       } else {
         input = this.inputs.get(player.id) ?? emptyInput();
@@ -264,6 +292,13 @@ export class FrontenisMatchEngine {
       player.aimX = input.aimX;
       player.aimY = input.aimY;
       player.effectActive = input.effectHeld;
+      player.serveCharging =
+        state.phase === 'serve_ready' &&
+        player.id === state.serverPlayerId &&
+        Boolean(input.serveCharging);
+      if (player.serveCharging && input.swingSide) {
+        player.swingSide = input.swingSide;
+      }
 
       // En serve_ready, mantener al sacador en su zona reglamentaria
       let len = Math.hypot(input.moveX, input.moveZ);
@@ -333,7 +368,7 @@ export class FrontenisMatchEngine {
       const buffered = this.shotBuffers.get(server.id);
       if (buffered) {
         this.shotBuffers.delete(server.id);
-        this.executeShot(server, buffered.type, true);
+        this.executeShot(server, buffered.type, true, buffered.side, buffered.servePower, 1);
       }
     } else if (state.phase === 'rally') {
       // Procesar intentos de golpe de jugadores del equipo activo
@@ -350,8 +385,9 @@ export class FrontenisMatchEngine {
         const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
         const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y;
         if (state.ball.hitFrontis && distXZ <= PLAYER_REACH_XZ && canHitY) {
+          const freshness = buffered.initialTimer > 0 ? buffered.timer / buffered.initialTimer : 1;
           this.shotBuffers.delete(player.id);
-          this.executeShot(player, buffered.type, false);
+          this.executeShot(player, buffered.type, false, buffered.side, buffered.servePower, freshness);
           break;
         }
       }
@@ -423,7 +459,14 @@ export class FrontenisMatchEngine {
     }
   }
 
-  public executeShot(player: PlayerState, shotType: ShotType, isServe: boolean): void {
+  public executeShot(
+    player: PlayerState,
+    shotType: ShotType,
+    isServe: boolean,
+    requestedSide?: SwingSide,
+    servePower?: number,
+    bufferFreshness = 1,
+  ): void {
     const state = this.state;
     const speedScale = player.isBot
       ? state.config.botDifficulty === 'facil'
@@ -432,6 +475,24 @@ export class FrontenisMatchEngine {
           ? 0.96
           : 1.04
       : 1.0;
+
+    const swingSide: SwingSide =
+      requestedSide ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
+    const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
+    const quality = evaluateShotQuality({
+      isServe,
+      servePower,
+      distXZ,
+      ballX: state.ball.x,
+      ballY: state.ball.y,
+      ballZ: state.ball.z,
+      playerX: player.x,
+      playerZ: player.z,
+      shotType,
+      swingSide,
+      bouncesAfterFrontis: state.ball.bouncesAfterFrontis,
+      bufferFreshness,
+    });
 
     const computed = computeShotVelocity({
       x: state.ball.x,
@@ -444,6 +505,9 @@ export class FrontenisMatchEngine {
       isServe,
       ruleSet: state.config.ruleSet,
       speedScale,
+      swingSide,
+      quality,
+      servePower,
     });
 
     state.ball.vx = computed.vx;
@@ -458,6 +522,9 @@ export class FrontenisMatchEngine {
     state.ball.lastHitterId = player.id;
     state.ball.lastShotLabel = computed.label;
     state.ball.lastShotDir = computed.dir;
+    state.ball.lastShotQuality = quality;
+    state.ball.lastShotSide = swingSide;
+    state.ball.lastShotId += 1;
     state.ball.touchedSideWall = false;
     state.ball.touchedBackWall = false;
 
@@ -473,15 +540,26 @@ export class FrontenisMatchEngine {
 
     player.swingTimer = 0.28;
     player.swingType = shotType;
-    player.swingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
+    player.swingSide = swingSide;
+    player.lastSwingQuality = quality;
+    player.serveCharging = false;
     player.hitCooldown = 0.32;
 
+    const sfxKind =
+      quality === 'remate'
+        ? 'hit_smash'
+        : quality === 'perfecto'
+          ? 'hit_perfect'
+          : quality === 'malo'
+            ? 'hit_weak'
+            : player.effectActive
+              ? 'hit_effect'
+              : shotType === 'alta'
+                ? 'hit_alta'
+                : 'hit_rasante';
+
     this.callbacks.onSfx?.({
-      kind: player.effectActive
-        ? 'hit_effect'
-        : shotType === 'alta'
-          ? 'hit_alta'
-          : 'hit_rasante',
+      kind: sfxKind,
       intensity: clamp(kmh / 120, 0.45, 1),
       x: player.x,
       y: state.ball.y,

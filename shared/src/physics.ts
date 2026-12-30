@@ -15,14 +15,55 @@ import {
   SIDE_WALL_RESTITUTION,
   WALL_HEIGHT,
 } from './constants.js';
-import type {
-  BallState,
-  BouncePrediction,
-  PointReason,
-  RuleSet,
-  ShotType,
-  SfxEvent,
+import {
+  SHOT_QUALITY_META,
+  type BallState,
+  type BouncePrediction,
+  type PointReason,
+  type RuleSet,
+  type ShotQuality,
+  type ShotType,
+  type SfxEvent,
+  type SwingSide,
 } from './types.js';
+
+export const FRONTIS_AIM_MIN_X = 0.45;
+export const FRONTIS_AIM_MAX_X = 9.55;
+export const FRONTIS_AIM_MIN_Y = 1.25;
+export const FRONTIS_AIM_CENTER_Y = 2.6;
+export const FRONTIS_AIM_MAX_Y = 8.6;
+
+/**
+ * Proyección canónica aim (-1..1) <-> coordenadas reales en el plano del frontis (z = 0).
+ * Garantiza correspondencia exacta 1:1 entre cursor del mouse, mira 3D y punto de impacto.
+ */
+export function aimToFrontisPoint(aimX: number, aimY: number): { x: number; y: number } {
+  const cx = clamp(aimX, -1, 1);
+  const cy = clamp(aimY, -1, 1);
+  const x = clamp(5.0 + cx * 4.55, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
+  const y =
+    cy <= 0
+      ? clamp(
+          FRONTIS_AIM_CENTER_Y + cy * (FRONTIS_AIM_CENTER_Y - FRONTIS_AIM_MIN_Y),
+          FRONTIS_AIM_MIN_Y,
+          FRONTIS_AIM_CENTER_Y,
+        )
+      : clamp(
+          FRONTIS_AIM_CENTER_Y + cy * (FRONTIS_AIM_MAX_Y - FRONTIS_AIM_CENTER_Y),
+          FRONTIS_AIM_CENTER_Y,
+          FRONTIS_AIM_MAX_Y,
+        );
+  return { x, y };
+}
+
+export function frontisPointToAim(x: number, y: number): { aimX: number; aimY: number } {
+  const aimX = clamp((x - 5.0) / 4.55, -1, 1);
+  const aimY =
+    y <= FRONTIS_AIM_CENTER_Y
+      ? clamp((y - FRONTIS_AIM_CENTER_Y) / (FRONTIS_AIM_CENTER_Y - FRONTIS_AIM_MIN_Y), -1, 0)
+      : clamp((y - FRONTIS_AIM_CENTER_Y) / (FRONTIS_AIM_MAX_Y - FRONTIS_AIM_CENTER_Y), 0, 1);
+  return { aimX, aimY };
+}
 
 export interface PhysicsStepResult {
   fault: PointReason | null;
@@ -56,6 +97,9 @@ export function createInitialBall(x: number, y: number, z: number): BallState {
     lastHitterId: null,
     lastShotLabel: '',
     lastShotDir: 'center',
+    lastShotQuality: 'bueno',
+    lastShotSide: 'forehand',
+    lastShotId: 0,
     touchedSideWall: false,
     touchedBackWall: false,
   };
@@ -229,6 +273,109 @@ export function stepBallPhysics(
   return { fault: null, pasa: false, events };
 }
 
+export interface EvaluateShotQualityParams {
+  isServe: boolean;
+  servePower?: number;
+  distXZ: number;
+  ballX: number;
+  ballY: number;
+  ballZ: number;
+  playerX: number;
+  playerZ: number;
+  shotType: ShotType;
+  swingSide: SwingSide;
+  bouncesAfterFrontis: number;
+  bufferFreshness?: number;
+}
+
+/**
+ * Evalúa la calidad del golpe estilo Nintendo Sports:
+ * débil ('malo'), regular, bueno, perfecto o remate.
+ */
+export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQuality {
+  const {
+    isServe,
+    servePower,
+    distXZ,
+    ballX,
+    ballY,
+    ballZ,
+    playerX,
+    playerZ,
+    shotType,
+    swingSide,
+    bouncesAfterFrontis,
+    bufferFreshness = 1,
+  } = params;
+
+  if (isServe) {
+    const p = clamp(servePower ?? 0.62, 0, 1);
+    if (p < 0.25) return 'malo';
+    if (p < 0.5) return 'regular';
+    if (p < 0.72) return 'bueno';
+    if (p <= 0.9) return 'perfecto';
+    return 'remate';
+  }
+
+  // Distancia ideal respecto a la pelota (zona cómoda de golpe)
+  let distScore: number;
+  if (distXZ >= 0.42 && distXZ <= 1.42) {
+    distScore = 1.0;
+  } else if (distXZ < 0.42) {
+    distScore = 0.58 + (distXZ / 0.42) * 0.42;
+  } else {
+    distScore = clamp(1.0 - ((distXZ - 1.42) / (2.3 - 1.42)) * 0.76, 0.24, 1.0);
+  }
+
+  // Altura óptima (pelota alta con golpe rasante favorece el remate)
+  let heightScore: number;
+  if (ballY >= 1.65 && shotType === 'rasante') {
+    heightScore = 1.0;
+  } else if (ballY >= 0.68 && ballY <= 1.85) {
+    heightScore = 1.0;
+  } else if (ballY < 0.68) {
+    heightScore = clamp(0.32 + ((ballY - 0.15) / (0.68 - 0.15)) * 0.68, 0.32, 1.0);
+  } else {
+    heightScore = clamp(1.0 - ((ballY - 1.85) / 1.35) * 0.35, 0.65, 1.0);
+  }
+
+  // Timing (golpear por delante del cuerpo + bono de volea + frescura de pulsación)
+  let timingScore: number;
+  if (ballZ <= playerZ + 0.32) {
+    timingScore = 1.0;
+  } else {
+    timingScore = clamp(1.0 - ((ballZ - (playerZ + 0.32)) / 0.53) * 0.6, 0.4, 1.0);
+  }
+  if (bouncesAfterFrontis === 0 && ballZ < 17) {
+    timingScore += 0.08;
+  }
+  timingScore += clamp(bufferFreshness, 0, 1) * 0.08;
+
+  // Coincidencia Derecha (forehand) vs Revés (backhand) con el lado real de la pelota
+  const relX = ballX - playerX;
+  let sideMod = 0;
+  if (swingSide === 'forehand') {
+    if (relX >= -0.15) sideMod = 0.18;
+    else if (relX < -0.35) sideMod = -0.28;
+  } else {
+    if (relX <= 0.15) sideMod = 0.18;
+    else if (relX > 0.35) sideMod = -0.28;
+  }
+
+  const score = clamp(distScore * 0.44 + heightScore * 0.28 + timingScore * 0.28 + sideMod, 0, 1.25);
+
+  if (
+    shotType === 'rasante' &&
+    ((ballY >= 1.65 && score >= 0.7) || (score >= 0.98 && ballZ <= 16.5 && ballY >= 1.15))
+  ) {
+    return 'remate';
+  }
+  if (score >= 0.84) return 'perfecto';
+  if (score >= 0.62) return 'bueno';
+  if (score >= 0.42) return 'regular';
+  return 'malo';
+}
+
 export interface ComputedShot {
   vx: number;
   vy: number;
@@ -239,6 +386,8 @@ export interface ComputedShot {
   dir: 'left' | 'center' | 'right' | 'down-left';
   targetX: number;
   targetY: number;
+  quality: ShotQuality;
+  swingSide: SwingSide;
 }
 
 /**
@@ -255,74 +404,221 @@ export function computeShotVelocity(params: {
   isServe: boolean;
   ruleSet: RuleSet;
   speedScale?: number;
+  swingSide?: SwingSide;
+  quality?: ShotQuality;
+  servePower?: number;
 }): ComputedShot {
-  const { x, y, z, shotType, aimX, aimY, effectActive, isServe, ruleSet, speedScale = 1 } = params;
+  const {
+    x,
+    y,
+    z,
+    shotType,
+    aimX,
+    aimY,
+    effectActive,
+    isServe,
+    ruleSet,
+    speedScale = 1,
+    swingSide = 'forehand',
+    quality,
+    servePower,
+  } = params;
 
-  // Permitir apuntar con precisión al frontis o ligeramente a la pared izquierda (dos paredes)
   const clampedAimX = clamp(aimX, -1, 1);
   const clampedAimY = clamp(aimY, -1, 1);
+  const sideLabel = swingSide === 'backhand' ? 'Revés' : 'Derecha';
 
   if (isServe) {
-    // Saque reglamentario calibrado: siempre cae cómodo entre Cuadro 3 (10.5m) y Cuadro 5 (17.5m)
-    const targetX = clamp(4.8 + clampedAimX * 3.1, 1.3, 8.7);
-    const targetY =
+    const power = clamp(servePower ?? 0.62, 0, 1);
+    const resolvedQuality: ShotQuality =
+      quality ??
+      evaluateShotQuality({
+        isServe: true,
+        servePower: power,
+        distXZ: 0.6,
+        ballX: x,
+        ballY: y,
+        ballZ: z,
+        playerX: x,
+        playerZ: z,
+        shotType,
+        swingSide,
+        bouncesAfterFrontis: 0,
+      });
+
+    // Saque con barra de potencia real:
+    // - Baja (<0.25): cae corto antes de Cuadro 3 (falta_saque)
+    // - Media (0.62): calibrada al centro de la zona válida (Cuadro 3..5)
+    // - Óptima (0.72..0.90): potente y profunda cerca de Cuadro 5
+    // - Sobrepotencia (>0.90): en Olímpico se pasa de Cuadro 5 (pasa)
+    const targetX = clamp(5.0 + clampedAimX * 3.8, 0.9, 9.1);
+    const baseTargetY =
       shotType === 'alta'
-        ? clamp(5.1 + clampedAimY * 0.7, 4.4, 5.9)
+        ? clamp(5.0 + clampedAimY * 0.7, 4.3, 5.9)
         : clamp(4.15 + clampedAimY * 0.5, 3.6, 4.7);
+
+    let speedOffset: number;
+    let yOffset: number;
+    if (power < 0.25) {
+      // Débil -> falta de saque genuina
+      const t = power / 0.25;
+      speedOffset = -10.2 + t * 4.5;
+      yOffset = -1.35 + t * 0.7;
+    } else if (power < 0.62) {
+      const t = (power - 0.25) / (0.62 - 0.25);
+      speedOffset = -5.7 + t * 5.7;
+      yOffset = -0.65 + t * 0.65;
+    } else if (power <= 0.88) {
+      const t = (power - 0.62) / (0.88 - 0.62);
+      speedOffset = t * 3.5;
+      yOffset = -t * 0.52;
+    } else {
+      const t = (power - 0.88) / (1.0 - 0.88);
+      speedOffset = 3.5 + t * 5.4;
+      yOffset = -0.52 + t * 1.18;
+    }
+
+    const targetY = clamp(baseTargetY + yOffset, 2.25, 6.2);
     const baseSpeedZ =
       ruleSet === 'olimpico'
         ? shotType === 'alta'
           ? 24.5
-          : 27.2
+          : 27.0
         : shotType === 'alta'
           ? 26.5
           : 28.5;
-    const desiredSpeedZ = (baseSpeedZ + (effectActive ? -1.2 : 0)) * speedScale;
+
+    const sideSpeedMod = swingSide === 'forehand' ? 1.03 : 0.99;
+    const isNeutralCalibrated = servePower === undefined;
+    const desiredSpeedZ =
+      Math.max(
+        14.0,
+        (baseSpeedZ + speedOffset + (effectActive ? -1.1 : 0)) *
+          (isNeutralCalibrated ? 1.0 : sideSpeedMod),
+      ) * speedScale;
+
     const vz = -desiredSpeedZ;
     const distZ = Math.max(2.0, z - BALL_RADIUS);
     const t = distZ / desiredSpeedZ;
     const vx = (targetX - x) / t;
     const vy = (targetY - y + 0.5 * GRAVITY * t * t) / t;
+
+    const spinX = effectActive
+      ? swingSide === 'backhand'
+        ? -2.8
+        : clampedAimX <= 0
+          ? -2.2
+          : 2.2
+      : swingSide === 'backhand' && !isNeutralCalibrated
+        ? -0.9
+        : 0;
+    const spinY = effectActive
+      ? -2.4
+      : swingSide === 'forehand' && !isNeutralCalibrated
+        ? 0.45
+        : -0.25;
+
+    let label: string;
+    if (power < 0.25) {
+      label = `Saque corto · ${sideLabel}`;
+    } else if (power > 0.9) {
+      label = `Saque potente · ${sideLabel}`;
+    } else if (power >= 0.72) {
+      label = `Saque perfecto · ${sideLabel}`;
+    } else if (effectActive) {
+      label = `Saque Efecto+ · ${sideLabel}`;
+    } else if (shotType === 'alta') {
+      label = `Saque alto · ${sideLabel}`;
+    } else {
+      label = `Saque · ${sideLabel}`;
+    }
+
     return {
       vx,
       vy,
       vz,
-      spinX: effectActive ? (clampedAimX <= 0 ? -2.2 : 2.2) : 0,
-      spinY: effectActive ? -2.4 : 0,
-      label: effectActive ? 'Saque · Efecto +' : shotType === 'alta' ? 'Saque alto' : 'Saque',
-      dir: effectActive ? 'down-left' : clampedAimX < -0.25 ? 'left' : clampedAimX > 0.25 ? 'right' : 'center',
+      spinX,
+      spinY,
+      label,
+      dir: effectActive
+        ? 'down-left'
+        : clampedAimX < -0.25
+          ? 'left'
+          : clampedAimX > 0.25
+            ? 'right'
+            : 'center',
       targetX,
       targetY,
+      quality: resolvedQuality,
+      swingSide,
     };
   }
 
-  // Golpes durante el rally
-  const targetX = clamp(5.0 + clampedAimX * 4.4, 0.55, 9.35);
+  // Golpes durante el rally: parte exactamente del punto de la mira en el frontis
+  const aimPt = aimToFrontisPoint(clampedAimX, clampedAimY);
+  const resolvedQuality: ShotQuality = quality ?? 'bueno';
+
+  const qualityCfg: Record<
+    ShotQuality,
+    { qSpeed: number; yBias: number; spinMult: number; drift: number }
+  > = {
+    remate: { qSpeed: 1.3, yBias: -0.55, spinMult: 1.35, drift: 0 },
+    perfecto: { qSpeed: 1.16, yBias: 0, spinMult: 1.25, drift: 0 },
+    bueno: { qSpeed: 1.02, yBias: 0, spinMult: 1.0, drift: 0 },
+    regular: { qSpeed: 0.86, yBias: 0.55, spinMult: 0.7, drift: 0.25 },
+    malo: { qSpeed: 0.72, yBias: 1.35, spinMult: 0.4, drift: 0.55 },
+  };
+
+  const qc = qualityCfg[resolvedQuality];
+  const sideSpeed = swingSide === 'forehand' ? 1.04 : 0.98;
+  const effectiveDrift = swingSide === 'backhand' ? qc.drift * 0.65 : qc.drift;
+  const driftOffsetX =
+    effectiveDrift > 0 ? Math.sin(x * 3.7 + y * 5.3 + z * 1.9) * effectiveDrift : 0;
+
+  const targetX = clamp(aimPt.x + driftOffsetX, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
   let targetY: number;
   let desiredSpeedZ: number;
   let spinX = 0;
   let spinY = 0;
 
   if (shotType === 'rasante') {
-    // Golpe 1: rápido, bajo y agresivo (1.5m - 3.6m en frontis)
-    targetY = clamp(2.4 + clampedAimY * 1.15, 1.32, 3.85);
-    desiredSpeedZ = (27.5 + (z > 18 ? 3.5 : 0) + (effectActive ? -1.8 : 0)) * speedScale;
+    targetY = clamp(
+      aimPt.y + qc.yBias,
+      1.28,
+      resolvedQuality === 'remate' ? 2.75 : 8.5,
+    );
+    const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.045, 0.8, 1.0) : 1.0;
+    desiredSpeedZ =
+      (27.0 + (z > 18 ? 3.5 : 0) + (effectActive ? -1.8 : 0)) *
+      heightSpeedMod *
+      qc.qSpeed *
+      sideSpeed *
+      speedScale;
     if (effectActive) {
-      spinY = -5.4; // Bote bajo / cortado
-      spinX = clampedAimX < -0.15 ? -3.6 : clampedAimX > 0.15 ? 2.8 : -2.6;
+      spinY = -5.4 * qc.spinMult; // Bote bajo / cortado
+      spinX = (clampedAimX < -0.15 ? -3.6 : clampedAimX > 0.15 ? 2.8 : -2.6) * qc.spinMult;
     } else {
-      spinY = 0.8;
+      spinY = (swingSide === 'forehand' ? 1.1 : 0.2) * qc.spinMult;
     }
   } else {
-    // Golpe 2: Alta / Globo defensivo u ofensivo al rebote (4.6m - 8.2m en frontis)
-    targetY = clamp(5.8 + clampedAimY * 1.85, 4.4, 8.4);
-    desiredSpeedZ = (22.5 + (z > 20 ? 3.0 : 0) + (effectActive ? -1.6 : 0)) * speedScale;
+    // Golpe 2: Alta / Globo defensivo u ofensivo al rebote
+    targetY = clamp(Math.max(aimPt.y, 4.7) + qc.yBias * 0.4, 4.5, FRONTIS_AIM_MAX_Y);
+    desiredSpeedZ =
+      (22.5 + (z > 20 ? 3.0 : 0) + (effectActive ? -1.6 : 0)) *
+      qc.qSpeed *
+      sideSpeed *
+      speedScale;
     if (effectActive) {
-      spinY = -6.0; // Alta con bote bajo ("Alta · ↙ Bote bajo")
-      spinX = clampedAimX < 0 ? -3.2 : 2.2;
+      spinY = -6.0 * qc.spinMult;
+      spinX = (clampedAimX < 0 ? -3.2 : 2.2) * qc.spinMult;
     } else {
-      spinY = -0.5;
+      spinY = -0.5 * qc.spinMult;
     }
+  }
+
+  // Revés añade mayor efecto lateral y ángulo hacia la pared izquierda
+  if (swingSide === 'backhand') {
+    spinX = spinX * 1.25 - 0.7 * qc.spinMult;
   }
 
   const vz = -desiredSpeedZ;
@@ -345,10 +641,21 @@ export function computeShotVelocity(params: {
     dir = 'right';
   }
 
-  const baseName = shotType === 'rasante' ? 'Rasante' : 'Alta';
-  const label = effectActive ? `${baseName} · Bote bajo` : baseName;
+  const label = `${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
 
-  return { vx, vy, vz, spinX, spinY, label, dir, targetX, targetY };
+  return {
+    vx,
+    vy,
+    vz,
+    spinX,
+    spinY,
+    label,
+    dir,
+    targetX,
+    targetY,
+    quality: resolvedQuality,
+    swingSide,
+  };
 }
 
 /**

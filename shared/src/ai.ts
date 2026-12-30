@@ -94,6 +94,12 @@ export function computeBotInput(
       const dz = serveZ - bot.z;
       const ready = Math.abs(dx) < 0.8 && Math.abs(dz) < 0.8 && serveTimer >= prof.serveDelay;
       const aimX = (r1 * 2 - 1) * prof.aimSpread * 0.65;
+      const servePower =
+        difficulty === 'facil'
+          ? 0.5 + r2 * 0.15
+          : difficulty === 'medio'
+            ? 0.58 + r2 * 0.18
+            : 0.72 + r2 * 0.14;
       return {
         moveX: clamp(dx, -1, 1),
         moveZ: clamp(dz, -1, 1),
@@ -101,6 +107,8 @@ export function computeBotInput(
         aimY: 0,
         effectHeld: r2 < prof.effectChance * 0.5,
         shotRequest: ready ? (r2 < 0.25 ? 'alta' : 'rasante') : null,
+        swingSide: ready ? (state.ball.x < bot.x ? 'backhand' : 'forehand') : undefined,
+        servePower: ready ? servePower : undefined,
       };
     }
 
@@ -197,6 +205,13 @@ export function computeBotInput(
   }
 
   const speedScale = myTurn ? prof.reactionBias : 0.72 * prof.reactionBias;
+  const naturalSide = state.ball.x < bot.x ? 'backhand' : 'forehand';
+  const botSide =
+    difficulty === 'facil' && r2 > 0.8
+      ? naturalSide === 'forehand'
+        ? 'backhand'
+        : 'forehand'
+      : naturalSide;
   return {
     moveX: clamp((dx / dist) * speedScale, -1, 1),
     moveZ: clamp((dz / dist) * speedScale, -1, 1),
@@ -204,5 +219,6 @@ export function computeBotInput(
     aimY,
     effectHeld,
     shotRequest,
+    swingSide: shotRequest ? botSide : undefined,
   };
 }

@@ -131,6 +131,65 @@ class SoundEngine {
     const now = ctx.currentTime;
 
     switch (kind) {
+      case 'hit_smash': {
+        // Remate explosivo: golpe profundo + chasquido agudo + brillo armónico
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(340, now);
+        osc.frequency.exponentialRampToValueAtTime(52, now + 0.14);
+        gain.gain.setValueAtTime(0.42 * intensity, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2200, now);
+        lp.frequency.exponentialRampToValueAtTime(260, now + 0.15);
+        osc.connect(lp);
+        lp.connect(gain);
+        gain.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.17);
+        this.noiseBurst(ctx, out, now, 0.065, 2400, 0.32 * intensity);
+        this.tone(ctx, out, 1046.5, now + 0.015, 0.12, 0.14, 'triangle');
+        this.tone(ctx, out, 1567.98, now + 0.045, 0.16, 0.12, 'triangle');
+        break;
+      }
+
+      case 'hit_perfect': {
+        // Golpe perfecto: cuerda tensa + campanilla de quinta estilo Nintendo Sports
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(280, now);
+        osc.frequency.exponentialRampToValueAtTime(78, now + 0.09);
+        gain.gain.setValueAtTime(0.38 * intensity, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.11);
+        this.noiseBurst(ctx, out, now, 0.045, 1900, 0.24 * intensity);
+        this.tone(ctx, out, 880, now + 0.01, 0.1, 0.12, 'triangle');
+        this.tone(ctx, out, 1320, now + 0.04, 0.14, 0.1, 'triangle');
+        break;
+      }
+
+      case 'hit_weak': {
+        // Golpe débil: impacto sordo y suave
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(145, now);
+        osc.frequency.exponentialRampToValueAtTime(56, now + 0.08);
+        gain.gain.setValueAtTime(0.22 * intensity, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.connect(gain);
+        gain.connect(out);
+        osc.start(now);
+        osc.stop(now + 0.1);
+        break;
+      }
+
       case 'hit_rasante':
       case 'hit_alta':
       case 'hit_effect': {

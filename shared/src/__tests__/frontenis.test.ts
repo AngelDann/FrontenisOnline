@@ -8,11 +8,15 @@ import {
   CUADRO_5_Z,
   FIXED_DT,
   FrontenisMatchEngine,
+  aimToFrontisPoint,
   applyPasa,
   applyPoint,
   computeShotVelocity,
   createInitialBall,
+  evaluateShotQuality,
+  frontisPointToAim,
   getSetTarget,
+  speedToKmh,
   stepBallPhysics,
 } from '../index.js';
 
@@ -198,4 +202,109 @@ test('Simulación de rally 2v2 con COM bots progresa sin errores ni NaN', () => 
     if (engine.state.rallyCount > maxRally) maxRally = engine.state.rallyCount;
   }
   assert.ok(maxRally >= 2, `Los bots 2v2 deberían intercambiar al menos 2 golpes (fue ${maxRally})`);
+});
+
+test('Proyección canónica frontisPointToAim / aimToFrontisPoint es reversible', () => {
+  const pts = [
+    { x: 0.45, y: 1.25 },
+    { x: 5.0, y: 2.6 },
+    { x: 9.55, y: 8.6 },
+    { x: 2.1, y: 5.75 },
+    { x: 8.2, y: 1.8 },
+  ];
+  for (const pt of pts) {
+    const aim = frontisPointToAim(pt.x, pt.y);
+    const back = aimToFrontisPoint(aim.aimX, aim.aimY);
+    assert.ok(Math.abs(back.x - pt.x) < 1e-6, `x mismatch for ${pt.x}: got ${back.x}`);
+    assert.ok(Math.abs(back.y - pt.y) < 1e-6, `y mismatch for ${pt.y}: got ${back.y}`);
+  }
+});
+
+test('Velocidades por calidad estrictamente ordenadas: remate > perfecto > bueno > regular > malo', () => {
+  const qualities = ['remate', 'perfecto', 'bueno', 'regular', 'malo'] as const;
+  const speeds = qualities.map((quality) => {
+    const shot = computeShotVelocity({
+      x: 4.5,
+      y: 1.35,
+      z: 15.0,
+      shotType: 'rasante',
+      aimX: 0,
+      aimY: 0,
+      effectActive: false,
+      isServe: false,
+      ruleSet: 'olimpico',
+      swingSide: 'forehand',
+      quality,
+    });
+    return speedToKmh(shot.vx, shot.vy, shot.vz);
+  });
+  for (let i = 0; i < speeds.length - 1; i++) {
+    assert.ok(
+      speeds[i] > speeds[i + 1],
+      `Esperado ${qualities[i]} (${speeds[i]}) > ${qualities[i + 1]} (${speeds[i + 1]})`,
+    );
+  }
+});
+
+test('Coincidencia Derecha/Revés produce mejor calidad que golpear con lado contrario', () => {
+  const ballOnLeft = {
+    isServe: false,
+    distXZ: 0.9,
+    ballX: 3.1,
+    ballY: 1.15,
+    ballZ: 15.0,
+    playerX: 4.0,
+    playerZ: 15.1,
+    shotType: 'rasante' as const,
+    bouncesAfterFrontis: 1,
+  };
+  const backhandOk = evaluateShotQuality({ ...ballOnLeft, swingSide: 'backhand' });
+  const forehandWrong = evaluateShotQuality({ ...ballOnLeft, swingSide: 'forehand' });
+  const rank = { malo: 0, regular: 1, bueno: 2, perfecto: 3, remate: 4 };
+  assert.ok(
+    rank[backhandOk] > rank[forehandWrong],
+    `Revés (${backhandOk}) debería superar Derecha (${forehandWrong}) cuando la pelota está a la izquierda`,
+  );
+});
+
+test('Barra de potencia de saque: baja=falta, óptima=válida, sobrepotencia=pasa en Olímpico', () => {
+  const simulateServe = (power: number) => {
+    const shot = computeShotVelocity({
+      x: 3.8,
+      y: 1.0,
+      z: CUADRO_5_Z + 0.55,
+      shotType: 'rasante',
+      aimX: 0,
+      aimY: 0,
+      effectActive: false,
+      isServe: true,
+      ruleSet: 'olimpico',
+      servePower: power,
+      swingSide: 'forehand',
+    });
+    const ball = createInitialBall(3.8, 1.0, CUADRO_5_Z + 0.55);
+    ball.vx = shot.vx;
+    ball.vy = shot.vy;
+    ball.vz = shot.vz;
+    ball.spinX = shot.spinX;
+    ball.spinY = shot.spinY;
+    ball.isServeBall = true;
+    for (let i = 0; i < 300; i++) {
+      const res = stepBallPhysics(ball, FIXED_DT, 'olimpico');
+      if (res.fault) return { result: res.fault, z: ball.z };
+      if (res.pasa) return { result: 'pasa' as const, z: ball.z };
+      if (ball.bouncesAfterFrontis === 1) return { result: 'valid' as const, z: ball.z };
+    }
+    return { result: 'timeout' as const, z: ball.z };
+  };
+
+  const weak = simulateServe(0.08);
+  assert.equal(weak.result, 'falta_saque', `Potencia 0.08 debería ser falta_saque, fue ${weak.result} (z=${weak.z})`);
+
+  const sweet = simulateServe(0.78);
+  assert.equal(sweet.result, 'valid', `Potencia 0.78 debería ser válida, fue ${sweet.result} (z=${sweet.z})`);
+  assert.ok(sweet.z >= CUADRO_3_Z && sweet.z <= CUADRO_5_Z, `Bote fuera de zona: z=${sweet.z}`);
+
+  const over = simulateServe(0.98);
+  assert.equal(over.result, 'pasa', `Potencia 0.98 en Olímpico debería ser pasa, fue ${over.result} (z=${over.z})`);
 });

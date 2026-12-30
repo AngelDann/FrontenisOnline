@@ -1,7 +1,13 @@
 import {
   CUADRO_3_Z,
   CUADRO_5_Z,
+  FRONTIS_AIM_MAX_X,
+  FRONTIS_AIM_MAX_Y,
+  FRONTIS_AIM_MIN_X,
+  FRONTIS_AIM_MIN_Y,
   PLAYER_EYE_HEIGHT,
+  clamp,
+  frontisPointToAim,
   type CameraMode,
   type MatchState,
 } from '@frontenis/shared';
@@ -28,6 +34,14 @@ export class FrontenisScene {
   private camLookTarget = new THREE.Vector3(4.8, 2.0, 2.0);
   private orbitAngle = 0;
   private fpBobPhase = 0;
+  private raycaster = new THREE.Raycaster();
+  private frontisPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  private hitPoint = new THREE.Vector3();
+  private ndcVec = new THREE.Vector2();
+  private fpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private fpQuat = new THREE.Quaternion();
+  private shakeTimer = 0;
+  private lastShakeShotId = 0;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -114,6 +128,35 @@ export class FrontenisScene {
     this.ballRenderer.setTutorialTarget(pos);
   }
 
+  /**
+   * Proyecta coordenadas NDC de pantalla (-1..1) directamente sobre el plano del frontis (z = 0).
+   * Garantiza apuntado exacto 1:1 bajo el cursor del mouse en todo el frontis.
+   */
+  public projectScreenToFrontisAim(
+    ndcX: number,
+    ndcY: number,
+  ): { aimX: number; aimY: number } | null {
+    this.camera.updateMatrixWorld();
+    this.ndcVec.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this.ndcVec, this.camera);
+
+    // Rechazar rayos que apuntan hacia atrás (opuestos al frontis)
+    if (this.raycaster.ray.direction.z >= -0.02) {
+      return null;
+    }
+
+    const hit = this.raycaster.ray.intersectPlane(this.frontisPlane, this.hitPoint);
+    if (!hit) return null;
+
+    const clampedX = clamp(hit.x, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
+    const clampedY = clamp(hit.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
+    return frontisPointToAim(clampedX, clampedY);
+  }
+
+  public projectCameraCenterToFrontisAim(): { aimX: number; aimY: number } | null {
+    return this.projectScreenToFrontisAim(0, 0);
+  }
+
   public renderIdleBackground(dt: number): void {
     this.fpRacket.setVisible(false);
     if (this.camera.fov !== 50 || this.camera.near !== 0.25) {
@@ -140,6 +183,7 @@ export class FrontenisScene {
     localAimY: number,
     localEffect: boolean,
     dt: number,
+    fpLook: { yaw: number; pitch: number } = { yaw: 0, pitch: 0.06 },
   ): void {
     this.ballRenderer.group.visible = true;
 
@@ -203,29 +247,40 @@ export class FrontenisScene {
       dt,
     );
 
+    if (state.ball.lastShotId !== this.lastShakeShotId) {
+      this.lastShakeShotId = state.ball.lastShotId;
+      if (state.ball.lastShotQuality === 'remate') {
+        this.shakeTimer = 0.18;
+      } else if (state.ball.lastShotQuality === 'perfecto') {
+        this.shakeTimer = 0.08;
+      }
+    }
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    }
+
     if (isFP && localPlayer) {
-      // Primera persona real a altura de ojos de 1.53 m (jugador de 1.65 m)
+      // Primera persona real a altura de ojos de 1.53 m con cámara libre 360°
       const speed = Math.hypot(localPlayer.vx, localPlayer.vz);
       if (speed > 0.35) {
         this.fpBobPhase += dt * (6.2 + speed * 0.9);
       }
       const bobY = speed > 0.35 ? Math.sin(this.fpBobPhase * 2) * 0.025 : 0;
+      const shakeAmp = this.shakeTimer > 0 ? this.shakeTimer * 0.24 : 0;
+      const shakeX = shakeAmp > 0 ? (Math.sin(performance.now() * 0.08) * shakeAmp) : 0;
+      const shakeY = shakeAmp > 0 ? (Math.cos(performance.now() * 0.11) * shakeAmp) : 0;
 
-      this.camTargetPos.set(localPlayer.x, PLAYER_EYE_HEIGHT + bobY, localPlayer.z - 0.04);
+      this.camTargetPos.set(
+        localPlayer.x + shakeX,
+        PLAYER_EYE_HEIGHT + bobY + shakeY,
+        localPlayer.z - 0.04,
+      );
+      this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 24));
 
-      // Seguimiento suave del frontis + apuntado + bola cuando está delante
-      const ballInFront = state.ball.z < localPlayer.z + 1.5;
-      const lookX = ballInFront
-        ? localPlayer.x * 0.4 + state.ball.x * 0.25 + (5.0 + localAimX * 3.8) * 0.35
-        : 5.0 + localAimX * 3.8;
-      const lookY = ballInFront
-        ? Math.max(1.25, Math.min(5.2, 2.15 + localAimY * 1.45 + (state.ball.y - 1.5) * 0.2))
-        : Math.max(1.4, 2.25 + localAimY * 1.45);
-      const lookZ = 0.0;
-
-      this.camLookTarget.set(lookX, lookY, lookZ);
-      this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 22));
-      this.camera.lookAt(this.camLookTarget);
+      // Rotación libre 360° horizontal (yaw) y ±66° vertical (pitch)
+      this.fpEuler.set(fpLook.pitch, fpLook.yaw, 0, 'YXZ');
+      this.fpQuat.setFromEuler(this.fpEuler);
+      this.camera.quaternion.slerp(this.fpQuat, Math.min(1, dt * 26));
 
       this.fpRacket.setVisible(true);
       this.fpRacket.sync(localPlayer, localEffect, dt);
@@ -233,11 +288,15 @@ export class FrontenisScene {
       // Tercera persona equilibrada para jugador de 1.65 m frente a frontis de 10 m
       this.fpRacket.setVisible(false);
 
+      const shakeAmp = this.shakeTimer > 0 ? this.shakeTimer * 0.42 : 0;
+      const shakeX = shakeAmp > 0 ? Math.sin(performance.now() * 0.08) * shakeAmp : 0;
+      const shakeY = shakeAmp > 0 ? Math.cos(performance.now() * 0.11) * shakeAmp : 0;
+
       const focusX = localPlayer ? localPlayer.x * 0.34 + state.ball.x * 0.14 + 3.2 : 5.6;
       const focusZ = localPlayer ? Math.max(21.5, Math.min(32.5, localPlayer.z + 10.2)) : 28.0;
       const focusY = localPlayer ? 5.2 + Math.max(0, (localPlayer.z - 14) * 0.07) : 5.8;
 
-      this.camTargetPos.set(focusX, focusY, focusZ);
+      this.camTargetPos.set(focusX + shakeX, focusY + shakeY, focusZ);
       this.camLookTarget.set(
         localPlayer ? localPlayer.x * 0.22 + state.ball.x * 0.18 + 2.6 : 4.8,
         1.95 + Math.min(1.4, state.ball.y * 0.14),

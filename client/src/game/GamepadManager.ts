@@ -1,4 +1,4 @@
-import { clamp, type ShotType } from '@frontenis/shared';
+import { clamp, type ShotType, type SwingSide } from '@frontenis/shared';
 
 export interface GamepadInfo {
   connected: boolean;
@@ -12,14 +12,28 @@ export interface GamepadPollResult {
   moveZ: number;
   aimX: number;
   aimY: number;
+  rawRightX: number;
+  rawRightY: number;
   hasRightStickAim: boolean;
   effectHeld: boolean;
   shotRequest: ShotType | null;
+  swingSide?: SwingSide;
+  shotHeld: boolean;
+  shotHeldSide: SwingSide | null;
+  shotHeldType: ShotType | null;
+  shotJustReleased: boolean;
+  releasedSide: SwingSide | null;
+  releasedType: ShotType | null;
+  lookBackHeld: boolean;
+  centerCameraPressed: boolean;
   toggleCameraPressed: boolean;
   toggleSettingsPressed: boolean;
 }
 
 type StatusListener = (info: GamepadInfo) => void;
+
+const TRIGGER_PRESS_THRESHOLD = 0.35;
+const TRIGGER_RELEASE_THRESHOLD = 0.18;
 
 function applyRadialDeadzone(val: number, deadzone: number): number {
   const abs = Math.abs(val);
@@ -37,9 +51,18 @@ function cleanPadName(raw: string): string {
 /**
  * Gestor plug-and-play para mandos PC (Xbox, PlayStation DualSense/DualShock, Switch Pro, XInput)
  * usando HTML5 Gamepad API (mapeo estándar W3C).
+ * - RT/R2 (7): Derecha (forehand)
+ * - LT/L2 (6): Revés (backhand)
+ * - LB/L1 (4) y RB/R1 (5): Efecto +
+ * - A/✕ (0): Derecha rasante · X/□ (2): Revés rasante
+ * - B/○ (1): Derecha globo · Y/△ (3): Revés globo
+ * - L3 (10): Vista atrás 180° (mantener) · R3 (11): Centrar cámara 1P
+ * - View/Select (8): Alternar 1P/3P · Start/Menu (9): Ajustes
  */
 export class GamepadManager {
   private prevButtons = new Map<number, boolean[]>();
+  private prevLtHeld = new Map<number, boolean>();
+  private prevRtHeld = new Map<number, boolean>();
   private listeners = new Set<StatusListener>();
   private lastInfo: GamepadInfo = { connected: false, name: null };
   private listening = false;
@@ -117,9 +140,20 @@ export class GamepadManager {
         moveZ: 0,
         aimX: 0,
         aimY: 0,
+        rawRightX: 0,
+        rawRightY: 0,
         hasRightStickAim: false,
         effectHeld: false,
         shotRequest: null,
+        swingSide: undefined,
+        shotHeld: false,
+        shotHeldSide: null,
+        shotHeldType: null,
+        shotJustReleased: false,
+        releasedSide: null,
+        releasedType: null,
+        lookBackHeld: false,
+        centerCameraPressed: false,
         toggleCameraPressed: false,
         toggleSettingsPressed: false,
       };
@@ -132,7 +166,22 @@ export class GamepadManager {
     const prev = this.prevButtons.get(pad.index) ?? [];
     const cur = pad.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.25)));
     const justPressed = (idx: number) => Boolean(cur[idx] && !prev[idx]);
+    const justReleased = (idx: number) => Boolean(!cur[idx] && prev[idx]);
     this.prevButtons.set(pad.index, cur);
+
+    // Gatillos analógicos con histéresis limpia (LT = Revés, RT = Derecha)
+    const ltVal = pad.buttons[6]?.value ?? 0;
+    const rtVal = pad.buttons[7]?.value ?? 0;
+    const wasLt = this.prevLtHeld.get(pad.index) ?? false;
+    const wasRt = this.prevRtHeld.get(pad.index) ?? false;
+    const ltHeld = wasLt ? ltVal > TRIGGER_RELEASE_THRESHOLD : ltVal >= TRIGGER_PRESS_THRESHOLD;
+    const rtHeld = wasRt ? rtVal > TRIGGER_RELEASE_THRESHOLD : rtVal >= TRIGGER_PRESS_THRESHOLD;
+    const ltJustPressed = ltHeld && !wasLt;
+    const rtJustPressed = rtHeld && !wasRt;
+    const ltJustReleased = !ltHeld && wasLt;
+    const rtJustReleased = !rtHeld && wasRt;
+    this.prevLtHeld.set(pad.index, ltHeld);
+    this.prevRtHeld.set(pad.index, rtHeld);
 
     // Movimiento: Stick izquierdo + D-Pad
     const lx = applyRadialDeadzone(pad.axes[0] ?? 0, deadzone);
@@ -145,37 +194,111 @@ export class GamepadManager {
     const moveX = clamp(lx !== 0 ? lx : dpadLeft + dpadRight, -1, 1);
     const moveZ = clamp(ly !== 0 ? ly : dpadUp + dpadDown, -1, 1);
 
-    // Mira en frontis: Stick derecho (o seguimiento suave del stick izquierdo si está en reposo)
-    const rx = applyRadialDeadzone(pad.axes[2] ?? 0, deadzone);
-    const ry = applyRadialDeadzone(-(pad.axes[3] ?? 0), deadzone);
-    const hasRightStickAim = Math.abs(rx) > 0.01 || Math.abs(ry) > 0.01;
-    const aimX = hasRightStickAim ? clamp(rx * 1.1, -1, 1) : clamp(moveX * 0.85, -1, 1);
-    const aimY = hasRightStickAim ? clamp(ry * 1.0, -1, 1) : clamp(-moveZ * 0.55, -0.7, 0.8);
+    // Mira en frontis / Cámara libre 1P: Stick derecho
+    const rawRightX = applyRadialDeadzone(pad.axes[2] ?? 0, deadzone);
+    const rawRightY = applyRadialDeadzone(-(pad.axes[3] ?? 0), deadzone);
+    const hasRightStickAim = Math.abs(rawRightX) > 0.01 || Math.abs(rawRightY) > 0.01;
+    const aimX = hasRightStickAim ? clamp(rawRightX * 1.1, -1, 1) : clamp(moveX * 0.85, -1, 1);
+    const aimY = hasRightStickAim ? clamp(rawRightY * 1.0, -1, 1) : clamp(-moveZ * 0.55, -0.7, 0.8);
 
-    // Golpes: flanco de subida para respuesta nítida sin repetición involuntaria
+    const triggerShotType: ShotType = rawRightY > 0.55 ? 'alta' : 'rasante';
+
+    // Golpes por flanco de subida con diferenciación Derecha / Revés
     let shotRequest: ShotType | null = null;
-    // A/✕ (0), X/□ (2), RB/R1 (5) => Rasante
-    if (justPressed(0) || justPressed(2) || justPressed(5)) {
+    let swingSide: SwingSide | undefined;
+
+    if (rtJustPressed) {
+      shotRequest = triggerShotType;
+      swingSide = 'forehand';
+    } else if (ltJustPressed) {
+      shotRequest = triggerShotType;
+      swingSide = 'backhand';
+    } else if (justPressed(0)) {
       shotRequest = 'rasante';
-    }
-    // B/○ (1), Y/△ (3) => Alta / Globo
-    if (justPressed(1) || justPressed(3)) {
+      swingSide = 'forehand';
+    } else if (justPressed(2)) {
+      shotRequest = 'rasante';
+      swingSide = 'backhand';
+    } else if (justPressed(1)) {
       shotRequest = 'alta';
+      swingSide = 'forehand';
+    } else if (justPressed(3)) {
+      shotRequest = 'alta';
+      swingSide = 'backhand';
     }
 
-    // Efecto +: mantener LT/L2 (6), RT/R2 (7) o LB/L1 (4)
-    const ltVal = pad.buttons[6]?.value ?? 0;
-    const rtVal = pad.buttons[7]?.value ?? 0;
-    const effectHeld = Boolean(ltVal > 0.25 || rtVal > 0.25 || cur[4]);
+    // Estado mantenido / liberado (para la barra de potencia de saque)
+    let shotHeld = false;
+    let shotHeldSide: SwingSide | null = null;
+    let shotHeldType: ShotType | null = null;
 
-    // Vista 1P/3P: View/Select (8) o R3 (11)
-    const toggleCameraPressed = justPressed(8) || justPressed(11);
+    if (rtHeld) {
+      shotHeld = true;
+      shotHeldSide = 'forehand';
+      shotHeldType = triggerShotType;
+    } else if (ltHeld) {
+      shotHeld = true;
+      shotHeldSide = 'backhand';
+      shotHeldType = triggerShotType;
+    } else if (cur[0]) {
+      shotHeld = true;
+      shotHeldSide = 'forehand';
+      shotHeldType = 'rasante';
+    } else if (cur[2]) {
+      shotHeld = true;
+      shotHeldSide = 'backhand';
+      shotHeldType = 'rasante';
+    } else if (cur[1]) {
+      shotHeld = true;
+      shotHeldSide = 'forehand';
+      shotHeldType = 'alta';
+    } else if (cur[3]) {
+      shotHeld = true;
+      shotHeldSide = 'backhand';
+      shotHeldType = 'alta';
+    }
 
-    // Pausa / Ajustes: Menu/Start (9)
+    let shotJustReleased = false;
+    let releasedSide: SwingSide | null = null;
+    let releasedType: ShotType | null = null;
+
+    if (rtJustReleased) {
+      shotJustReleased = true;
+      releasedSide = 'forehand';
+      releasedType = triggerShotType;
+    } else if (ltJustReleased) {
+      shotJustReleased = true;
+      releasedSide = 'backhand';
+      releasedType = triggerShotType;
+    } else if (justReleased(0)) {
+      shotJustReleased = true;
+      releasedSide = 'forehand';
+      releasedType = 'rasante';
+    } else if (justReleased(2)) {
+      shotJustReleased = true;
+      releasedSide = 'backhand';
+      releasedType = 'rasante';
+    } else if (justReleased(1)) {
+      shotJustReleased = true;
+      releasedSide = 'forehand';
+      releasedType = 'alta';
+    } else if (justReleased(3)) {
+      shotJustReleased = true;
+      releasedSide = 'backhand';
+      releasedType = 'alta';
+    }
+
+    // Efecto +: mantener LB/L1 (4) o RB/R1 (5)
+    const effectHeld = Boolean(cur[4] || cur[5]);
+
+    // Vista atrás 180° (L3), centrar vista 1P (R3), 1P/3P (View/Select), Ajustes (Start)
+    const lookBackHeld = Boolean(cur[10]);
+    const centerCameraPressed = justPressed(11);
+    const toggleCameraPressed = justPressed(8);
     const toggleSettingsPressed = justPressed(9);
 
     const anyMove = Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01;
-    const anyButton = cur.some(Boolean);
+    const anyButton = cur.some(Boolean) || ltHeld || rtHeld;
     const active = anyMove || hasRightStickAim || anyButton;
 
     return {
@@ -185,9 +308,20 @@ export class GamepadManager {
       moveZ,
       aimX,
       aimY,
+      rawRightX,
+      rawRightY,
       hasRightStickAim,
       effectHeld,
       shotRequest,
+      swingSide,
+      shotHeld,
+      shotHeldSide,
+      shotHeldType,
+      shotJustReleased,
+      releasedSide,
+      releasedType,
+      lookBackHeld,
+      centerCameraPressed,
       toggleCameraPressed,
       toggleSettingsPressed,
     };

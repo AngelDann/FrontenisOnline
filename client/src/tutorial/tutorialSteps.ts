@@ -47,27 +47,27 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     index: 2,
     title: 'Saque reglamentario',
     objective: 'Realiza un saque válido hacia el frontis (sobre la chapa amarilla).',
-    tip: 'En modo Olímpico sacas desde Cuadro 5 y la bola debe botar entre Cuadro 3 (Falta) y Cuadro 5 (Pasa).',
+    tip: 'En modo Olímpico sacas desde Cuadro 5 y la bola debe botar entre Cuadro 3 (Falta) y Cuadro 5 (Pasa). Mantén el botón para controlar la barra de potencia.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'Pulsa A / ✕ (o X / □ / RB) para sacar'
+        ? 'Mantén RT (Derecha) / LT (Revés) y suelta en la zona azul/lima'
         : s === 'mouse-keyboard'
-          ? 'Clic Izquierdo (o tecla 1 / J) para sacar'
-          : 'Tecla J / 1 / Z para sacar',
+          ? 'Mantén Clic Izq (Derecha) / Clic Der (Revés) y suelta para sacar'
+          : 'Mantén J/1 (Derecha) / K/2 (Revés) y suelta para sacar',
     check: (ctx) => ctx.validServes >= 1,
   },
   {
     id: 'rasante',
     index: 3,
-    title: 'Golpe 1 · Rasante',
-    objective: 'Devuelve la pelota usando un golpe Rasante (rápido y bajo).',
-    tip: 'Mantén la mira entre 1.5 m y 3.2 m del frontis para presionar al rival.',
+    title: 'Derecha y Revés',
+    objective: 'Devuelve la pelota usando tu golpe de Derecha o Revés.',
+    tip: 'Golpear con el lado correcto (Derecha cuando viene a tu derecha, Revés a tu izquierda) y a buena altura genera golpes ¡BUENO!, ¡PERFECTO! y ¡REMATE!.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'A / ✕ (o X / □ / RB)'
+        ? 'RT / A (Derecha) · LT / X (Revés)'
         : s === 'mouse-keyboard'
-          ? 'Clic Izquierdo o tecla 1 / J'
-          : 'Tecla J / 1 / Z',
+          ? 'Clic Izquierdo (Derecha) · Clic Derecho (Revés)'
+          : 'J / 1 / Z (Derecha) · K / 2 / X (Revés)',
     check: (ctx) => ctx.rasanteHits >= 1,
   },
   {
@@ -78,10 +78,10 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     tip: 'El globo te da tiempo para recuperar posición en la cancha cuando vas exigido.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'B / ○ (o Y / △)'
+        ? 'B / ○ (Derecha globo) · Y / △ (Revés globo)'
         : s === 'mouse-keyboard'
-          ? 'Clic Derecho o tecla 2 / K'
-          : 'Tecla K / 2 / X',
+          ? 'Apunta arriba en el frontis + Clic Izq/Der (o tecla 3 / U)'
+          : 'Tecla U / 3',
     check: (ctx) => ctx.altaHits >= 1,
   },
   {
@@ -92,10 +92,10 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     tip: 'La mira se pondrá cian (↙) y la pelota botará mucho más baja al tocar el piso.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'Mantén LT / RT / LB + A / ✕ o B / ○'
+        ? 'Mantén LB / RB + RT / LT (o A / X / B / Y)'
         : s === 'mouse-keyboard'
           ? 'Mantén Shift / Espacio + Clic Izq o Der'
-          : 'Mantén Shift / Espacio / L + J o K',
+          : 'Mantén Shift / Espacio / L + J / K / U',
     check: (ctx) => ctx.effectHits >= 1,
   },
   {
