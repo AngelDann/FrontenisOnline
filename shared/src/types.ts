@@ -1,0 +1,264 @@
+export type Team = 'A' | 'B';
+export type PlayerRole = 'solo' | 'delantero' | 'zaguero';
+export type GameMode = '1v1' | '2v2';
+export type RuleSet = 'olimpico' | 'preolimpico';
+export type MatchFormat = 'quick7' | 'set15' | 'official_bo3';
+export type ShotType = 'rasante' | 'alta';
+export type BotDifficulty = 'facil' | 'medio' | 'dificil';
+export type ControlScheme = 'mouse-keyboard' | 'keyboard-only' | 'gamepad';
+export type CameraMode = 'third-person' | 'first-person';
+
+export type MatchPhase =
+  | 'serve_ready'
+  | 'rally'
+  | 'pasa_notice'
+  | 'point_over'
+  | 'match_over';
+
+export type PointReason =
+  | 'doble_bote'
+  | 'chapa'
+  | 'fuera_frontis'
+  | 'fuera_techo'
+  | 'fuera_contracancha'
+  | 'no_llego'
+  | 'falta_saque'
+  | 'doble_pasa';
+
+export interface PlayerProfile {
+  id: string;
+  nickname: string;
+  avatarId: number;
+  kitColor: string;
+}
+
+export interface MatchConfig {
+  mode: GameMode;
+  ruleSet: RuleSet;
+  format: MatchFormat;
+  botDifficulty: BotDifficulty;
+}
+
+export interface PlayerInput {
+  moveX: number; // -1 izquierda (pared), +1 derecha (contracancha)
+  moveZ: number; // -1 frontis, +1 rebote
+  aimX: number; // -1 pared izquierda, 0 centro, +1 derecha
+  aimY: number; // -1 bajo, 0 medio, +1 alto
+  effectHeld: boolean;
+  shotRequest: ShotType | null;
+}
+
+export interface PlayerState {
+  id: string;
+  nickname: string;
+  avatarId: number;
+  kitColor: string;
+  team: Team;
+  role: PlayerRole;
+  isBot: boolean;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  facingX: number;
+  facingZ: number;
+  swingTimer: number; // > 0 mientras ejecuta animación de golpe
+  swingType: ShotType;
+  swingSide: 'forehand' | 'backhand';
+  aimX: number;
+  aimY: number;
+  effectActive: boolean;
+  hitCooldown: number;
+}
+
+export interface BallState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  spinX: number; // Giro lateral (+ derecha, - hacia pared izq)
+  spinY: number; // Topspin (+) / slice bote bajo (-)
+  hitFrontis: boolean;
+  bouncesAfterFrontis: number;
+  isServeBall: boolean;
+  speedKmh: number;
+  lastHitterTeam: Team | null;
+  lastHitterId: string | null;
+  lastShotLabel: string;
+  lastShotDir: 'left' | 'center' | 'right' | 'down-left';
+  touchedSideWall: boolean;
+  touchedBackWall: boolean;
+}
+
+export interface BouncePrediction {
+  x: number;
+  z: number;
+  time: number;
+  valid: boolean;
+  kind: 'normal' | 'out' | 'falta' | 'pasa';
+}
+
+export interface MatchState {
+  tick: number;
+  config: MatchConfig;
+  phase: MatchPhase;
+  scores: Record<Team, number>;
+  setsWon: Record<Team, number>;
+  currentSet: number;
+  setTarget: number;
+  rallyCount: number;
+  longestRally: number;
+  maxSpeedKmh: number;
+  lastShotSpeedKmh: number;
+  activeTeam: Team;
+  servingTeam: Team;
+  serverPlayerId: string;
+  servePasaCount: number;
+  lastPointWinner: Team | null;
+  lastPointReason: PointReason | null;
+  matchWinner: Team | null;
+  phaseTimer: number;
+  statusBanner: string;
+  players: PlayerState[];
+  ball: BallState;
+  predictedBounce: BouncePrediction | null;
+  serveZoneWarning: 'ok' | 'falta' | 'pasa';
+}
+
+export type SfxKind =
+  | 'hit_rasante'
+  | 'hit_alta'
+  | 'hit_effect'
+  | 'wall_frontis'
+  | 'wall_side'
+  | 'wall_back'
+  | 'chapa'
+  | 'bounce'
+  | 'pasa'
+  | 'point_win'
+  | 'point_lose'
+  | 'match_over';
+
+export interface SfxEvent {
+  kind: SfxKind;
+  intensity?: number;
+  x?: number;
+  y?: number;
+  z?: number;
+}
+
+export interface RoomSlot {
+  slotIndex: number;
+  team: Team;
+  role: PlayerRole;
+  isBot: boolean;
+  player: PlayerProfile | null;
+  ready: boolean;
+}
+
+export interface RoomState {
+  code: string;
+  hostId: string;
+  isPublic: boolean;
+  config: MatchConfig;
+  status: 'lobby' | 'playing' | 'finished';
+  slots: RoomSlot[];
+  createdAt: number;
+}
+
+export interface RoomSummary {
+  code: string;
+  hostName: string;
+  mode: GameMode;
+  ruleSet: RuleSet;
+  format: MatchFormat;
+  humanCount: number;
+  maxPlayers: number;
+  status: 'lobby' | 'playing' | 'finished';
+}
+
+export interface ClientToServerEvents {
+  'profile:set': (profile: PlayerProfile) => void;
+  'room:list': (cb: (rooms: RoomSummary[]) => void) => void;
+  'room:create': (
+    payload: { config: MatchConfig; isPublic: boolean; profile: PlayerProfile },
+    cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
+  ) => void;
+  'room:join': (
+    payload: { code: string; profile: PlayerProfile },
+    cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
+  ) => void;
+  'room:quick_match': (
+    payload: { mode: GameMode; profile: PlayerProfile },
+    cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
+  ) => void;
+  'room:leave': () => void;
+  'room:switch_team': (payload: { targetSlot?: number }) => void;
+  'room:toggle_bot': (payload: { slotIndex: number }) => void;
+  'room:update_config': (payload: { config: Partial<MatchConfig> }) => void;
+  'room:start': (cb: (res: { ok: boolean; error?: string }) => void) => void;
+  'room:rematch': () => void;
+  'match:input': (input: PlayerInput) => void;
+  'net:ping': (clientTime: number, cb: (clientTime: number, serverTime: number) => void) => void;
+}
+
+export interface ServerToClientEvents {
+  'room:updated': (room: RoomState) => void;
+  'room:closed': (reason: string) => void;
+  'match:started': (state: MatchState) => void;
+  'match:state': (state: MatchState) => void;
+  'match:sfx': (event: SfxEvent) => void;
+  'match:point': (payload: { winner: Team; reason: PointReason; scores: Record<Team, number> }) => void;
+  'match:over': (payload: { winner: Team; setsWon: Record<Team, number> }) => void;
+}
+
+export interface PointReasonMeta {
+  title: string;
+  short: string;
+  description: string;
+}
+
+export const POINT_REASON_LABELS: Record<PointReason, PointReasonMeta> = {
+  doble_bote: {
+    title: 'Doble bote',
+    short: 'Doble bote',
+    description: 'La pelota botó dos veces en el piso sin ser devuelta.',
+  },
+  chapa: {
+    title: 'Chapa',
+    short: 'Chapa (abajo)',
+    description: 'El golpe impactó por debajo de la chapa de 1 m en el frontis.',
+  },
+  fuera_frontis: {
+    title: 'Fuera lateral',
+    short: 'Fuera frontis',
+    description: 'La pelota salió a la derecha de la línea roja del frontis.',
+  },
+  fuera_techo: {
+    title: 'Fuera por arriba',
+    short: 'Arriba de límite',
+    description: 'La pelota superó la altura reglamentaria de 10 m.',
+  },
+  fuera_contracancha: {
+    title: 'Contracancha',
+    short: 'Fuera contracancha',
+    description: 'El bote cayó a la derecha de la línea roja en contracancha.',
+  },
+  no_llego: {
+    title: 'No llegó',
+    short: 'Botó antes',
+    description: 'La pelota tocó el suelo antes de llegar al frontis.',
+  },
+  falta_saque: {
+    title: 'Falta de saque',
+    short: 'Falta (corto)',
+    description: 'El saque no rebasó la línea del Cuadro 3 (10.5 m).',
+  },
+  doble_pasa: {
+    title: 'Doble pasa',
+    short: '2.ª pasa',
+    description: 'Dos saques consecutivos pasaron el Cuadro 5 en modo Olímpico.',
+  },
+};

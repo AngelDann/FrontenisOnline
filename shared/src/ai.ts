@@ -1,0 +1,208 @@
+import { COURT_WIDTH, PLAYER_MAX_X, PLAYER_MIN_X, PLAYER_MIN_Z, PLAYER_MAX_Z } from './constants.js';
+import { clamp } from './physics.js';
+import { getServeLineZ } from './rules.js';
+import type { BotDifficulty, MatchState, PlayerInput, PlayerState, ShotType } from './types.js';
+
+interface DifficultyProfile {
+  reactionBias: number;
+  moveDeadzone: number;
+  aimSpread: number;
+  lobChance: number;
+  effectChance: number;
+  serveDelay: number;
+}
+
+const DIFFICULTY: Record<BotDifficulty, DifficultyProfile> = {
+  facil: {
+    reactionBias: 0.72,
+    moveDeadzone: 0.48,
+    aimSpread: 0.42,
+    lobChance: 0.25,
+    effectChance: 0.12,
+    serveDelay: 1.05,
+  },
+  medio: {
+    reactionBias: 0.9,
+    moveDeadzone: 0.24,
+    aimSpread: 0.65,
+    lobChance: 0.34,
+    effectChance: 0.32,
+    serveDelay: 0.72,
+  },
+  dificil: {
+    reactionBias: 1.0,
+    moveDeadzone: 0.12,
+    aimSpread: 0.88,
+    lobChance: 0.4,
+    effectChance: 0.56,
+    serveDelay: 0.5,
+  },
+};
+
+function pseudoRand(seed: number): number {
+  const x = Math.sin(seed * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/**
+ * Determina si este bot debe atacar la bola (importante en 2v2 para que delantero y zaguero cooperen).
+ */
+function shouldBotChaseBall(state: MatchState, bot: PlayerState, predZ: number): boolean {
+  const teamMates = state.players.filter((p) => p.team === bot.team);
+  if (teamMates.length <= 1) return true;
+
+  const partner = teamMates.find((p) => p.id !== bot.id);
+  if (!partner) return true;
+
+  // Separación natural de roles en Frontenis 2v2:
+  // Delantero cubre cuadro 1..4.5, Zaguero cubre 4.5..rebote
+  if (bot.role === 'delantero') {
+    if (predZ < 15.2) return true;
+    const myDist = Math.hypot(bot.x - state.ball.x, bot.z - predZ);
+    const partnerDist = Math.hypot(partner.x - state.ball.x, partner.z - predZ);
+    return myDist + 2.2 < partnerDist;
+  }
+
+  // Zaguero
+  if (predZ >= 14.5) return true;
+  const myDist = Math.hypot(bot.x - state.ball.x, bot.z - predZ);
+  const partnerDist = Math.hypot(partner.x - state.ball.x, partner.z - predZ);
+  return myDist + 2.2 < partnerDist;
+}
+
+export function computeBotInput(
+  state: MatchState,
+  bot: PlayerState,
+  difficulty: BotDifficulty,
+  serveTimer: number,
+): PlayerInput {
+  const prof = DIFFICULTY[difficulty];
+  const r1 = pseudoRand(state.tick * 0.13 + (bot.team === 'A' ? 1 : 7));
+  const r2 = pseudoRand(state.tick * 0.29 + bot.x * 3.1);
+
+  const defaultHomeX =
+    bot.role === 'delantero' ? 3.5 : bot.role === 'zaguero' ? 6.2 : 5.0;
+  const defaultHomeZ =
+    bot.role === 'delantero' ? 11.5 : bot.role === 'zaguero' ? 20.5 : 16.5;
+
+  // Caso 1: Saque del propio bot
+  if (state.phase === 'serve_ready') {
+    if (state.serverPlayerId === bot.id) {
+      const serveZ = getServeLineZ(state.config.ruleSet) + 0.65;
+      const targetX = bot.team === 'A' ? 3.8 : 6.2;
+      const dx = targetX - bot.x;
+      const dz = serveZ - bot.z;
+      const ready = Math.abs(dx) < 0.8 && Math.abs(dz) < 0.8 && serveTimer >= prof.serveDelay;
+      const aimX = (r1 * 2 - 1) * prof.aimSpread * 0.65;
+      return {
+        moveX: clamp(dx, -1, 1),
+        moveZ: clamp(dz, -1, 1),
+        aimX,
+        aimY: 0,
+        effectHeld: r2 < prof.effectChance * 0.5,
+        shotRequest: ready ? (r2 < 0.25 ? 'alta' : 'rasante') : null,
+      };
+    }
+
+    // Resto del equipo espera en posición defensiva
+    const restX = bot.role === 'delantero' ? 3.8 : 5.4;
+    const restZ = bot.role === 'delantero' ? 12.8 : 20.2;
+    return {
+      moveX: clamp((restX - bot.x) * 0.8, -1, 1),
+      moveZ: clamp((restZ - bot.z) * 0.8, -1, 1),
+      aimX: 0,
+      aimY: 0,
+      effectHeld: false,
+      shotRequest: null,
+    };
+  }
+
+  // Caso 2: En rally
+  const myTurn = state.phase === 'rally' && state.activeTeam === bot.team;
+  let targetX = defaultHomeX;
+  let targetZ = defaultHomeZ;
+  let shotRequest: ShotType | null = null;
+  let aimX = 0;
+  let aimY = 0;
+  let effectHeld = false;
+
+  if (myTurn) {
+    const ball = state.ball;
+    const pred = state.predictedBounce;
+    const interceptX =
+      pred && pred.valid && ball.hitFrontis
+        ? clamp(pred.x, PLAYER_MIN_X + 0.3, COURT_WIDTH - 0.5)
+        : clamp(ball.x, PLAYER_MIN_X + 0.3, COURT_WIDTH - 0.5);
+    const interceptZ =
+      pred && pred.valid && ball.hitFrontis
+        ? clamp(pred.z + (ball.vz > 0 ? 1.1 : -0.4), PLAYER_MIN_Z + 1.0, PLAYER_MAX_Z - 1.0)
+        : clamp(ball.z + 0.8, PLAYER_MIN_Z + 1.0, PLAYER_MAX_Z - 1.0);
+
+    const chase = shouldBotChaseBall(state, bot, interceptZ);
+    if (chase) {
+      // Si la bola viene de regreso hacia nosotros, interceptamos por su línea
+      if (ball.hitFrontis) {
+        targetX = interceptX;
+        targetZ = interceptZ;
+      } else {
+        targetX = clamp(ball.x, PLAYER_MIN_X + 0.4, COURT_WIDTH - 0.4);
+        targetZ = clamp(ball.z + 0.9, PLAYER_MIN_Z + 1.2, PLAYER_MAX_Z - 1.2);
+      }
+
+      // Si estamos a distancia de golpe, ejecutamos el disparo
+      const distXZ = Math.hypot(ball.x - bot.x, ball.z - bot.z);
+      const canHitHeight = ball.y >= 0.08 && ball.y <= 3.15;
+      if (ball.hitFrontis && distXZ < 2.2 && canHitHeight && bot.hitCooldown <= 0) {
+        shotRequest = r1 < prof.lobChance ? 'alta' : 'rasante';
+        // En dificultades altas busca ángulos a la pared izquierda o contrarios al rival
+        const opponents = state.players.filter((p) => p.team !== bot.team);
+        const avgOppX = opponents.reduce((acc, p) => acc + p.x, 0) / Math.max(1, opponents.length);
+        const openSide = avgOppX > 5.2 ? -0.78 : 0.72;
+        aimX = clamp(openSide * prof.aimSpread + (r2 - 0.5) * 0.45, -0.95, 0.95);
+        aimY = shotRequest === 'alta' ? 0.35 : -0.25 + r2 * 0.4;
+        effectHeld = r2 < prof.effectChance;
+      }
+    } else {
+      // Cobertura táctica del compañero
+      targetX = bot.role === 'delantero' ? 3.2 : 6.4;
+      targetZ = bot.role === 'delantero' ? 10.8 : 21.0;
+    }
+  } else {
+    // Turno del rival: recolocarse con ligera lectura del juego
+    const opponentCount = state.players.filter((p) => p.team !== bot.team).length;
+    targetX = bot.role === 'delantero' ? 3.6 : opponentCount > 1 ? 6.0 : 5.0;
+    targetZ = bot.role === 'delantero' ? 12.2 : 19.8;
+    // Evitar estorbar exactamente en el mismo punto que el rival
+    if (state.ball.z > 12 && bot.role === 'solo') {
+      targetZ = clamp(state.ball.z - 2.0, 14.5, 20.5);
+    }
+  }
+
+  targetX = clamp(targetX, PLAYER_MIN_X, PLAYER_MAX_X - 1.5);
+  targetZ = clamp(targetZ, PLAYER_MIN_Z + 1.0, PLAYER_MAX_Z - 1.0);
+
+  const dx = targetX - bot.x;
+  const dz = targetZ - bot.z;
+  const dist = Math.hypot(dx, dz);
+
+  if (dist < prof.moveDeadzone) {
+    return {
+      moveX: 0,
+      moveZ: 0,
+      aimX,
+      aimY,
+      effectHeld,
+      shotRequest,
+    };
+  }
+
+  const speedScale = myTurn ? prof.reactionBias : 0.72 * prof.reactionBias;
+  return {
+    moveX: clamp((dx / dist) * speedScale, -1, 1),
+    moveZ: clamp((dz / dist) * speedScale, -1, 1),
+    aimX,
+    aimY,
+    effectHeld,
+    shotRequest,
+  };
+}

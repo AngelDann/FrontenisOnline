@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BALL_RADIUS,
+  CHAPA_HEIGHT,
+  COURT_WIDTH,
+  CUADRO_3_Z,
+  CUADRO_5_Z,
+  FIXED_DT,
+  FrontenisMatchEngine,
+  applyPasa,
+  applyPoint,
+  computeShotVelocity,
+  createInitialBall,
+  getSetTarget,
+  stepBallPhysics,
+} from '../index.js';
+
+function createTestEngine(overrides?: Partial<{ mode: '1v1' | '2v2'; ruleSet: 'olimpico' | 'preolimpico'; format: 'quick7' | 'set15' | 'official_bo3' }>) {
+  const mode = overrides?.mode ?? '1v1';
+  const ruleSet = overrides?.ruleSet ?? 'olimpico';
+  const format = overrides?.format ?? 'official_bo3';
+
+  const participants =
+    mode === '1v1'
+      ? [
+          { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A' as const, role: 'solo' as const, isBot: true },
+          { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B' as const, role: 'solo' as const, isBot: true },
+        ]
+      : [
+          { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A' as const, role: 'delantero' as const, isBot: true },
+          { profile: { id: 'p2', nickname: 'Bet', avatarId: 2, kitColor: 'dark' }, team: 'A' as const, role: 'zaguero' as const, isBot: true },
+          { profile: { id: 'p3', nickname: 'Cam', avatarId: 1, kitColor: 'white' }, team: 'B' as const, role: 'delantero' as const, isBot: true },
+          { profile: { id: 'p4', nickname: 'Dan', avatarId: 3, kitColor: 'white' }, team: 'B' as const, role: 'zaguero' as const, isBot: true },
+        ];
+
+  return new FrontenisMatchEngine(
+    { mode, ruleSet, format, botDifficulty: 'medio' },
+    participants,
+  );
+}
+
+test('Chapa inferior (<1m) genera falta de chapa', () => {
+  const ball = createInitialBall(5.0, CHAPA_HEIGHT - 0.35, 1.0);
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.vz = -20;
+  ball.isServeBall = false;
+
+  const res = stepBallPhysics(ball, 0.08, 'olimpico');
+  assert.equal(res.fault, 'chapa');
+});
+
+test('Pelota fuera a la derecha del frontis (>10m) genera fuera_frontis', () => {
+  const ball = createInitialBall(COURT_WIDTH + 0.5, 3.0, 0.8);
+  ball.vx = 0;
+  ball.vy = 0;
+  ball.vz = -20;
+  ball.isServeBall = false;
+
+  const res = stepBallPhysics(ball, 0.08, 'olimpico');
+  assert.equal(res.fault, 'fuera_frontis');
+});
+
+test('Saque corto antes de Cuadro 3 (10.5m) es falta_saque', () => {
+  const ball = createInitialBall(4.0, 0.5, CUADRO_3_Z - 1.5);
+  ball.hitFrontis = true;
+  ball.isServeBall = true;
+  ball.bouncesAfterFrontis = 0;
+  ball.vy = -12;
+  ball.vz = 5;
+
+  const res = stepBallPhysics(ball, 0.08, 'olimpico');
+  assert.equal(res.fault, 'falta_saque');
+});
+
+test('Saque largo más allá de Cuadro 5 (17.5m) es pasa en Olímpico y válido en Preolímpico', () => {
+  const ballOli = createInitialBall(4.5, 0.4, CUADRO_5_Z + 2.2);
+  ballOli.hitFrontis = true;
+  ballOli.isServeBall = true;
+  ballOli.bouncesAfterFrontis = 0;
+  ballOli.vy = -12;
+  ballOli.vz = 4;
+  const resOli = stepBallPhysics(ballOli, 0.08, 'olimpico');
+  assert.equal(resOli.pasa, true);
+  assert.equal(resOli.fault, null);
+
+  const ballPre = createInitialBall(4.5, 0.4, CUADRO_5_Z + 2.2);
+  ballPre.hitFrontis = true;
+  ballPre.isServeBall = true;
+  ballPre.bouncesAfterFrontis = 0;
+  ballPre.vy = -12;
+  ballPre.vz = 4;
+  const resPre = stepBallPhysics(ballPre, 0.08, 'preolimpico');
+  assert.equal(resPre.pasa, false);
+  assert.equal(resPre.fault, null);
+});
+
+test('Bote en contracancha (>10m) marca fuera_contracancha', () => {
+  const ball = createInitialBall(COURT_WIDTH + 0.6, BALL_RADIUS + 0.2, 12.0);
+  ball.hitFrontis = true;
+  ball.isServeBall = false;
+  ball.vy = -12;
+
+  const res = stepBallPhysics(ball, 0.06, 'olimpico');
+  assert.equal(res.fault, 'fuera_contracancha');
+});
+
+test('Doble bote tras frontis marca doble_bote', () => {
+  const ball = createInitialBall(4.0, BALL_RADIUS + 0.2, 14.0);
+  ball.hitFrontis = true;
+  ball.isServeBall = false;
+  ball.bouncesAfterFrontis = 1;
+  ball.vy = -12;
+
+  const res = stepBallPhysics(ball, 0.06, 'olimpico');
+  assert.equal(res.fault, 'doble_bote');
+});
+
+test('Saque calibrado en Olímpico cae válido entre Cuadro 3 y Cuadro 5', () => {
+  const shot = computeShotVelocity({
+    x: 3.8,
+    y: 1.0,
+    z: CUADRO_5_Z + 0.55,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: 0,
+    effectActive: false,
+    isServe: true,
+    ruleSet: 'olimpico',
+  });
+
+  const ball = createInitialBall(3.8, 1.0, CUADRO_5_Z + 0.55);
+  ball.vx = shot.vx;
+  ball.vy = shot.vy;
+  ball.vz = shot.vz;
+  ball.spinX = shot.spinX;
+  ball.spinY = shot.spinY;
+  ball.isServeBall = true;
+
+  let hitFrontis = false;
+  let validBounce = false;
+  for (let i = 0; i < 240; i++) {
+    const res = stepBallPhysics(ball, FIXED_DT, 'olimpico');
+    assert.equal(res.fault, null, `No debería haber falta en el saque: ${res.fault}`);
+    assert.equal(res.pasa, false, 'No debería ser pasa en saque neutro');
+    if (ball.hitFrontis) hitFrontis = true;
+    if (ball.bouncesAfterFrontis === 1) {
+      validBounce = true;
+      assert.ok(ball.z >= CUADRO_3_Z && ball.z <= CUADRO_5_Z, `Bote fuera de zona: z=${ball.z}`);
+      break;
+    }
+  }
+  assert.ok(hitFrontis, 'El saque debe tocar el frontis');
+  assert.ok(validBounce, 'El saque debe dar su primer bote válido');
+});
+
+test('Regla de 1ra pasa repite saque y 2da pasa da tanto al rival', () => {
+  const engine = createTestEngine({ ruleSet: 'olimpico' });
+  const first = applyPasa(engine.state);
+  assert.equal(first.isDoublePasa, false);
+  assert.equal(engine.state.phase, 'pasa_notice');
+  assert.equal(engine.state.scores.B, 0);
+
+  const second = applyPasa(engine.state);
+  assert.equal(second.isDoublePasa, true);
+  assert.equal(second.winner, 'B');
+  assert.equal(engine.state.scores.B, 1);
+  assert.equal(engine.state.lastPointReason, 'doble_pasa');
+});
+
+test('Puntuación oficial FIPV al mejor de 3 sets (15 / 15 / 10)', () => {
+  const engine = createTestEngine({ format: 'official_bo3' });
+  assert.equal(getSetTarget('official_bo3', 1), 15);
+  assert.equal(getSetTarget('official_bo3', 3), 10);
+
+  for (let i = 0; i < 15; i++) applyPoint(engine.state, 'A', 'doble_bote');
+  assert.equal(engine.state.setsWon.A, 1);
+  assert.equal(engine.state.currentSet, 2);
+  assert.equal(engine.state.scores.A, 0);
+
+  for (let i = 0; i < 15; i++) applyPoint(engine.state, 'B', 'chapa');
+  assert.equal(engine.state.setsWon.B, 1);
+  assert.equal(engine.state.currentSet, 3);
+  assert.equal(engine.state.setTarget, 10);
+
+  for (let i = 0; i < 10; i++) applyPoint(engine.state, 'A', 'doble_bote');
+  assert.equal(engine.state.phase, 'match_over');
+  assert.equal(engine.state.matchWinner, 'A');
+});
+
+test('Simulación de rally 2v2 con COM bots progresa sin errores ni NaN', () => {
+  const engine = createTestEngine({ mode: '2v2', ruleSet: 'olimpico', format: 'quick7' });
+  let maxRally = 0;
+  for (let i = 0; i < 60 * 14; i++) {
+    engine.step(FIXED_DT);
+    assert.ok(Number.isFinite(engine.state.ball.x) && Number.isFinite(engine.state.ball.y) && Number.isFinite(engine.state.ball.z));
+    if (engine.state.rallyCount > maxRally) maxRally = engine.state.rallyCount;
+  }
+  assert.ok(maxRally >= 2, `Los bots 2v2 deberían intercambiar al menos 2 golpes (fue ${maxRally})`);
+});

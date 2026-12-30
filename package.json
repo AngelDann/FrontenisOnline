@@ -1,0 +1,25 @@
+{
+  "name": "frontenis-online",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Frontenis Online 3D para PC - Three.js + React + Tailwind + Node.js + Socket.IO",
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,green\" \"npm run dev --workspace=@frontenis/server\" \"npm run dev --workspace=@frontenis/client\"",
+    "dev:shared": "npm run dev --workspace=@frontenis/shared",
+    "build:shared": "npm run build --workspace=@frontenis/shared",
+    "build:server": "npm run build --workspace=@frontenis/server",
+    "build:client": "npm run build --workspace=@frontenis/client",
+    "build": "npm run build:shared && npm run build:server && npm run build:client",
+    "test": "npm run test --workspace=@frontenis/shared",
+    "start": "npm run start --workspace=@frontenis/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  }
+}
