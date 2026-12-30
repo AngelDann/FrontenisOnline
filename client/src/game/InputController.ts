@@ -484,6 +484,7 @@ export class InputController {
   public addTouchCameraDelta(dx: number, dy: number): void {
     if (!this.enabled) return;
     this.touchActive = true;
+    this.touchAimActive = false;
     const rotSpeed = 0.0052 * this.sensitivity;
     this.camYaw = wrapAngle(this.camYaw - dx * rotSpeed);
     this.camPitch = clamp(
@@ -839,7 +840,7 @@ export class InputController {
 
     // Re-proyectar puntero 3D sobre frontis y pared izquierda en cada frame
     const allowLeftWall = !this.canChargeServe;
-    if (this.pointerLocked || (this.touchActive && this.cameraMode === 'first-person')) {
+    if (this.pointerLocked || (this.touchActive && !this.touchAimActive)) {
       const centerAim = this.aimResolvers.centerToAim?.(this.localPlayerZ, allowLeftWall);
       if (centerAim) {
         this.mouseAimX = centerAim.aimX;
@@ -997,7 +998,7 @@ export class InputController {
       aimY = this.mouseAimY;
       aimWall = this.mouseAimWall;
       aimWallZ = this.mouseAimWallZ;
-    } else if (this.touchActive && this.cameraMode === 'first-person') {
+    } else if (this.touchActive && !this.touchAimActive) {
       aimX = this.touchAimX;
       aimY = this.touchAimY;
       aimWall = this.touchAimWall;

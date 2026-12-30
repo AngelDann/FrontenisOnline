@@ -225,6 +225,10 @@ export default function App() {
   flashRevealRef.current = flashRevealTransition;
   const isTouchDevice = useIsTouchDevice();
   const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
+  // Modo experto: sin ayudas visuales (el tutorial siempre las conserva)
+  const assistsEnabled = !settings.noAssists || screen === 'playing_tutorial';
+  const assistsEnabledRef = useRef(assistsEnabled);
+  assistsEnabledRef.current = assistsEnabled;
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
@@ -616,8 +620,9 @@ export default function App() {
     sceneRef.current?.setGraphicsQuality(settings.graphicsQuality);
     sceneRef.current?.setCourtTheme(settings.courtTheme);
     sceneRef.current?.setLightingPreset(settings.lightingPreset);
+    sceneRef.current?.setAssistsEnabled(assistsEnabled);
     saveSettings(settings);
-  }, [settings]);
+  }, [settings, assistsEnabled]);
 
   const cycleLightingPreset = useCallback(() => {
     const order: LightingPreset[] = ['morning', 'golden', 'night'];
@@ -1154,6 +1159,7 @@ export default function App() {
       settings.lightingPreset,
     );
     scene.setCameraMode(settings.cameraMode);
+    scene.setAssistsEnabled(assistsEnabledRef.current);
     sceneRef.current = scene;
 
     const inputCtrl = new InputController(
@@ -2534,6 +2540,8 @@ export default function App() {
         <LobbyScreen
           profile={profile}
           courtTheme={settings.courtTheme}
+          noAssists={settings.noAssists}
+          onChangeNoAssists={(noAssists) => setSettings((s) => ({ ...s, noAssists }))}
           room={room}
           rooms={publicRooms}
           serverOnline={serverOnline}
@@ -2618,6 +2626,7 @@ export default function App() {
             controlBindings={settings.controlBindings}
             cameraMode={settings.cameraMode}
             showControlsHint={settings.showControlsHint}
+            assistsEnabled={assistsEnabled}
             muted={settings.muted}
             musicEnabled={settings.musicEnabled}
             isOnline={screen === 'playing_online'}
@@ -2706,7 +2715,8 @@ export default function App() {
               layout={settings.touchLayout}
               hapticsEnabled={settings.gamepadVibration}
               staminaPct={Math.round(localPlayer?.stamina ?? 100)}
-              requiredSide={requiredSide}
+              requiredSide={assistsEnabled ? requiredSide : 'either'}
+              assistsEnabled={assistsEnabled}
               isMyServe={isMyServe}
               isAirborne={Boolean(localPlayer?.isJumping)}
               effectActive={effectActiveUI}
@@ -2984,6 +2994,8 @@ export default function App() {
           onChangeLighting={(lightingPreset) => setSettings((s) => ({ ...s, lightingPreset }))}
           courtTheme={settings.courtTheme}
           onChangeCourtTheme={(courtTheme) => setSettings((s) => ({ ...s, courtTheme }))}
+          noAssists={settings.noAssists}
+          onChangeNoAssists={(noAssists) => setSettings((s) => ({ ...s, noAssists }))}
           onOpenLoadout={handleOpenLoadout}
           onStart={handleStartSoloMatch}
           onClose={() => setShowSoloModal(false)}

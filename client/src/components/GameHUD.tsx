@@ -56,6 +56,8 @@ interface GameHUDProps {
   controlBindings?: ControlBindings;
   cameraMode: CameraMode;
   showControlsHint: boolean;
+  /** false = modo experto: sin mira, medidores de fuerza ni consejos. */
+  assistsEnabled?: boolean;
   muted: boolean;
   musicEnabled: boolean;
   isOnline: boolean;
@@ -99,6 +101,7 @@ export function GameHUD({
   controlBindings,
   cameraMode,
   showControlsHint,
+  assistsEnabled = true,
   muted,
   musicEnabled,
   isOnline,
@@ -198,12 +201,14 @@ export function GameHUD({
   const activeBallType = resolveBallType(state.config.ballType);
   const activeBallDef = getBallDef(activeBallType);
   const ballBehindInFP =
+    assistsEnabled &&
     cameraMode === 'first-person' &&
     state.phase === 'rally' &&
     localPlayer !== undefined &&
     state.ball.z > localPlayer.z + 0.8;
 
   const showSideCue =
+    assistsEnabled &&
     state.phase === 'rally' &&
     state.activeTeam === localTeam &&
     state.ball.hitFrontis &&
@@ -250,7 +255,7 @@ export function GameHUD({
     : 0;
   const sprintBlurOpacity = isSprinting ? Math.max(0.55, sprintSpeedRatio) : 0;
 
-  const chargeVignetteOpacity = serveChargeState.charging
+  const chargeVignetteOpacity = assistsEnabled && serveChargeState.charging
     ? Math.min(0.58, 0.16 + serveChargeState.power * 0.42)
     : 0;
   const chargeVignetteColor =
@@ -261,7 +266,8 @@ export function GameHUD({
         : 'rgba(132, 204, 22, 0.44)';
 
   const showCompass =
-    cameraMode === 'first-person' || fpLook.pointerLocked || Math.abs(fpLook.yaw) > 0.25;
+    assistsEnabled &&
+    (cameraMode === 'first-person' || fpLook.pointerLocked || Math.abs(fpLook.yaw) > 0.25);
   const isBestOf3 = state.config.format === 'official_bo3';
   const showSpeedChip = state.phase === 'rally' && state.lastShotSpeedKmh > 0;
 
@@ -286,10 +292,16 @@ export function GameHUD({
         }}
       />
 
-      {/* Crosshair mínimo en cámara 360° bloqueada */}
-      {fpLook.pointerLocked && (
+      {/* Crosshair mínimo en cámara 360° bloqueada o mira táctil móvil */}
+      {assistsEnabled && (fpLook.pointerLocked || touchControlsActive) && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
-          <div className="w-2 h-2 rounded-full border border-limefront bg-white/80 shadow-[0_0_8px_rgba(217,255,63,0.9)]" />
+          <div
+            className={`w-2.5 h-2.5 rounded-full border-2 transition-colors ${
+              localAimWall === 'left_wall'
+                ? 'border-cyan-300 bg-cyan-200/80 shadow-[0_0_10px_rgba(34,211,238,0.95)]'
+                : 'border-limefront bg-white/80 shadow-[0_0_8px_rgba(217,255,63,0.9)]'
+            }`}
+          />
         </div>
       )}
 
@@ -658,7 +670,7 @@ export function GameHUD({
         )}
 
         {/* Medidor de potencia en RALLY: visible ÚNICAMENTE al mantener pulsado */}
-        {isChargingRally && (
+        {assistsEnabled && isChargingRally && (
           <div className="w-52 sm:w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
             <div className="flex items-center justify-between mb-1.5">
               <span
@@ -727,7 +739,7 @@ export function GameHUD({
         )}
 
         {/* Medidor de SAQUE (compacto, iconos de zonas en lugar de textos largos) */}
-        {isMyServe && (
+        {assistsEnabled && isMyServe && (
           <div
             className={`${
               touchControlsActive ? 'w-48 max-w-[46vw] px-2.5 py-1.5' : 'w-64 max-w-[90vw] px-3.5 py-2.5'
@@ -803,7 +815,7 @@ export function GameHUD({
 
         {/* Señales direccionales Revés ◀ / Efecto ↙ / Derecha ▶ (en móvil los propios botones destacan el lado) */}
         {!touchControlsActive &&
-          (showSideCue || wrongSideActive || (effectActive && isMyTurn)) &&
+          assistsEnabled && (showSideCue || wrongSideActive || (effectActive && isMyTurn)) &&
           !isMyServe && (
           <div className="flex items-center gap-2">
             {/* Revés (Izquierda) */}
@@ -977,7 +989,7 @@ export function GameHUD({
         )}
 
         {/* Micro-pista discreta en esquina inferior derecha (solo en PC si showControlsHint está activo) */}
-        {showControlsHint && !touchControlsActive && (
+        {assistsEnabled && showControlsHint && !touchControlsActive && (
           <button
             type="button"
             onClick={onOpenControls}

@@ -15,6 +15,7 @@ import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { BallTypePicker } from './BallTypePicker';
 import { CourtThemePicker } from './CourtThemePicker';
+import { NoAssistsToggle } from './NoAssistsToggle';
 import type { LoadoutTab } from './LoadoutScreen';
 
 interface SoloSetupModalProps {
@@ -23,6 +24,8 @@ interface SoloSetupModalProps {
   onChangeLighting: (preset: LightingPreset) => void;
   courtTheme: CourtTheme;
   onChangeCourtTheme: (theme: CourtTheme) => void;
+  noAssists: boolean;
+  onChangeNoAssists: (value: boolean) => void;
   onOpenLoadout: (tab?: LoadoutTab) => void;
   onStart: (config: MatchConfig) => void;
   onClose: () => void;
@@ -34,6 +37,8 @@ export function SoloSetupModal({
   onChangeLighting,
   courtTheme,
   onChangeCourtTheme,
+  noAssists,
+  onChangeNoAssists,
   onOpenLoadout,
   onStart,
   onClose,
@@ -343,6 +348,8 @@ export function SoloSetupModal({
             </div>
           </div>
         </div>
+
+        <NoAssistsToggle value={noAssists} onChange={onChangeNoAssists} className="mt-4" />
 
         <button
           type="button"

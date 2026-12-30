@@ -55,6 +55,8 @@ export interface GameSettings {
   gamepadVibration: boolean;
   gamepadDeadzone: number;
   showControlsHint: boolean;
+  /** Modo experto: oculta todas las ayudas visuales (mira, medidores, consejos). */
+  noAssists: boolean;
   screenTransitions: boolean;
   touchControlsMode: TouchControlsMode;
   touchControlsSize: TouchControlsSize;
@@ -170,6 +172,7 @@ export function loadSettings(): GameSettings {
             ? Math.min(0.4, Math.max(0.05, parsed.gamepadDeadzone))
             : 0.16,
         showControlsHint: parsed.showControlsHint !== false,
+        noAssists: parsed.noAssists === true,
         screenTransitions: parsed.screenTransitions !== false,
         touchControlsMode:
           parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off'
@@ -208,6 +211,7 @@ export function loadSettings(): GameSettings {
     gamepadVibration: true,
     gamepadDeadzone: 0.16,
     showControlsHint: true,
+    noAssists: false,
     screenTransitions: true,
     touchControlsMode: 'auto',
     touchControlsSize: 'normal',

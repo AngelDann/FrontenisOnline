@@ -27,6 +27,7 @@ interface TouchControlsProps {
   hapticsEnabled: boolean;
   staminaPct: number;
   requiredSide: SwingSide | 'either';
+  assistsEnabled?: boolean;
   isMyServe: boolean;
   isAirborne: boolean;
   effectActive: boolean;
@@ -144,6 +145,7 @@ export function TouchControls({
   hapticsEnabled,
   staminaPct,
   requiredSide,
+  assistsEnabled = true,
   isMyServe,
   isAirborne,
   effectActive,
@@ -245,17 +247,13 @@ export function TouchControls({
     input?.setTouchSprint(sprintBtnHeld);
   };
 
-  // Zona libre de apuntado (3P) o giro de cámara (1P)
+  // Zona libre: mueve la mira / cámara del personaje (1P y 3P)
   const handleAimDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (aimPointerIdRef.current !== null) return;
     if ((e.target as HTMLElement)?.closest('button, [data-touch-control="true"]')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     aimPointerIdRef.current = e.pointerId;
     aimLastPosRef.current = { x: e.clientX, y: e.clientY };
-
-    if (cameraMode === 'third-person') {
-      input?.setTouchAimScreen(e.clientX, e.clientY);
-    }
   };
 
   const handleAimMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -263,12 +261,7 @@ export function TouchControls({
     const dx = e.clientX - aimLastPosRef.current.x;
     const dy = e.clientY - aimLastPosRef.current.y;
     aimLastPosRef.current = { x: e.clientX, y: e.clientY };
-
-    if (cameraMode === 'first-person') {
-      input?.addTouchCameraDelta(dx, dy);
-    } else {
-      input?.setTouchAimScreen(e.clientX, e.clientY);
-    }
+    input?.addTouchCameraDelta(dx, dy);
   };
 
   const handleAimUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -339,7 +332,7 @@ export function TouchControls({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none">
-      {/* Zona táctil libre detrás de los botones: apunta en 3P o gira cámara en 1P */}
+      {/* Zona táctil libre detrás de los botones: mueve la mira/cámara en 1P y 3P */}
       <div
         onPointerDown={handleAimDown}
         onPointerMove={handleAimMove}
@@ -465,7 +458,7 @@ export function TouchControls({
           }`}
           aria-label="Golpe de Derecha"
         >
-          {forehandActive && isCharging && (
+          {assistsEnabled && forehandActive && isCharging && (
             <RadialProgressRing progress={chargingPower} color={chargeRingColor} strokeWidth={4.5} />
           )}
           <ChevronRight className="w-7 h-7 stroke-[3] -mb-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]" />
@@ -498,7 +491,7 @@ export function TouchControls({
           }`}
           aria-label="Golpe de Revés"
         >
-          {backhandActive && isCharging && (
+          {assistsEnabled && backhandActive && isCharging && (
             <RadialProgressRing progress={chargingPower} color={chargeRingColor} strokeWidth={4.5} />
           )}
           <ChevronLeft className="w-6 h-6 stroke-[3] -mb-0.5" />
@@ -529,7 +522,7 @@ export function TouchControls({
           }`}
           aria-label="Globo alto"
         >
-          {lobActive && isCharging && (
+          {assistsEnabled && lobActive && isCharging && (
             <RadialProgressRing progress={chargingPower} color="#fbbf24" strokeWidth={4.5} />
           )}
           <ArrowUp className="w-4 h-4 stroke-[2.8]" />

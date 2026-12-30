@@ -57,6 +57,8 @@ export class FrontenisScene {
   private disposed = false;
 
   private cameraMode: CameraMode = 'third-person';
+  /** Ayudas visuales en cancha (mira, rebote predicho, zona de saque). */
+  private assistsEnabled = true;
   private graphicsQuality: GraphicsQuality = 'ultra';
   private lightingPreset: LightingPreset = 'golden';
   private courtTheme: CourtTheme = 'clasica';
@@ -451,6 +453,10 @@ export class FrontenisScene {
     }
   }
 
+  public setAssistsEnabled(enabled: boolean): void {
+    this.assistsEnabled = enabled;
+  }
+
   public setCameraMode(mode: CameraMode): void {
     if (this.cameraMode === mode) return;
     this.cameraMode = mode;
@@ -823,8 +829,8 @@ export class FrontenisScene {
 
     // Resaltar zona válida de saque (Cuadro 3 -> Cuadro 5) durante serve_ready
     const isServePhase = state.phase === 'serve_ready' || state.phase === 'pasa_notice';
-    this.frontisServeZoneMesh.visible = isServePhase;
-    if (isServePhase) {
+    this.frontisServeZoneMesh.visible = isServePhase && this.assistsEnabled;
+    if (isServePhase && this.assistsEnabled) {
       const zLen =
         state.config.ruleSet === 'olimpico' ? CUADRO_5_Z - CUADRO_3_Z : 19.5 - CUADRO_3_Z;
       this.frontisServeZoneMesh.scale.set(1, zLen / (CUADRO_5_Z - CUADRO_3_Z), 1);
@@ -835,12 +841,13 @@ export class FrontenisScene {
 
     const localPlayer = state.players.find((p) => p.id === localPlayerId) ?? state.players[0];
     const showReticle =
-      (state.phase === 'serve_ready' && state.serverPlayerId === localPlayer?.id) ||
-      (state.phase === 'rally' && state.activeTeam === localPlayer?.team);
+      this.assistsEnabled &&
+      ((state.phase === 'serve_ready' && state.serverPlayerId === localPlayer?.id) ||
+        (state.phase === 'rally' && state.activeTeam === localPlayer?.team));
 
     this.ballRenderer.sync(
       state.ball,
-      state.phase === 'rally' ? state.predictedBounce : null,
+      state.phase === 'rally' && this.assistsEnabled ? state.predictedBounce : null,
       localAimX,
       localAimY,
       localEffect,
@@ -1026,7 +1033,8 @@ export class FrontenisScene {
         4.6,
         16.8,
       );
-      const isFreeOrbited = Math.abs(orbitYaw) > 0.04;
+      const isFreeOrbited =
+        Math.abs(orbitYaw) > 0.04 || Math.abs(cameraLook.pitch - 0.06) > 0.03;
 
       if (localPlayer && isFreeOrbited) {
         const sinY = Math.sin(orbitYaw);

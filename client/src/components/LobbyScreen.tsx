@@ -47,10 +47,13 @@ import { BallIcon, BallTypePicker } from './BallTypePicker';
 import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
 import { RoomChat } from './RoomChat';
+import { NoAssistsToggle } from './NoAssistsToggle';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
   courtTheme: CourtTheme;
+  noAssists: boolean;
+  onChangeNoAssists: (value: boolean) => void;
   room: RoomState | null;
   rooms: RoomSummary[];
   serverOnline: boolean;
@@ -81,6 +84,8 @@ interface LobbyScreenProps {
 export function LobbyScreen({
   profile,
   courtTheme,
+  noAssists,
+  onChangeNoAssists,
   room,
   rooms,
   serverOnline,
@@ -604,6 +609,8 @@ export function LobbyScreen({
             variant="embedded"
             onSend={onSendChat}
           />
+
+          <NoAssistsToggle value={noAssists} onChange={onChangeNoAssists} />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
