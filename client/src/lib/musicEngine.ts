@@ -1,8 +1,10 @@
 export type MusicTrack = 'menu' | 'match' | 'none';
+export type MusicIntensity = 'normal' | 'intense' | 'clutch';
 
 export interface MatchSongInfo {
   id: string;
   name: string;
+  intensity: MusicIntensity;
 }
 
 const LOOKAHEAD_MS = 25;
@@ -51,12 +53,16 @@ interface MatchSongDef extends MatchSongInfo {
   snareFillBars: number[];
 }
 
-// 6 pistas procedurales distintas para los partidos (1 original + 5 nuevas)
+// 7 pistas procedurales organizadas por nivel de tensión según el puntaje:
+// - normal: inicio de set (alegres / funk / groove)
+// - intense: mitad-final de set (más rápidas y enérgicas)
+// - clutch: punto de set / punto de partido (máxima tensión y velocidad)
 const MATCH_SONGS: MatchSongDef[] = [
   // Original
   {
     id: 'fronton_arcade',
     name: 'Frontón Arcade',
+    intensity: 'normal',
     bpm: 126,
     chords: [
       [52, 55, 59, 64], // Em
@@ -83,6 +89,7 @@ const MATCH_SONGS: MatchSongDef[] = [
   {
     id: 'veracruz_funk',
     name: 'Veracruz Funk',
+    intensity: 'normal',
     bpm: 118,
     chords: [
       [50, 53, 57, 60, 64], // Dm9
@@ -116,7 +123,8 @@ const MATCH_SONGS: MatchSongDef[] = [
   {
     id: 'pelota_turbo',
     name: 'Pelota Turbo',
-    bpm: 136,
+    intensity: 'clutch',
+    bpm: 138,
     chords: [
       [53, 56, 60, 65], // Fm
       [49, 53, 56, 61], // Db
@@ -142,6 +150,7 @@ const MATCH_SONGS: MatchSongDef[] = [
   {
     id: 'sol_de_cancha',
     name: 'Sol de Cancha',
+    intensity: 'normal',
     bpm: 122,
     chords: [
       [48, 52, 55, 59], // Cmaj7
@@ -175,7 +184,8 @@ const MATCH_SONGS: MatchSongDef[] = [
   {
     id: 'noche_de_rebote',
     name: 'Noche de Rebote',
-    bpm: 130,
+    intensity: 'intense',
+    bpm: 132,
     chords: [
       [47, 50, 54, 59], // Bm
       [55, 59, 62, 67], // G
@@ -201,7 +211,8 @@ const MATCH_SONGS: MatchSongDef[] = [
   {
     id: 'campeon_fipv',
     name: 'Campeón FIPV',
-    bpm: 134,
+    intensity: 'intense',
+    bpm: 135,
     chords: [
       [50, 54, 57, 62], // D
       [57, 61, 64, 69], // A
@@ -229,6 +240,39 @@ const MATCH_SONGS: MatchSongDef[] = [
     hatBrightness: 8800,
     snareFillBars: [3, 6, 7],
   },
+  // Nueva #6 (7.ª pista): Tensión máxima de punto de partido (CLUTCH)
+  {
+    id: 'punto_de_partido',
+    name: 'Punto de Partido',
+    intensity: 'clutch',
+    bpm: 142,
+    chords: [
+      [55, 58, 62, 67], // Gm
+      [51, 55, 58, 63], // Eb
+      [48, 51, 55, 60], // Cm
+      [50, 54, 57, 60], // D7
+      [55, 58, 62, 67], // Gm
+      [53, 57, 60, 65], // F
+      [51, 55, 58, 63], // Eb
+      [50, 54, 57, 62], // D
+    ],
+    bassRoots: [43, 39, 36, 38, 43, 41, 39, 38],
+    arpPattern: [0, 3, 1, 2, 3, 0, 2, 1, 0, 3, 2, 1, 3, 2, 1, 0],
+    melody: [
+      79, null, 79, 82, null, 86, null, 82, 81, null, 79, null, 77, null, 79, null,
+      82, null, 82, 86, null, 87, null, 86, 84, null, 82, null, 79, null, null, null,
+      84, null, 82, 79, null, 84, null, 86, 87, null, 86, null, 84, null, 82, null,
+      81, null, 84, 81, null, 78, null, 81, 86, null, 84, null, 81, null, null, null,
+    ],
+    leadWave: 'sawtooth',
+    leadCutoff: 3600,
+    leadGain: 0.056,
+    padCutoff: 2350,
+    bassCutoff: 1080,
+    kickStyle: 'driving',
+    hatBrightness: 10200,
+    snareFillBars: [1, 3, 5, 7],
+  },
 ];
 
 /**
@@ -242,6 +286,7 @@ export class MusicEngine {
 
   private track: MusicTrack = 'none';
   private matchSongIdx = 0;
+  private matchIntensity: MusicIntensity = 'normal';
   private enabled = true;
   private running = false;
   private timerId: number | null = null;
@@ -264,22 +309,63 @@ export class MusicEngine {
   }
 
   public getMatchSongList(): MatchSongInfo[] {
-    return MATCH_SONGS.map(({ id, name }) => ({ id, name }));
+    return MATCH_SONGS.map(({ id, name, intensity }) => ({ id, name, intensity }));
   }
 
   public getCurrentMatchSong(): MatchSongInfo {
     const song = MATCH_SONGS[this.matchSongIdx] ?? MATCH_SONGS[0];
-    return { id: song.id, name: song.name };
+    return { id: song.id, name: song.name, intensity: song.intensity };
   }
 
-  public selectRandomMatchSong(excludeCurrent = true): MatchSongInfo {
-    if (MATCH_SONGS.length > 1) {
-      let nextIdx = Math.floor(Math.random() * MATCH_SONGS.length);
-      if (excludeCurrent && nextIdx === this.matchSongIdx) {
-        nextIdx = (nextIdx + 1 + Math.floor(Math.random() * (MATCH_SONGS.length - 1))) % MATCH_SONGS.length;
-      }
-      this.matchSongIdx = nextIdx;
+  public getMatchIntensity(): MusicIntensity {
+    return this.matchIntensity;
+  }
+
+  private getPoolIndicesForIntensity(intensity: MusicIntensity): number[] {
+    if (intensity === 'clutch') {
+      // Pistas más tensas y movidas para punto de partido / final de set
+      return MATCH_SONGS.map((s, idx) =>
+        s.intensity === 'clutch' || s.id === 'campeon_fipv' ? idx : -1,
+      ).filter((i) => i >= 0);
     }
+    if (intensity === 'intense') {
+      return MATCH_SONGS.map((s, idx) =>
+        s.intensity === 'intense' || s.id === 'pelota_turbo' ? idx : -1,
+      ).filter((i) => i >= 0);
+    }
+    return MATCH_SONGS.map((s, idx) => (s.intensity === 'normal' ? idx : -1)).filter((i) => i >= 0);
+  }
+
+  public setMatchIntensity(intensity: MusicIntensity): { changed: boolean; song: MatchSongInfo } {
+    this.matchIntensity = intensity;
+    const pool = this.getPoolIndicesForIntensity(intensity);
+    if (!pool.includes(this.matchSongIdx)) {
+      const song = this.selectRandomMatchSong(true, intensity);
+      return { changed: true, song };
+    }
+    return { changed: false, song: this.getCurrentMatchSong() };
+  }
+
+  public selectRandomMatchSong(
+    excludeCurrent = true,
+    intensityOverride?: MusicIntensity,
+  ): MatchSongInfo {
+    const targetIntensity = intensityOverride ?? this.matchIntensity;
+    this.matchIntensity = targetIntensity;
+    const pool = this.getPoolIndicesForIntensity(targetIntensity);
+    const candidates =
+      pool.length > 0 ? pool : MATCH_SONGS.map((_s, idx) => idx);
+
+    if (candidates.length > 1) {
+      const filtered = excludeCurrent
+        ? candidates.filter((i) => i !== this.matchSongIdx)
+        : candidates;
+      const pickFrom = filtered.length > 0 ? filtered : candidates;
+      this.matchSongIdx = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    } else if (candidates.length === 1) {
+      this.matchSongIdx = candidates[0];
+    }
+
     this.currentStep = 0;
     if (this.ctx) {
       this.nextNoteTime = this.ctx.currentTime + 0.08;
@@ -330,7 +416,8 @@ export class MusicEngine {
 
   private getBpm(): number {
     if (this.track === 'match') {
-      return MATCH_SONGS[this.matchSongIdx]?.bpm ?? 126;
+      const base = MATCH_SONGS[this.matchSongIdx]?.bpm ?? 126;
+      return this.matchIntensity === 'clutch' ? base + 5 : base;
     }
     return 108;
   }

@@ -306,14 +306,15 @@ export class PlayerMesh {
     const baseYaw = Math.atan2(player.facingX, -player.facingZ);
     this.bodyGroup.rotation.y += (baseYaw - this.bodyGroup.rotation.y) * Math.min(1, dt * 14);
 
-    // Animación de carrera en piernas
+    // Animación de carrera en piernas (más rápida y amplia en Sprint)
     const speed = Math.hypot(player.vx, player.vz);
     if (speed > 0.35) {
-      this.animPhase += dt * (6.2 + speed * 0.95);
-      const runSwing = Math.sin(this.animPhase) * 0.58;
+      const sprintMult = player.sprinting ? 1.32 : 1.0;
+      this.animPhase += dt * (6.2 + speed * 0.95) * sprintMult;
+      const runSwing = Math.sin(this.animPhase) * (player.sprinting ? 0.78 : 0.58);
       this.leftLeg.rotation.x = runSwing;
       this.rightLeg.rotation.x = -runSwing;
-      this.bodyGroup.position.y = Math.abs(Math.cos(this.animPhase)) * 0.055;
+      this.bodyGroup.position.y = Math.abs(Math.cos(this.animPhase)) * (player.sprinting ? 0.08 : 0.055);
     } else {
       this.leftLeg.rotation.x *= 0.82;
       this.rightLeg.rotation.x *= 0.82;
@@ -573,6 +574,13 @@ export class PlayerMesh {
 
     this.upperBody.rotation.y = this.upperYaw;
     this.upperBody.rotation.z = this.upperLean;
+    // Inclinación atlética hacia adelante al sprintar o postura agachada al cargar golpe
+    const targetForwardLean = player.sprinting
+      ? -0.2
+      : player.chargeActive
+        ? -0.1 - player.chargeLevel * 0.08
+        : 0;
+    this.upperBody.rotation.x += (targetForwardLean - this.upperBody.rotation.x) * Math.min(1, dt * 12);
     // La cabeza contra-rota suavemente para seguir mirando la pelota al frente
     this.headGroup.rotation.y = -this.upperYaw * 0.62;
 

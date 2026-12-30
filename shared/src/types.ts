@@ -95,6 +95,7 @@ export interface PlayerInput {
   aimY: number; // -1 bajo, 0 medio, +1 alto
   aimWall?: AimWall; // 'frontis' o 'left_wall' (dos paredes)
   aimWallZ?: number; // coordenada Z objetivo sobre la pared izquierda
+  sprintHeld?: boolean; // true mientras mantiene botón de correr (Sprint)
   effectHeld: boolean;
   shotRequest: ShotType | null;
   swingSide?: SwingSide;
@@ -126,6 +127,9 @@ export interface PlayerState {
   serveCharging: boolean;
   chargeActive: boolean;
   chargeLevel: number;
+  stamina: number; // 0..100 barra de estamina para correr
+  sprinting: boolean;
+  staminaExhausted: boolean;
   wrongSideTimer: number; // > 0 tras fallar golpe por lado incorrecto
   expectedSide: SwingSide | null;
   aimX: number;

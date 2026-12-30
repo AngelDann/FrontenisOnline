@@ -1,5 +1,7 @@
 import type { SfxEvent, SfxKind } from '@frontenis/shared';
-import { MusicEngine, type MusicTrack } from './musicEngine';
+import { MusicEngine, type MusicIntensity, type MusicTrack } from './musicEngine';
+
+export type { MusicIntensity };
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -13,7 +15,11 @@ class SoundEngine {
   private musicVolume = 0.45;
   private sfxVolume = 0.85;
   private desiredTrack: MusicTrack = 'menu';
-  private songListeners = new Set<(name: string) => void>();
+  private songListeners = new Set<(info: { name: string; intensity: MusicIntensity }) => void>();
+  private chargeOsc: OscillatorNode | null = null;
+  private chargeGain: GainNode | null = null;
+  private chargeFilter: BiquadFilterNode | null = null;
+  private chargePeakPlayed = false;
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
@@ -50,24 +56,83 @@ class SoundEngine {
     this.music.setTrack(track);
   }
 
-  public randomizeMatchSong(excludeCurrent = true): string {
-    const song = this.music.selectRandomMatchSong(excludeCurrent);
+  public randomizeMatchSong(excludeCurrent = true, intensity?: MusicIntensity): string {
+    const song = this.music.selectRandomMatchSong(excludeCurrent, intensity);
+    const activeIntensity = this.music.getMatchIntensity();
     for (const listener of this.songListeners) {
-      listener(song.name);
+      listener({ name: song.name, intensity: activeIntensity });
     }
     return song.name;
+  }
+
+  public setMatchIntensity(intensity: MusicIntensity): void {
+    const res = this.music.setMatchIntensity(intensity);
+    for (const listener of this.songListeners) {
+      listener({ name: res.song.name, intensity });
+    }
   }
 
   public getCurrentMatchSongName(): string {
     return this.music.getCurrentMatchSong().name;
   }
 
-  public subscribeMatchSong(listener: (name: string) => void): () => void {
+  public getMatchIntensity(): MusicIntensity {
+    return this.music.getMatchIntensity();
+  }
+
+  public subscribeMatchSong(
+    listener: (info: { name: string; intensity: MusicIntensity }) => void,
+  ): () => void {
     this.songListeners.add(listener);
-    listener(this.getCurrentMatchSongName());
+    listener({ name: this.getCurrentMatchSongName(), intensity: this.getMatchIntensity() });
     return () => {
       this.songListeners.delete(listener);
     };
+  }
+
+  /**
+   * Zumbido sutil ascendente al cargar un golpe + destello sonoro al llegar a potencia máxima (>=88%).
+   */
+  public setChargeAudio(active: boolean, level: number): void {
+    if (!active || this.muted || !this.ctx || !this.sfxGain || this.ctx.state !== 'running') {
+      if (this.chargeGain && this.ctx) {
+        this.chargeGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+      }
+      this.chargePeakPlayed = false;
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (!this.chargeOsc || !this.chargeGain || !this.chargeFilter) {
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(200, now);
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(750, now);
+      gain.gain.setValueAtTime(0, now);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now);
+      this.chargeOsc = osc;
+      this.chargeFilter = filter;
+      this.chargeGain = gain;
+    }
+
+    const clamped = Math.min(1, Math.max(0, level));
+    this.chargeOsc.frequency.setTargetAtTime(190 + clamped * 340, now, 0.04);
+    this.chargeFilter.frequency.setTargetAtTime(520 + clamped * 1300, now, 0.04);
+    this.chargeGain.gain.setTargetAtTime(0.035 + clamped * 0.045, now, 0.03);
+
+    if (clamped >= 0.88 && !this.chargePeakPlayed) {
+      this.chargePeakPlayed = true;
+      this.tone(this.ctx, this.sfxGain, 987.77, now, 0.09, 0.08, 'triangle');
+      this.tone(this.ctx, this.sfxGain, 1318.5, now + 0.04, 0.12, 0.075, 'triangle');
+    } else if (clamped < 0.72) {
+      this.chargePeakPlayed = false;
+    }
   }
 
   private syncGains(): void {

@@ -235,6 +235,12 @@ export function computeBotInput(
       : difficulty === 'medio'
         ? 0.58 + r2 * 0.22
         : 0.72 + r2 * 0.22;
+  const botSprint =
+    myTurn &&
+    difficulty !== 'facil' &&
+    dist > 4.2 &&
+    bot.stamina > 25 &&
+    !bot.staminaExhausted;
   return {
     moveX: clamp((dx / dist) * speedScale, -1, 1),
     moveZ: clamp((dz / dist) * speedScale, -1, 1),
@@ -242,6 +248,7 @@ export function computeBotInput(
     aimY,
     aimWall,
     aimWallZ,
+    sprintHeld: botSprint,
     effectHeld,
     shotRequest,
     swingSide: shotRequest ? botSide : undefined,

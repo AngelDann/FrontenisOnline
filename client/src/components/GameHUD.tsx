@@ -8,8 +8,9 @@ import {
   type SwingSide,
   type Team,
 } from '@frontenis/shared';
-import { Compass, Eye, Lock, Music, Settings, Unlock, Video, Volume2, VolumeX, X } from 'lucide-react';
+import { Compass, Eye, Flame, Lock, Music, Settings, Unlock, Video, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
+import type { MusicIntensity } from '../lib/soundEngine';
 import { AvatarBadge } from './AvatarBadge';
 
 interface GameHUDProps {
@@ -27,6 +28,7 @@ interface GameHUDProps {
   localAimX: number;
   localAimWall: 'frontis' | 'left_wall';
   currentTrackName: string;
+  musicIntensity: MusicIntensity;
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
   onToggleCamera: () => void;
@@ -63,6 +65,7 @@ export function GameHUD({
   localAimX,
   localAimWall,
   currentTrackName,
+  musicIntensity,
   serveChargeState,
   fpLook,
   onToggleCamera,
@@ -136,8 +139,30 @@ export function GameHUD({
             ? 'FUERTE · Drive'
             : '¡MÁXIMA POTENCIA!';
 
+  const staminaPct = Math.round(localPlayer?.stamina ?? 100);
+  const isSprinting = Boolean(localPlayer?.sprinting);
+  const isExhausted = Boolean(localPlayer?.staminaExhausted);
+
+  const chargeVignetteOpacity = serveChargeState.charging
+    ? Math.min(0.62, 0.18 + serveChargeState.power * 0.44)
+    : 0;
+  const chargeVignetteColor =
+    serveChargeState.power >= 0.88
+      ? 'rgba(249, 115, 22, 0.55)'
+      : serveChargeState.side === 'backhand'
+        ? 'rgba(14, 165, 233, 0.48)'
+        : 'rgba(132, 204, 22, 0.46)';
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
+      {/* Viñeta cinematográfica de enfoque al cargar un golpe */}
+      <div
+        className="fixed inset-0 pointer-events-none transition-opacity duration-150"
+        style={{
+          opacity: chargeVignetteOpacity,
+          background: `radial-gradient(circle at center, rgba(0,0,0,0) 44%, ${chargeVignetteColor} 82%, rgba(5, 10, 22, 0.85) 100%)`,
+        }}
+      />
       {/* Crosshair sutil al centro cuando la mira libre 360° está activa */}
       {fpLook.pointerLocked && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
@@ -181,11 +206,68 @@ export function GameHUD({
           </div>
 
           {musicEnabled && !muted && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-semibold text-slate-200 w-fit whitespace-nowrap">
-              <Music className="w-3 h-3 text-limefront" />
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-semibold w-fit whitespace-nowrap border ${
+                musicIntensity === 'clutch'
+                  ? 'text-rose-200 border-rose-400/60 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
+                  : musicIntensity === 'intense'
+                    ? 'text-amber-200 border-amber-400/45'
+                    : 'text-slate-200 border-white/15'
+              }`}
+            >
+              {musicIntensity === 'clutch' ? (
+                <Flame className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+              ) : (
+                <Music className="w-3 h-3 text-limefront" />
+              )}
               <span>{currentTrackName}</span>
+              {musicIntensity !== 'normal' && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${
+                    musicIntensity === 'clutch'
+                      ? 'bg-rose-500/35 text-rose-200'
+                      : 'bg-amber-400/25 text-amber-200'
+                  }`}
+                >
+                  {musicIntensity === 'clutch' ? 'CLUTCH' : 'TENSO'}
+                </span>
+              )}
             </div>
           )}
+
+          {/* Barra de estamina para correr (Sprint) */}
+          <div className="w-44 px-3 py-1.5 rounded-xl hud-glass border border-white/15">
+            <div className="flex items-center justify-between text-[10px] font-bold mb-1">
+              <span
+                className={`flex items-center gap-1 uppercase tracking-wider ${
+                  isExhausted
+                    ? 'text-rose-400 animate-pulse'
+                    : isSprinting
+                      ? 'text-cyan-300'
+                      : 'text-slate-200'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                {isExhausted ? 'Agotado' : isSprinting ? 'Corriendo' : 'Estamina'}
+              </span>
+              <span className="font-mono text-white tabular-nums">{staminaPct}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-slate-950/85 overflow-hidden border border-white/10">
+              <div
+                className="h-full transition-all duration-75"
+                style={{
+                  width: `${staminaPct}%`,
+                  background: isExhausted
+                    ? 'linear-gradient(90deg, #ef4444, #f87171)'
+                    : staminaPct < 30
+                      ? 'linear-gradient(90deg, #f59e0b, #facc15)'
+                      : isSprinting
+                        ? 'linear-gradient(90deg, #38bdf8, #22d3ee)'
+                        : 'linear-gradient(90deg, #84cc16, #d9ff3f)',
+                }}
+              />
+            </div>
+          </div>
 
           <div className="flex items-center gap-2 pointer-events-auto">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
@@ -593,12 +675,12 @@ export function GameHUD({
         {showControlsHint && (
           <div className="flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
             <div className="px-3 py-1 rounded-full bg-slate-950/70 border border-white/10 text-[11px] text-slate-300">
-              {'Q/E Girar cámara 360° · R Ver atrás · C Centrar · F Libre 360° · '}
+              {'Q/E Cámara 360° · R Atrás · C Centrar · '}
               {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · Stick Der Mira (izq a fondo = 2 Paredes) · Mantén LT/RT Cargar Revés/Derecha · B/Y Globo · LB/RB Efecto+'
+                ? 'Stick Izq Mover · LB Correr · RB Efecto+ · Stick Der Mira (2 Paredes) · Mantén LT/RT Cargar Revés/Derecha'
                 : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Mouse apunta Frontis o Pared Izq (2 Paredes) · Rueda Zoom · Mantén Clic Izq (Revés) / Clic Der (Derecha) · V 1P/3P'
-                  : 'WASD Mover · Mantén J/1 (Revés) / K/2 (Derecha) cargar fuerza · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
+                  ? 'WASD Mover · Shift Correr · Espacio Efecto+ · Mouse Mira (Frontis/Pared Izq) · Mantén Clic Izq/Der Cargar golpe · V 1P/3P'
+                  : 'WASD Mover · Shift Correr · Espacio/L Efecto+ · Mantén J/1 (Revés) / K/2 (Derecha) cargar · U/3 Globo · V 1P/3P'}
             </div>
 
             {onQuickShot && (

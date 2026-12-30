@@ -11,6 +11,8 @@ import {
   FIXED_DT,
   FrontenisMatchEngine,
   PLAYER_MAX_Z,
+  PLAYER_SPEED,
+  STAMINA_MAX,
   aimToFrontisPoint,
   applyPasa,
   applyPoint,
@@ -529,4 +531,87 @@ test('Dos paredes con ángulo demasiado cerrado a la pared izquierda sale fuera 
     fault === 'fuera_frontis' || fault === 'fuera_contracancha' || fault === 'no_llego',
     `Un ángulo imposible en pared izquierda debería fallar, fue: ${fault}`,
   );
+});
+
+test('Sprint con estamina: acelera sobre PLAYER_SPEED, agota estamina y luego se regenera', () => {
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+  );
+  engine.state.phase = 'rally';
+  const p1 = engine.state.players[0];
+  p1.x = 2.0;
+  p1.z = 25.0;
+  assert.equal(p1.stamina, STAMINA_MAX);
+
+  // Correr durante 0.5 s -> velocidad debe superar PLAYER_SPEED y bajar estamina
+  for (let i = 0; i < 30; i++) {
+    engine.state.ball.y = 5.0;
+    engine.state.ball.vy = 0;
+    engine.setPlayerInput('p1', { moveX: 1, moveZ: 0, aimX: 0, aimY: 0, sprintHeld: true, effectHeld: false, shotRequest: null });
+    engine.step(FIXED_DT);
+  }
+  assert.ok(p1.sprinting, 'Debe estar en estado sprinting');
+  assert.ok(Math.hypot(p1.vx, p1.vz) > PLAYER_SPEED + 2.0, `Sprint debería superar PLAYER_SPEED (fue ${Math.hypot(p1.vx, p1.vz).toFixed(2)})`);
+  assert.ok(p1.stamina < STAMINA_MAX - 10, 'La estamina debe consumirse al correr');
+
+  // Agotar por completo la estamina (~2.5 s adicionales)
+  for (let i = 0; i < 160; i++) {
+    p1.x = 2.0;
+    engine.state.ball.y = 5.0;
+    engine.state.ball.vy = 0;
+    engine.setPlayerInput('p1', { moveX: 1, moveZ: 0, aimX: 0, aimY: 0, sprintHeld: true, effectHeld: false, shotRequest: null });
+    engine.step(FIXED_DT);
+    if (p1.staminaExhausted) break;
+  }
+  assert.equal(p1.stamina, 0);
+  assert.equal(p1.staminaExhausted, true, 'Debe marcar staminaExhausted al llegar a 0');
+  assert.equal(p1.sprinting, false, 'No puede seguir corriendo con estamina agotada');
+
+  // Soltar sprint 1.6 s -> debe regenerar y salir de agotado
+  for (let i = 0; i < 96; i++) {
+    engine.state.ball.y = 5.0;
+    engine.state.ball.vy = 0;
+    engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, sprintHeld: false, effectHeld: false, shotRequest: null });
+    engine.step(FIXED_DT);
+  }
+  const recoveredStamina = engine.state.players[0].stamina;
+  assert.ok(recoveredStamina > 18, `La estamina debe regenerarse tras soltar sprint (fue ${recoveredStamina.toFixed(1)})`);
+  assert.equal(engine.state.players[0].staminaExhausted, false);
+});
+
+test('Instancia de carga de golpe: frena al jugador e impide sprintar', () => {
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+  );
+  engine.state.phase = 'rally';
+  engine.state.activeTeam = 'A';
+  const p1 = engine.state.players[0];
+  p1.x = 3.0;
+  p1.z = 18.0;
+
+  for (let i = 0; i < 25; i++) {
+    engine.setPlayerInput('p1', {
+      moveX: 1,
+      moveZ: 0,
+      aimX: 0,
+      aimY: 0,
+      sprintHeld: true,
+      chargeActive: true,
+      chargeLevel: 1.0,
+      effectHeld: false,
+      shotRequest: null,
+    });
+    engine.step(FIXED_DT);
+  }
+  const speed = Math.hypot(p1.vx, p1.vz);
+  assert.equal(p1.sprinting, false, 'No debe sprintar mientras carga un golpe');
+  assert.ok(speed < PLAYER_SPEED * 0.5, `Velocidad al cargar al 100% debe ser lenta (<50%), fue ${speed.toFixed(2)} m/s`);
 });

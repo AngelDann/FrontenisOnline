@@ -48,6 +48,9 @@ export class FrontenisScene {
   private fpQuat = new THREE.Quaternion();
   private shakeTimer = 0;
   private lastShakeShotId = 0;
+  private chargeFocusBlend = 0;
+  private sprintCameraBlend = 0;
+  private releaseFovKick = 0;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -265,15 +268,6 @@ export class FrontenisScene {
 
     const isFP = this.cameraMode === 'first-person';
 
-    // Asegurar FOV/near sincronizado al volver desde menú
-    const desiredFov = isFP ? 72 : 50;
-    const desiredNear = isFP ? 0.08 : 0.25;
-    if (this.camera.fov !== desiredFov || this.camera.near !== desiredNear) {
-      this.camera.fov = desiredFov;
-      this.camera.near = desiredNear;
-      this.camera.updateProjectionMatrix();
-    }
-
     // Sincronizar personajes
     const activeIds = new Set(state.players.map((p) => p.id));
     for (const [id, mesh] of this.playerMeshes.entries()) {
@@ -335,30 +329,60 @@ export class FrontenisScene {
     if (state.ball.lastShotId !== this.lastShakeShotId) {
       this.lastShakeShotId = state.ball.lastShotId;
       if (state.ball.lastShotQuality === 'remate') {
-        this.shakeTimer = 0.18;
+        this.shakeTimer = 0.2;
+        this.releaseFovKick = 4.2;
       } else if (state.ball.lastShotQuality === 'perfecto') {
-        this.shakeTimer = 0.08;
+        this.shakeTimer = 0.1;
+        this.releaseFovKick = 2.6;
+      } else if (state.ball.lastHitterId === localPlayerId) {
+        this.releaseFovKick = 1.4;
       }
     }
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     }
+    if (this.releaseFovKick > 0) {
+      this.releaseFovKick = Math.max(0, this.releaseFovKick - dt * 16);
+    }
+
+    // Efecto cinematográfico de enfoque al cargar golpe (zoom-in + FOV estrecho) y contraste al correr (FOV amplio)
+    const targetChargeFocus =
+      localPlayer && localPlayer.chargeActive
+        ? clamp(0.28 + localPlayer.chargeLevel * 0.72, 0, 1)
+        : 0;
+    const targetSprintBlend = localPlayer && localPlayer.sprinting ? 1 : 0;
+    this.chargeFocusBlend +=
+      (targetChargeFocus - this.chargeFocusBlend) * Math.min(1, dt * (targetChargeFocus > 0 ? 9.5 : 14));
+    this.sprintCameraBlend +=
+      (targetSprintBlend - this.sprintCameraBlend) * Math.min(1, dt * 8.5);
+
+    const baseFov = isFP ? 72 : 50;
+    const chargeFovDelta = isFP ? -11.0 * this.chargeFocusBlend : -9.0 * this.chargeFocusBlend;
+    const sprintFovDelta = isFP ? 3.6 * this.sprintCameraBlend : 2.6 * this.sprintCameraBlend;
+    const targetFov = clamp(baseFov + chargeFovDelta + sprintFovDelta + this.releaseFovKick, 38, 82);
+    const desiredNear = isFP ? 0.08 : 0.25;
+    if (Math.abs(this.camera.fov - targetFov) > 0.04 || this.camera.near !== desiredNear) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 16);
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
 
     if (isFP && localPlayer) {
-      // Primera persona real a altura de ojos de 1.53 m con cámara libre 360°
+      // Primera persona real a altura de ojos de 1.53 m con cámara libre 360° + agachado de enfoque al cargar
       const speed = Math.hypot(localPlayer.vx, localPlayer.vz);
       if (speed > 0.35) {
-        this.fpBobPhase += dt * (6.2 + speed * 0.9);
+        this.fpBobPhase += dt * (6.2 + speed * (localPlayer.sprinting ? 1.15 : 0.9));
       }
-      const bobY = speed > 0.35 ? Math.sin(this.fpBobPhase * 2) * 0.025 : 0;
+      const bobY = speed > 0.35 ? Math.sin(this.fpBobPhase * 2) * (localPlayer.sprinting ? 0.036 : 0.025) : 0;
+      const chargeCrouchY = -0.075 * this.chargeFocusBlend;
       const shakeAmp = this.shakeTimer > 0 ? this.shakeTimer * 0.24 : 0;
       const shakeX = shakeAmp > 0 ? (Math.sin(performance.now() * 0.08) * shakeAmp) : 0;
       const shakeY = shakeAmp > 0 ? (Math.cos(performance.now() * 0.11) * shakeAmp) : 0;
 
       this.camTargetPos.set(
         localPlayer.x + shakeX,
-        PLAYER_EYE_HEIGHT + bobY + shakeY,
-        localPlayer.z - 0.04,
+        PLAYER_EYE_HEIGHT + bobY + chargeCrouchY + shakeY,
+        localPlayer.z - 0.04 - this.chargeFocusBlend * 0.08,
       );
       this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 24));
 
@@ -376,7 +400,7 @@ export class FrontenisScene {
           : 'either';
       this.fpRacket.sync(localPlayer, localEffect, dt, expectedReadySide);
     } else {
-      // Tercera persona libre 360° alrededor del jugador + encuadre dinámico de pared izquierda y frontis
+      // Tercera persona libre 360° + Dolly-Zoom cinematográfico al cargar golpe + apertura al correr
       this.fpRacket.setVisible(false);
 
       const shakeAmp = this.shakeTimer > 0 ? this.shakeTimer * 0.42 : 0;
@@ -384,18 +408,21 @@ export class FrontenisScene {
       const shakeY = shakeAmp > 0 ? Math.cos(performance.now() * 0.11) * shakeAmp : 0;
 
       const orbitYaw = cameraLook.yaw;
-      const orbitZoom = clamp(cameraLook.zoom ?? 10.5, 6.8, 16.0);
+      const baseZoom = clamp(cameraLook.zoom ?? 10.5, 6.8, 16.0);
+      const orbitZoom = clamp(
+        baseZoom - this.chargeFocusBlend * 3.1 + this.sprintCameraBlend * 0.85,
+        4.6,
+        16.8,
+      );
       const isFreeOrbited = Math.abs(orbitYaw) > 0.04;
 
       if (localPlayer && isFreeOrbited) {
-        // Órbita libre 360° alrededor del jugador (permite mirar pared izquierda, rebote trasero, contracancha y frontis)
         const sinY = Math.sin(orbitYaw);
         const cosY = Math.cos(orbitYaw);
-        const camHeight = clamp(4.6 - cameraLook.pitch * 3.8, 1.9, 10.5);
+        const camHeight = clamp(4.6 - cameraLook.pitch * 3.8 - this.chargeFocusBlend * 0.8, 1.8, 10.5);
         const rawCamX = localPlayer.x + sinY * orbitZoom;
         const rawCamZ = localPlayer.z + cosY * orbitZoom;
 
-        // Mantener la cámara dentro de las paredes para no atravesar frontis ni pared izquierda
         const clampedCamX = clamp(rawCamX, 0.9, 24.0);
         const clampedCamZ = clamp(rawCamZ, 1.2, COURT_LENGTH + 6.5);
 
@@ -406,17 +433,31 @@ export class FrontenisScene {
         const lookY = clamp(2.1 + cameraLook.pitch * 5.0, 0.8, 7.5);
         this.camLookTarget.set(lookX, lookY, lookZ);
       } else {
-        // Encuadre táctico por defecto que se abre automáticamente hacia la pared izquierda cuando apuntas a "dos paredes"
         const wallFocusBlend = localAimWall === 'left_wall' ? 1 : 0;
         const zoomOffset = orbitZoom - 10.5;
-        const focusX = localPlayer
+        // Al cargar golpe, la cámara se acerca sobre el hombro del lado que se prepara (Revés izq / Derecha der)
+        const chargeSideShift =
+          localPlayer && this.chargeFocusBlend > 0.01
+            ? (localPlayer.swingSide === 'backhand' ? -0.95 : 0.95) * this.chargeFocusBlend
+            : 0;
+        const baseFocusX = localPlayer
           ? localPlayer.x * 0.36 + state.ball.x * 0.12 + 3.2 + wallFocusBlend * 1.65
           : 5.6;
+        const chargedFocusX = localPlayer ? localPlayer.x + chargeSideShift : baseFocusX;
+        const focusX = baseFocusX + (chargedFocusX - baseFocusX) * this.chargeFocusBlend * 0.65;
+
         const focusZ = localPlayer
-          ? clamp(localPlayer.z + orbitZoom, 18.0, COURT_LENGTH + 6.0)
+          ? clamp(localPlayer.z + orbitZoom, 14.5, COURT_LENGTH + 6.0)
           : 31.0;
         const focusY = localPlayer
-          ? clamp(5.1 + Math.max(0, (localPlayer.z - 14) * 0.06) + zoomOffset * 0.18, 3.4, 9.2)
+          ? clamp(
+              5.1 +
+                Math.max(0, (localPlayer.z - 14) * 0.06) +
+                zoomOffset * 0.18 -
+                this.chargeFocusBlend * 0.95,
+              2.6,
+              9.2,
+            )
           : 5.8;
 
         this.camTargetPos.set(focusX + shakeX, focusY + shakeY, focusZ);
@@ -426,12 +467,12 @@ export class FrontenisScene {
         const wallLookZ = clamp(localAimWallZ * 0.65, 1.5, 18.0);
         this.camLookTarget.set(
           baseLookX + (wallLookX - baseLookX) * wallFocusBlend * 0.65,
-          1.95 + Math.min(1.6, state.ball.y * 0.14) + wallFocusBlend * 0.35,
+          1.95 + Math.min(1.6, state.ball.y * 0.14) + wallFocusBlend * 0.35 - this.chargeFocusBlend * 0.2,
           baseLookZ + (wallLookZ - baseLookZ) * wallFocusBlend * 0.7,
         );
       }
 
-      const camLerp = Math.min(1, dt * (isFreeOrbited ? 11.0 : 6.8));
+      const camLerp = Math.min(1, dt * (isFreeOrbited || this.chargeFocusBlend > 0.1 ? 11.5 : 6.8));
       this.camera.position.lerp(this.camTargetPos, camLerp);
       this.camera.lookAt(this.camLookTarget);
     }

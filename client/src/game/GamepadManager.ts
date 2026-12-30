@@ -15,6 +15,7 @@ export interface GamepadPollResult {
   rawRightX: number;
   rawRightY: number;
   hasRightStickAim: boolean;
+  sprintHeld: boolean;
   effectHeld: boolean;
   shotRequest: ShotType | null;
   swingSide?: SwingSide;
@@ -143,6 +144,7 @@ export class GamepadManager {
         rawRightX: 0,
         rawRightY: 0,
         hasRightStickAim: false,
+        sprintHeld: false,
         effectHeld: false,
         shotRequest: null,
         swingSide: undefined,
@@ -288,8 +290,9 @@ export class GamepadManager {
       releasedType = 'alta';
     }
 
-    // Efecto +: mantener LB/L1 (4) o RB/R1 (5)
-    const effectHeld = Boolean(cur[4] || cur[5]);
+    // Sprint (Correr): LB/L1 (4) · Efecto +: RB/R1 (5)
+    const sprintHeld = Boolean(cur[4]);
+    const effectHeld = Boolean(cur[5]);
 
     // Vista atrás 180° (L3), centrar vista 1P (R3), 1P/3P (View/Select), Ajustes (Start)
     const lookBackHeld = Boolean(cur[10]);
@@ -311,6 +314,7 @@ export class GamepadManager {
       rawRightX,
       rawRightY,
       hasRightStickAim,
+      sprintHeld,
       effectHeld,
       shotRequest,
       swingSide,

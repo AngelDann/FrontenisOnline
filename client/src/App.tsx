@@ -24,7 +24,7 @@ import { FrontenisScene } from './game/FrontenisScene';
 import { gamepadManager, type GamepadInfo } from './game/GamepadManager';
 import { InputController, type FirstPersonLookState, type ServeChargeState } from './game/InputController';
 import { getSocket, type TypedSocket } from './lib/network';
-import { soundEngine } from './lib/soundEngine';
+import { soundEngine, type MusicIntensity } from './lib/soundEngine';
 import {
   loadSettings,
   loadTempProfile,
@@ -39,6 +39,25 @@ import {
 } from './tutorial/tutorialSteps';
 
 type Screen = 'menu' | 'lobby' | 'playing_local' | 'playing_tutorial' | 'playing_online';
+
+function computeMatchIntensity(state: MatchState): MusicIntensity {
+  const maxScore = Math.max(state.scores.A, state.scores.B);
+  const target = Math.max(1, state.setTarget);
+  const remaining = target - maxScore;
+
+  // Punto de set / punto de partido o recta final de desempate -> tensión máxima (clutch)
+  if (remaining <= 2 || (state.currentSet >= 3 && remaining <= 3)) {
+    return 'clutch';
+  }
+  // Tramo medio-avanzado del set o partido disputado -> intenso
+  if (
+    maxScore >= Math.ceil(target * 0.56) ||
+    ((state.setsWon.A > 0 || state.setsWon.B > 0) && maxScore >= Math.ceil(target * 0.42))
+  ) {
+    return 'intense';
+  }
+  return 'normal';
+}
 
 function makeLocalParticipants(profile: PlayerProfile, mode: GameMode): EngineParticipant[] {
   if (mode === '2v2') {
@@ -107,6 +126,9 @@ export default function App() {
   const [currentTrackName, setCurrentTrackName] = useState(() =>
     soundEngine.getCurrentMatchSongName(),
   );
+  const [musicIntensityUI, setMusicIntensityUI] = useState<MusicIntensity>(() =>
+    soundEngine.getMatchIntensity(),
+  );
   const [serveChargeUI, setServeChargeUI] = useState<ServeChargeState>({
     charging: false,
     power: 0.15,
@@ -162,14 +184,16 @@ export default function App() {
   const localTeamRef = useRef<Team>('A');
   const vibrationRef = useRef(settings.gamepadVibration);
   const prevPhaseRef = useRef<string>('serve_ready');
+  const lastIntensityRef = useRef<MusicIntensity>('normal');
   const profileRef = useRef(profile);
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
 
   useEffect(() => {
-    return soundEngine.subscribeMatchSong((name) => {
-      setCurrentTrackName(name);
+    return soundEngine.subscribeMatchSong((info) => {
+      setCurrentTrackName(info.name);
+      setMusicIntensityUI(info.intensity);
     });
   }, []);
 
@@ -186,6 +210,7 @@ export default function App() {
     inputRef.current?.setEnabled(isPlaying);
     if (!isPlaying) {
       sceneRef.current?.setTutorialTarget(null);
+      soundEngine.setChargeAudio(false, 0);
     }
     soundEngine.setMusicTrack(isPlaying ? 'match' : 'menu');
   }, [screen]);
@@ -266,7 +291,9 @@ export default function App() {
     const onMatchStarted = (state: MatchState) => {
       onlineStateRef.current = state;
       prevPhaseRef.current = state.phase;
-      soundEngine.randomizeMatchSong(false);
+      const initIntensity = computeMatchIntensity(state);
+      lastIntensityRef.current = initIntensity;
+      soundEngine.randomizeMatchSong(false, initIntensity);
       setMatchState(state);
       setScreen('playing_online');
       soundEngine.unlock();
@@ -410,6 +437,7 @@ export default function App() {
       const sampled = inputCtrl.sample(dt);
       const fpLook = inputCtrl.getFirstPersonLook();
       const serveCharge = inputCtrl.getServeChargeState();
+      soundEngine.setChargeAudio(serveCharge.charging, serveCharge.power);
 
       if (curScreen === 'playing_local' || curScreen === 'playing_tutorial') {
         const engine = localEngineRef.current;
@@ -424,9 +452,13 @@ export default function App() {
         }
 
         const snap = engine.state;
-        // Cambiar a una canción aleatoria entre puntos
-        if (prevPhaseRef.current === 'point_over' && snap.phase === 'serve_ready') {
-          soundEngine.randomizeMatchSong(true);
+        // Música adaptativa por puntaje + cambio aleatorio entre puntos dentro del nivel de tensión
+        const nextIntensity = computeMatchIntensity(snap);
+        if (nextIntensity !== lastIntensityRef.current) {
+          lastIntensityRef.current = nextIntensity;
+          soundEngine.setMatchIntensity(nextIntensity);
+        } else if (prevPhaseRef.current === 'point_over' && snap.phase === 'serve_ready') {
+          soundEngine.randomizeMatchSong(true, nextIntensity);
         }
         prevPhaseRef.current = snap.phase;
 
@@ -526,8 +558,12 @@ export default function App() {
 
         const state = onlineStateRef.current;
         if (state) {
-          if (prevPhaseRef.current === 'point_over' && state.phase === 'serve_ready') {
-            soundEngine.randomizeMatchSong(true);
+          const nextIntensity = computeMatchIntensity(state);
+          if (nextIntensity !== lastIntensityRef.current) {
+            lastIntensityRef.current = nextIntensity;
+            soundEngine.setMatchIntensity(nextIntensity);
+          } else if (prevPhaseRef.current === 'point_over' && state.phase === 'serve_ready') {
+            soundEngine.randomizeMatchSong(true, nextIntensity);
           }
           prevPhaseRef.current = state.phase;
           scene.syncAndRender(
@@ -612,7 +648,8 @@ export default function App() {
       });
       localEngineRef.current = engine;
       prevPhaseRef.current = engine.state.phase;
-      soundEngine.randomizeMatchSong(false);
+      lastIntensityRef.current = 'normal';
+      soundEngine.randomizeMatchSong(false, 'normal');
       setMatchState(engine.getSnapshot());
       setShowSoloModal(false);
 
@@ -799,6 +836,7 @@ export default function App() {
             localAimX={localAimXUI}
             localAimWall={localAimWallUI}
             currentTrackName={currentTrackName}
+            musicIntensity={musicIntensityUI}
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}
             onToggleCamera={() => {

@@ -169,10 +169,10 @@ export class FirstPersonRacket {
 
     const speed = Math.hypot(player.vx, player.vz);
     if (speed > 0.35) {
-      this.bobPhase += dt * (6.2 + speed * 0.9);
+      this.bobPhase += dt * (6.2 + speed * (player.sprinting ? 1.25 : 0.9));
     }
-    const bobX = speed > 0.35 ? Math.sin(this.bobPhase) * 0.016 : 0;
-    const bobY = speed > 0.35 ? Math.abs(Math.cos(this.bobPhase)) * 0.02 : 0;
+    const bobX = speed > 0.35 ? Math.sin(this.bobPhase) * (player.sprinting ? 0.026 : 0.016) : 0;
+    const bobY = speed > 0.35 ? Math.abs(Math.cos(this.bobPhase)) * (player.sprinting ? 0.032 : 0.02) : 0;
 
     const isWhiff = player.wrongSideTimer > 0.55;
 

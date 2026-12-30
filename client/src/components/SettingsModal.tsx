@@ -59,7 +59,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Teclado + Mouse</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Mouse apunta 1:1 en Frontis o Pared Izquierda (Dos paredes) · Mantén Clic Izq (Revés) o Clic Der (Derecha) para cargar fuerza · Q/E/F/R/C + Rueda controlan cámara libre 360°
+                    WASD/Flechas moverte · Shift (Correr con estamina) · Espacio (Efecto +) · Mouse apunta Frontis o Pared Izq · Mantén Clic Izq (Revés) o Clic Der (Derecha) para enfocar y cargar fuerza · Q/E/F/R/C + Rueda cámara 360°
                   </div>
                 </div>
               </button>
@@ -77,7 +77,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Solo Teclado (estilo arcade)</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte y dirigir · J / 1 / Z (Revés / bola izq) · K / 2 / X (Derecha / bola der) · U / 3 (Globo) · Shift / Espacio / L (Efecto +) · Mantén al sacar para potencia
+                    WASD/Flechas moverte · Shift (Correr con estamina) · J / 1 / Z (Revés) · K / 2 / X (Derecha) · U / 3 (Globo) · Espacio / L (Efecto +) · Mantén para cargar fuerza
                   </div>
                 </div>
               </button>
@@ -97,7 +97,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                     <span className="font-bold text-sm">Mando / Gamepad (Xbox · PlayStation · PC)</span>
                   </div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    Stick Izq/D-Pad moverte · Stick Der apunta o gira 360° en 1P · Mantén LT/L2 (Revés) o RT/R2 (Derecha) para cargar fuerza y suelta para golpear · B/Y (Globo) · LB/RB (Efecto +) · L3 (Ver atrás) · R3 (Centrar 1P)
+                    Stick Izq/D-Pad moverte · LB/L1 (Correr con estamina) · RB/R1 (Efecto +) · Stick Der mira/360° · Mantén LT/L2 (Revés) o RT/R2 (Derecha) para enfocar y cargar fuerza · B/Y (Globo) · L3 (Atrás) · R3 (Centrar)
                   </div>
                   <div
                     className={`inline-flex items-center gap-1.5 mt-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -231,7 +231,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Music className="w-4 h-4 text-limefront" />
-                Música de fondo (6 pistas aleatorias)
+                Música adaptativa por puntaje (7 pistas)
               </div>
               <button
                 type="button"

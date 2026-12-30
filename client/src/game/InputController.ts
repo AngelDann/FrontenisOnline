@@ -499,6 +499,7 @@ export class InputController {
         aimY: 0,
         aimWall: 'frontis',
         aimWallZ: 0,
+        sprintHeld: false,
         effectHeld: false,
         shotRequest: null,
         serveCharging: false,
@@ -628,11 +629,9 @@ export class InputController {
 
     const keyMoveX = (right ? 1 : 0) - (left ? 1 : 0);
     const keyMoveZ = (down ? 1 : 0) - (up ? 1 : 0);
-    const keyEffectHeld =
-      this.keys.has('ShiftLeft') ||
-      this.keys.has('ShiftRight') ||
-      this.keys.has('Space') ||
-      this.keys.has('KeyL');
+    // Shift = Correr (Sprint) · Espacio / L = Efecto + (Cortada)
+    const keySprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const keyEffectHeld = this.keys.has('Space') || this.keys.has('KeyL');
 
     const pending = this.pendingShot;
     this.pendingShot = null;
@@ -695,6 +694,7 @@ export class InputController {
       aimY = clamp(-moveZ * 0.55, -0.7, 0.8);
     }
 
+    const sprintHeld = keySprintHeld || pad.sprintHeld;
     const effectHeld = keyEffectHeld || pad.effectHeld;
 
     let shotRequest: ShotType | null = null;
@@ -717,6 +717,7 @@ export class InputController {
       aimY,
       aimWall: allowLeftWall ? aimWall : 'frontis',
       aimWallZ: allowLeftWall ? aimWallZ : 0,
+      sprintHeld,
       effectHeld,
       shotRequest,
       swingSide,

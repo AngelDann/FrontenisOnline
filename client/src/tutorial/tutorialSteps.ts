@@ -92,10 +92,10 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     tip: 'La mira se pondrá cian (↙) y la pelota botará mucho más baja al tocar el piso.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'Mantén LB / RB + RT / LT (o A / X / B / Y)'
+        ? 'Mantén RB + LT / RT (o A / X / B / Y)'
         : s === 'mouse-keyboard'
-          ? 'Mantén Shift / Espacio + Clic Izq o Der'
-          : 'Mantén Shift / Espacio / L + J / K / U',
+          ? 'Mantén Espacio + Clic Izq o Der'
+          : 'Mantén Espacio / L + J / K / U',
     check: (ctx) => ctx.effectHits >= 1,
   },
   {

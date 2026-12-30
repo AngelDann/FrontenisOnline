@@ -1,5 +1,7 @@
 import { computeBotInput } from './ai.js';
 import {
+  CHARGE_MOVE_SPEED_MAX,
+  CHARGE_MOVE_SPEED_MIN,
   COURT_WIDTH,
   CUADRO_3_Z,
   CUADRO_5_Z,
@@ -13,8 +15,15 @@ import {
   PLAYER_REACH_XZ,
   PLAYER_REACH_Y,
   PLAYER_SPEED,
+  PLAYER_SPRINT_ACCEL,
+  PLAYER_SPRINT_SPEED,
   POINT_BANNER_SECONDS,
   SHOT_BUFFER_SECONDS,
+  STAMINA_DRAIN_PER_SEC,
+  STAMINA_EXHAUST_RECOVERY,
+  STAMINA_MAX,
+  STAMINA_REGEN_DELAY,
+  STAMINA_REGEN_PER_SEC,
   SWING_ANIM_DURATION,
 } from './constants.js';
 import {
@@ -94,6 +103,7 @@ export class FrontenisMatchEngine {
   public state: MatchState;
   private inputs = new Map<string, PlayerInput>();
   private shotBuffers = new Map<string, ShotBufferEntry>();
+  private staminaRegenDelays = new Map<string, number>();
   private serveElapsed = 0;
   private callbacks: EngineCallbacks;
 
@@ -127,6 +137,9 @@ export class FrontenisMatchEngine {
         serveCharging: false,
         chargeActive: false,
         chargeLevel: 0,
+        stamina: STAMINA_MAX,
+        sprinting: false,
+        staminaExhausted: false,
         wrongSideTimer: 0,
         expectedSide: null,
         aimX: 0,
@@ -181,6 +194,7 @@ export class FrontenisMatchEngine {
       aimY: clamp(input.aimY, -1, 1),
       aimWall: input.aimWall === 'left_wall' ? 'left_wall' : 'frontis',
       aimWallZ: clamp(input.aimWallZ ?? 0, 0, 39),
+      sprintHeld: Boolean(input.sprintHeld),
       effectHeld: Boolean(input.effectHeld),
       shotRequest: null,
       swingSide: input.swingSide,
@@ -242,9 +256,13 @@ export class FrontenisMatchEngine {
       p.serveCharging = false;
       p.chargeActive = false;
       p.chargeLevel = 0;
+      p.stamina = STAMINA_MAX;
+      p.sprinting = false;
+      p.staminaExhausted = false;
       p.wrongSideTimer = 0;
       p.expectedSide = null;
       p.hitCooldown = 0;
+      this.staminaRegenDelays.set(p.id, 0);
       if (p.id === state.serverPlayerId) {
         p.x = p.team === 'A' ? 3.8 : 6.2;
         p.z = serveLineZ + 0.55;
@@ -347,10 +365,44 @@ export class FrontenisMatchEngine {
       const mx = len > 1 ? input.moveX / len : input.moveX;
       const mz = len > 1 ? input.moveZ / len : input.moveZ;
 
-      const chargeSpeedMod = player.chargeActive && state.phase === 'rally' ? 0.88 : 1.0;
-      const targetVx = mx * PLAYER_SPEED * chargeSpeedMod;
-      const targetVz = mz * PLAYER_SPEED * chargeSpeedMod;
-      const blend = clamp(PLAYER_ACCEL * dt, 0, 1);
+      // Mecánica de Sprint + Estamina (no se puede correr mientras cargas un golpe)
+      const wantsSprint = Boolean(input.sprintHeld) && len > 0.15 && !player.chargeActive;
+      const canSprint = wantsSprint && !player.staminaExhausted && player.stamina > 0;
+      if (canSprint) {
+        player.sprinting = true;
+        player.stamina = Math.max(0, player.stamina - STAMINA_DRAIN_PER_SEC * dt);
+        this.staminaRegenDelays.set(player.id, STAMINA_REGEN_DELAY);
+        if (player.stamina <= 0.01) {
+          player.stamina = 0;
+          player.staminaExhausted = true;
+          player.sprinting = false;
+        }
+      } else {
+        player.sprinting = false;
+        const delay = Math.max(0, (this.staminaRegenDelays.get(player.id) ?? 0) - dt);
+        this.staminaRegenDelays.set(player.id, delay);
+        if (delay <= 0 && player.stamina < STAMINA_MAX) {
+          player.stamina = Math.min(STAMINA_MAX, player.stamina + STAMINA_REGEN_PER_SEC * dt);
+        }
+        if (player.staminaExhausted && player.stamina >= STAMINA_EXHAUST_RECOVERY) {
+          player.staminaExhausted = false;
+        }
+      }
+
+      // Al cargar el golpe en rally, el personaje se planta y se mueve más lento progresivamente
+      let moveSpeed = player.sprinting ? PLAYER_SPRINT_SPEED : PLAYER_SPEED;
+      let moveAccel = player.sprinting ? PLAYER_SPRINT_ACCEL : PLAYER_ACCEL;
+      if (player.chargeActive && state.phase === 'rally') {
+        const focusFactor =
+          CHARGE_MOVE_SPEED_MAX -
+          player.chargeLevel * (CHARGE_MOVE_SPEED_MAX - CHARGE_MOVE_SPEED_MIN);
+        moveSpeed = PLAYER_SPEED * focusFactor;
+        moveAccel = PLAYER_ACCEL * 0.85;
+      }
+
+      const targetVx = mx * moveSpeed;
+      const targetVz = mz * moveSpeed;
+      const blend = clamp(moveAccel * dt, 0, 1);
       player.vx += (targetVx - player.vx) * blend;
       player.vz += (targetVz - player.vz) * blend;
 
