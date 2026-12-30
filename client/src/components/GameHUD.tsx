@@ -38,16 +38,18 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
+import type { ControlBindings } from '../lib/controls';
 import type { MusicIntensity } from '../lib/soundEngine';
 import type { SoundtrackTrack } from '../lib/soundtrack';
 import { AvatarBadge } from './AvatarBadge';
-import { ActionGlyph, KeyCap } from './InputGlyph';
+import { ActionGlyph } from './InputGlyph';
 
 interface GameHUDProps {
   state: MatchState;
   localPlayerId: string;
   localTeam: Team;
   controlScheme: ControlScheme;
+  controlBindings?: ControlBindings;
   cameraMode: CameraMode;
   showControlsHint: boolean;
   muted: boolean;
@@ -89,6 +91,7 @@ export function GameHUD({
   localPlayerId,
   localTeam,
   controlScheme,
+  controlBindings,
   cameraMode,
   showControlsHint,
   muted,
@@ -611,7 +614,7 @@ export function GameHUD({
         {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
             <RotateCcw className="w-3.5 h-3.5" />
-            <ActionGlyph action="lookBack" scheme={controlScheme} size="xs" />
+            <ActionGlyph action="lookBack" scheme={controlScheme} bindings={controlBindings} size="xs" />
           </div>
         )}
 
@@ -632,6 +635,7 @@ export function GameHUD({
                 <ActionGlyph
                   action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
                   scheme={controlScheme}
+                  bindings={controlBindings}
                   size="xs"
                 />
               </span>
@@ -685,6 +689,7 @@ export function GameHUD({
                 <ActionGlyph
                   action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
                   scheme={controlScheme}
+                  bindings={controlBindings}
                   size="xs"
                 />
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-limefront">
@@ -762,7 +767,7 @@ export function GameHUD({
               title="Revés"
             >
               <ChevronLeft className="w-4 h-4 stroke-[3]" />
-              <ActionGlyph action="backhand" scheme={controlScheme} size="xs" />
+              <ActionGlyph action="backhand" scheme={controlScheme} bindings={controlBindings} size="xs" />
             </div>
 
             {/* Indicador de Efecto + activo */}
@@ -788,7 +793,7 @@ export function GameHUD({
               }`}
               title="Derecha"
             >
-              <ActionGlyph action="forehand" scheme={controlScheme} size="xs" />
+              <ActionGlyph action="forehand" scheme={controlScheme} bindings={controlBindings} size="xs" />
               <ChevronRight className="w-4 h-4 stroke-[3]" />
             </div>
           </div>
@@ -956,7 +961,7 @@ export function GameHUD({
             className="hidden md:inline-flex items-center gap-1.5 fixed bottom-4 right-5 px-2.5 py-1.5 rounded-full hud-glass text-[11px] text-slate-300 hover:text-white hover:border-white/35 transition pointer-events-auto"
             title="Abrir mapa de controles"
           >
-            <KeyCap label="H" size="xs" />
+            <ActionGlyph action="help" scheme={controlScheme} bindings={controlBindings} size="xs" />
             <HelpCircle className="w-3.5 h-3.5" />
           </button>
         )}

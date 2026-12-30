@@ -1,7 +1,12 @@
 import {
+  ArrowDown,
   ArrowDownLeft,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   Compass,
+  Crosshair,
   Eye,
   Gamepad2,
   HelpCircle,
@@ -13,7 +18,10 @@ import {
   Mouse,
   Move,
   Music,
+  Pause,
   Play,
+  RotateCcw,
+  Shield,
   Sparkles,
   Sun,
   Sunset,
@@ -24,12 +32,19 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { gamepadManager, type GamepadInfo } from '../game/GamepadManager';
+import {
+  DEFAULT_CONTROL_BINDINGS,
+  getBinding,
+  isSameBinding,
+  type ControlAction,
+  type InputBinding,
+} from '../lib/controls';
 import { soundEngine } from '../lib/soundEngine';
 import type { GameSettings } from '../lib/storage';
 import { CourtThemePicker } from './CourtThemePicker';
-import { ActionGlyph, KeyCap, ToggleSwitch, type GlyphAction } from './InputGlyph';
+import { ActionGlyph, BindingGlyph, ToggleSwitch } from './InputGlyph';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -42,20 +57,46 @@ interface SettingsModalProps {
 
 type SettingsTab = 'controls' | 'video' | 'audio';
 
-const PREVIEW_BINDINGS: Array<{
-  action: GlyphAction;
+interface RemapItem {
+  action: ControlAction;
   label: string;
   icon: typeof Move;
   tone: string;
-}> = [
-  { action: 'move', label: 'Mover', icon: Move, tone: 'text-white' },
-  { action: 'sprint', label: 'Sprint', icon: Zap, tone: 'text-cyan-300' },
+}
+
+const KEYBOARD_REMAP_ITEMS: RemapItem[] = [
+  { action: 'moveUp', label: 'Arriba', icon: ArrowUp, tone: 'text-white' },
+  { action: 'moveDown', label: 'Abajo', icon: ArrowDown, tone: 'text-white' },
+  { action: 'moveLeft', label: 'Izquierda', icon: ArrowLeft, tone: 'text-white' },
+  { action: 'moveRight', label: 'Derecha', icon: ArrowRight, tone: 'text-white' },
   { action: 'backhand', label: 'Revés', icon: ArrowDownLeft, tone: 'text-cyan-300' },
-  { action: 'forehand', label: 'Derecha', icon: ArrowUpRight, tone: 'text-limefront' },
+  { action: 'forehand', label: 'Derecha (golpe)', icon: ArrowUpRight, tone: 'text-limefront' },
   { action: 'lob', label: 'Globo', icon: ArrowUpRight, tone: 'text-amber-300' },
   { action: 'effect', label: 'Efecto +', icon: Sparkles, tone: 'text-cyan-300' },
-  { action: 'camera', label: 'Cámara', icon: Compass, tone: 'text-slate-300' },
-  { action: 'toggleCam', label: '1P / 3P', icon: Eye, tone: 'text-slate-300' },
+  { action: 'sprint', label: 'Sprint', icon: Zap, tone: 'text-cyan-300' },
+  { action: 'jump', label: 'Saltar / Remate', icon: ArrowUp, tone: 'text-amber-300' },
+  { action: 'dive', label: 'Salvar (Plancha)', icon: Shield, tone: 'text-rose-300' },
+  { action: 'turnLeft', label: 'Girar cámara izq.', icon: Compass, tone: 'text-slate-300' },
+  { action: 'turnRight', label: 'Girar cámara der.', icon: Compass, tone: 'text-slate-300' },
+  { action: 'lookBack', label: 'Ver atrás 180°', icon: RotateCcw, tone: 'text-amber-300' },
+  { action: 'freelook', label: 'Cámara libre', icon: Crosshair, tone: 'text-slate-300' },
+  { action: 'centerCam', label: 'Centrar vista', icon: Crosshair, tone: 'text-slate-300' },
+  { action: 'toggleCam', label: 'Cambiar 1P / 3P', icon: Eye, tone: 'text-slate-300' },
+  { action: 'help', label: 'Mapa controles', icon: HelpCircle, tone: 'text-cyan-300' },
+];
+
+const GAMEPAD_REMAP_ITEMS: RemapItem[] = [
+  { action: 'backhand', label: 'Revés', icon: ArrowDownLeft, tone: 'text-cyan-300' },
+  { action: 'forehand', label: 'Derecha (golpe)', icon: ArrowUpRight, tone: 'text-limefront' },
+  { action: 'lob', label: 'Globo', icon: ArrowUpRight, tone: 'text-amber-300' },
+  { action: 'effect', label: 'Efecto +', icon: Sparkles, tone: 'text-cyan-300' },
+  { action: 'sprint', label: 'Sprint', icon: Zap, tone: 'text-cyan-300' },
+  { action: 'jump', label: 'Saltar / Remate', icon: ArrowUp, tone: 'text-amber-300' },
+  { action: 'dive', label: 'Salvar (Plancha)', icon: Shield, tone: 'text-rose-300' },
+  { action: 'lookBack', label: 'Ver atrás 180°', icon: RotateCcw, tone: 'text-amber-300' },
+  { action: 'centerCam', label: 'Centrar vista', icon: Crosshair, tone: 'text-slate-300' },
+  { action: 'toggleCam', label: 'Cambiar 1P / 3P', icon: Eye, tone: 'text-slate-300' },
+  { action: 'pause', label: 'Pausa / Ajustes', icon: Pause, tone: 'text-slate-300' },
 ];
 
 export function SettingsModal({
@@ -67,12 +108,135 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('controls');
+  const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
 
   const update = (patch: Partial<GameSettings>) => {
     soundEngine.unlock();
     soundEngine.playUiClick();
     onChange({ ...settings, ...patch });
   };
+
+  const applyNewBinding = useCallback(
+    (action: ControlAction, nextBinding: InputBinding) => {
+      const scheme = settings.controlScheme;
+      const currentSchemeBinds = {
+        ...DEFAULT_CONTROL_BINDINGS[scheme],
+        ...settings.controlBindings[scheme],
+      };
+      const prevBinding = currentSchemeBinds[action];
+
+      // Si otra acción ya usa esa tecla/botón, intercambiarlas para no dejar ninguna sin asignar
+      for (const [otherAct, otherBind] of Object.entries(currentSchemeBinds) as Array<
+        [ControlAction, InputBinding | undefined]
+      >) {
+        if (otherAct !== action && isSameBinding(otherBind, nextBinding) && prevBinding) {
+          currentSchemeBinds[otherAct] = prevBinding;
+          break;
+        }
+      }
+      currentSchemeBinds[action] = nextBinding;
+
+      soundEngine.unlock();
+      soundEngine.playUiClick();
+      onChange({
+        ...settings,
+        controlBindings: {
+          ...settings.controlBindings,
+          [scheme]: currentSchemeBinds,
+        },
+      });
+      setListeningAction(null);
+    },
+    [onChange, settings],
+  );
+
+  const handleResetBindings = () => {
+    const scheme = settings.controlScheme;
+    setListeningAction(null);
+    update({
+      controlBindings: {
+        ...settings.controlBindings,
+        [scheme]: { ...DEFAULT_CONTROL_BINDINGS[scheme] },
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (!listeningAction) return;
+    const scheme = settings.controlScheme;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningAction(null);
+        return;
+      }
+      if (scheme !== 'gamepad') {
+        applyNewBinding(listeningAction, { kind: 'key', code: e.code });
+      }
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-cancel-rebind="true"]')) {
+        return;
+      }
+      if (scheme !== 'mouse-keyboard') return;
+      e.preventDefault();
+      e.stopPropagation();
+      applyNewBinding(listeningAction, { kind: 'mouse', button: e.button });
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (scheme === 'mouse-keyboard') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('mousedown', onMouseDown, true);
+    window.addEventListener('contextmenu', onContextMenu, true);
+
+    let rafId = 0;
+    if (scheme === 'gamepad') {
+      const baselinePressed = new Set<number>();
+      const padsInit = navigator.getGamepads?.() ?? [];
+      for (const p of padsInit) {
+        if (!p || !p.connected) continue;
+        p.buttons.forEach((b, idx) => {
+          if (b && (b.pressed || b.value > 0.45)) baselinePressed.add(idx);
+        });
+      }
+
+      const pollLoop = () => {
+        const pads = navigator.getGamepads?.() ?? [];
+        for (const p of pads) {
+          if (!p || !p.connected) continue;
+          for (let i = 0; i < p.buttons.length; i++) {
+            const b = p.buttons[i];
+            const isDown = Boolean(b && (b.pressed || b.value > 0.5));
+            if (!isDown) {
+              baselinePressed.delete(i);
+            } else if (!baselinePressed.has(i)) {
+              applyNewBinding(listeningAction, { kind: 'padButton', index: i });
+              return;
+            }
+          }
+        }
+        rafId = requestAnimationFrame(pollLoop);
+      };
+      rafId = requestAnimationFrame(pollLoop);
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mousedown', onMouseDown, true);
+      window.removeEventListener('contextmenu', onContextMenu, true);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [listeningAction, settings.controlScheme, applyNewBinding]);
 
   const handleTestSfx = () => {
     soundEngine.unlock();
@@ -179,7 +343,10 @@ export function SettingsModal({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => update({ controlScheme: id })}
+                    onClick={() => {
+                      setListeningAction(null);
+                      update({ controlScheme: id });
+                    }}
                     className={`relative py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
                       settings.controlScheme === id
                         ? 'border-limefront bg-limefront/15 text-white'
@@ -200,22 +367,83 @@ export function SettingsModal({
                 ))}
               </div>
 
-              {/* Mapa visual de glifos (sin párrafos) */}
-              <div className="grid grid-cols-2 gap-1.5">
-                {PREVIEW_BINDINGS.map(({ action, label, icon: Icon, tone }) => (
-                  <div
-                    key={action}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/70 border border-white/10"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${tone}`} />
-                      <span className="text-[11px] font-semibold text-slate-200 truncate">
-                        {label}
-                      </span>
-                    </div>
-                    <ActionGlyph action={action} scheme={settings.controlScheme} size="xs" compact />
+              {/* Mapa interactivo de controles (clic para reasignar) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {listeningAction
+                      ? settings.controlScheme === 'gamepad'
+                        ? 'Pulsa un botón del mando (ESC cancela)'
+                        : settings.controlScheme === 'mouse-keyboard'
+                          ? 'Pulsa tecla o clic (ESC cancela)'
+                          : 'Pulsa una tecla (ESC cancela)'
+                      : 'Toca un control para cambiarlo'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {listeningAction && (
+                      <button
+                        type="button"
+                        data-cancel-rebind="true"
+                        onClick={() => setListeningAction(null)}
+                        className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 transition"
+                      >
+                        Cancelar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleResetBindings}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 hover:text-white transition"
+                      title="Restablecer controles por defecto"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Restablecer</span>
+                    </button>
                   </div>
-                ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(settings.controlScheme === 'gamepad'
+                    ? GAMEPAD_REMAP_ITEMS
+                    : KEYBOARD_REMAP_ITEMS
+                  ).map(({ action, label, icon: Icon, tone }) => {
+                    const isListening = listeningAction === action;
+                    const binding = getBinding(
+                      settings.controlBindings,
+                      settings.controlScheme,
+                      action,
+                    );
+                    return (
+                      <button
+                        key={action}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setListeningAction(isListening ? null : action);
+                        }}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
+                          isListening
+                            ? 'border-limefront bg-limefront/20 ring-1 ring-limefront/60 animate-pulse'
+                            : 'bg-slate-900/70 border-white/10 hover:border-white/30 hover:bg-slate-800/80'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Icon className={`w-3.5 h-3.5 shrink-0 ${tone}`} />
+                          <span className="text-[11px] font-semibold text-slate-200 truncate">
+                            {label}
+                          </span>
+                        </div>
+                        {isListening ? (
+                          <span className="text-[10px] font-extrabold text-limefront shrink-0">
+                            Pulsa...
+                          </span>
+                        ) : (
+                          binding && <BindingGlyph binding={binding} size="xs" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Ajustes específicos por dispositivo */}
@@ -295,7 +523,12 @@ export function SettingsModal({
                 <span className="flex items-center gap-2 text-xs font-semibold text-white">
                   <HelpCircle className="w-4 h-4 text-cyan-300" />
                   Atajo controles
-                  <KeyCap label="H" size="xs" />
+                  <ActionGlyph
+                    action="help"
+                    scheme={settings.controlScheme}
+                    bindings={settings.controlBindings}
+                    size="xs"
+                  />
                 </span>
                 <ToggleSwitch
                   checked={settings.showControlsHint}
@@ -315,7 +548,12 @@ export function SettingsModal({
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Cámara
                   </span>
-                  <KeyCap label="V" size="xs" />
+                  <ActionGlyph
+                    action="toggleCam"
+                    scheme={settings.controlScheme}
+                    bindings={settings.controlBindings}
+                    size="xs"
+                  />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button

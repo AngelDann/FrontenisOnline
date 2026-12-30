@@ -4,6 +4,7 @@ import {
   getRacketDef,
   resolveCharacterId,
   resolveRacketId,
+  type CharacterId,
   type PlayerState,
   type RacketId,
   type SwingSide,
@@ -181,7 +182,11 @@ export class PlayerMesh {
   private smoothY = 0;
   private currentYaw = 0;
   private readonly badge: THREE.Sprite | null = null;
-  private readonly isLocalPlayer: boolean;
+  public readonly isLocalPlayer: boolean;
+  public readonly characterId: CharacterId;
+  public readonly racketId: RacketId;
+  public readonly nickname: string;
+  public readonly team: 'A' | 'B';
   private currentOutline: 'blue' | 'red' | null = null;
   private outlineMeshes: THREE.Mesh[] = [];
   private outlineMat: THREE.ShaderMaterial | null = null;
@@ -267,8 +272,13 @@ export class PlayerMesh {
 
     // Rotar el rig 180° para que su frente (+Z local) apunte al frontis (-Z mundo)
     // Así: mano derecha (-X local) -> derecha real (+X mundo) para derechas/revés exactos!
+    const resolvedChar = resolveCharacterId(player.characterId);
     const resolvedRacket = resolveRacketId(player.racketId);
-    this.rig = createCharacterRig(resolveCharacterId(player.characterId), resolvedRacket);
+    this.characterId = resolvedChar;
+    this.racketId = resolvedRacket;
+    this.nickname = player.nickname;
+    this.team = player.team;
+    this.rig = createCharacterRig(resolvedChar, resolvedRacket);
     this.rig.root.rotation.y = Math.PI;
     this.modelPivot.add(this.rig.root);
     this.root.add(this.modelPivot);

@@ -1,4 +1,5 @@
 import { resolveCharacterId, resolveRacketId, type CameraMode, type ControlScheme, type PlayerProfile } from '@frontenis/shared';
+import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
 
 const PROFILE_KEY = 'frontenis_temp_profile_v1';
 const SETTINGS_KEY = 'frontenis_settings_v1';
@@ -42,6 +43,7 @@ export interface GameSettings {
   gamepadVibration: boolean;
   gamepadDeadzone: number;
   showControlsHint: boolean;
+  controlBindings: ControlBindings;
 }
 
 function randomId(): string {
@@ -149,6 +151,7 @@ export function loadSettings(): GameSettings {
             ? Math.min(0.4, Math.max(0.05, parsed.gamepadDeadzone))
             : 0.16,
         showControlsHint: parsed.showControlsHint !== false,
+        controlBindings: sanitizeControlBindings(parsed.controlBindings),
       };
     }
   } catch {
@@ -171,6 +174,7 @@ export function loadSettings(): GameSettings {
     gamepadVibration: true,
     gamepadDeadzone: 0.16,
     showControlsHint: true,
+    controlBindings: cloneDefaultBindings(),
   };
 }
 

@@ -12,12 +12,14 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import type { ControlBindings } from '../lib/controls';
 import { soundEngine } from '../lib/soundEngine';
 import { ActionGlyph } from './InputGlyph';
 
 interface PauseModalProps {
   cameraMode: CameraMode;
   controlScheme: ControlScheme;
+  controlBindings?: ControlBindings;
   musicEnabled: boolean;
   muted: boolean;
   currentTrackTitle: string;
@@ -36,6 +38,7 @@ interface PauseModalProps {
 export function PauseModal({
   cameraMode,
   controlScheme,
+  controlBindings,
   musicEnabled,
   muted,
   currentTrackTitle,
@@ -68,7 +71,7 @@ export function PauseModal({
           <h2 className="font-display text-lg font-bold tracking-tight text-white uppercase">
             Pausa
           </h2>
-          <ActionGlyph action="pause" scheme={controlScheme} size="xs" />
+          <ActionGlyph action="pause" scheme={controlScheme} bindings={controlBindings} size="xs" />
         </div>
 
         {/* Accesos rápidos solo icono */}

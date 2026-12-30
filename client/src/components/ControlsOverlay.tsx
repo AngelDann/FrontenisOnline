@@ -1,4 +1,5 @@
 import type { ControlScheme } from '@frontenis/shared';
+import type { ControlBindings } from '../lib/controls';
 import {
   ArrowDownLeft,
   ArrowUp,
@@ -17,6 +18,7 @@ import { ActionGlyph, type GlyphAction } from './InputGlyph';
 
 interface ControlsOverlayProps {
   scheme: ControlScheme;
+  bindings?: ControlBindings;
   onClose: () => void;
 }
 
@@ -40,7 +42,7 @@ const CONTROL_ITEMS: Array<{
   { action: 'lookBack', label: 'Ver atrás', icon: RotateCcw, tone: 'text-amber-300' },
 ];
 
-export function ControlsOverlay({ scheme, onClose }: ControlsOverlayProps) {
+export function ControlsOverlay({ scheme, bindings, onClose }: ControlsOverlayProps) {
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
@@ -74,7 +76,7 @@ export function ControlsOverlay({ scheme, onClose }: ControlsOverlayProps) {
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${tone ?? 'text-slate-300'}`} />
                 <span className="text-xs font-semibold text-slate-100 truncate">{label}</span>
               </div>
-              <ActionGlyph action={action} scheme={scheme} size="xs" compact />
+              <ActionGlyph action={action} scheme={scheme} bindings={bindings} size="xs" compact />
             </div>
           ))}
         </div>

@@ -1,4 +1,10 @@
 import { clamp, type ShotType, type SwingSide } from '@frontenis/shared';
+import {
+  DEFAULT_CONTROL_BINDINGS,
+  type ControlAction,
+  type InputBinding,
+  type SchemeBindings,
+} from '../lib/controls';
 
 export interface GamepadInfo {
   connected: boolean;
@@ -130,7 +136,7 @@ export class GamepadManager {
     };
   }
 
-  public poll(deadzone = 0.16): GamepadPollResult {
+  public poll(deadzone = 0.16, bindings?: SchemeBindings): GamepadPollResult {
     this.ensureListeners();
     const pad = this.findActivePad();
 
@@ -209,23 +215,86 @@ export class GamepadManager {
 
     const triggerShotType: ShotType = rawRightY > 0.55 ? 'alta' : 'rasante';
 
+    const padBinds = bindings ?? DEFAULT_CONTROL_BINDINGS.gamepad;
+    const getPadBind = (action: ControlAction): InputBinding | undefined =>
+      padBinds[action] ?? DEFAULT_CONTROL_BINDINGS.gamepad[action];
+
+    const isBtnHeld = (idx: number): boolean => {
+      if (idx === 6) return ltHeld;
+      if (idx === 7) return rtHeld;
+      return Boolean(cur[idx]);
+    };
+    const isBtnJustPressed = (idx: number): boolean => {
+      if (idx === 6) return ltJustPressed;
+      if (idx === 7) return rtJustPressed;
+      return justPressed(idx);
+    };
+    const isBtnJustReleased = (idx: number): boolean => {
+      if (idx === 6) return ltJustReleased;
+      if (idx === 7) return rtJustReleased;
+      return justReleased(idx);
+    };
+
+    const isBindHeld = (b?: InputBinding): boolean => {
+      if (!b) return false;
+      if (b.kind === 'padButton') return isBtnHeld(b.index);
+      if (b.kind === 'padCombo') return isBtnHeld(b.mod) && isBtnHeld(b.index);
+      return false;
+    };
+    const isBindJustPressed = (b?: InputBinding): boolean => {
+      if (!b) return false;
+      if (b.kind === 'padButton') return isBtnJustPressed(b.index);
+      if (b.kind === 'padCombo') return isBtnHeld(b.mod) && isBtnJustPressed(b.index);
+      return false;
+    };
+    const isBindJustReleased = (b?: InputBinding): boolean => {
+      if (!b) return false;
+      if (b.kind === 'padButton') return isBtnJustReleased(b.index);
+      if (b.kind === 'padCombo') {
+        return (isBtnJustReleased(b.index) && isBtnHeld(b.mod)) || (isBtnJustReleased(b.mod) && isBtnHeld(b.index));
+      }
+      return false;
+    };
+
+    const isButtonUsedElsewhere = (idx: number): boolean => {
+      for (const [act, b] of Object.entries(padBinds)) {
+        if (act === 'forehand' || act === 'backhand' || !b) continue;
+        if (b.kind === 'padButton' && b.index === idx) return true;
+        if (b.kind === 'padCombo' && (b.index === idx || b.mod === idx)) return true;
+      }
+      return false;
+    };
+
+    const forehandBind = getPadBind('forehand');
+    const backhandBind = getPadBind('backhand');
+    const lobBind = getPadBind('lob');
+    const diveBind = getPadBind('dive');
+    const jumpBind = getPadBind('jump');
+
+    const extraForehandPressed = !isButtonUsedElsewhere(0) && justPressed(0);
+    const extraBackhandPressed = !isButtonUsedElsewhere(2) && justPressed(2);
+    const extraForehandHeld = !isButtonUsedElsewhere(0) && Boolean(cur[0]);
+    const extraBackhandHeld = !isButtonUsedElsewhere(2) && Boolean(cur[2]);
+    const extraForehandReleased = !isButtonUsedElsewhere(0) && justReleased(0);
+    const extraBackhandReleased = !isButtonUsedElsewhere(2) && justReleased(2);
+
     // Golpes por flanco de subida con diferenciación Derecha / Revés
     let shotRequest: ShotType | null = null;
     let swingSide: SwingSide | undefined;
 
-    if (rtJustPressed) {
+    if (isBindJustPressed(forehandBind)) {
       shotRequest = triggerShotType;
       swingSide = 'forehand';
-    } else if (ltJustPressed) {
+    } else if (isBindJustPressed(backhandBind)) {
       shotRequest = triggerShotType;
       swingSide = 'backhand';
-    } else if (justPressed(0)) {
+    } else if (extraForehandPressed) {
       shotRequest = 'rasante';
       swingSide = 'forehand';
-    } else if (justPressed(2)) {
+    } else if (extraBackhandPressed) {
       shotRequest = 'rasante';
       swingSide = 'backhand';
-    } else if (justPressed(1)) {
+    } else if (isBindJustPressed(lobBind)) {
       shotRequest = 'alta';
       swingSide = 'forehand';
     }
@@ -235,23 +304,23 @@ export class GamepadManager {
     let shotHeldSide: SwingSide | null = null;
     let shotHeldType: ShotType | null = null;
 
-    if (rtHeld) {
+    if (isBindHeld(forehandBind)) {
       shotHeld = true;
       shotHeldSide = 'forehand';
       shotHeldType = triggerShotType;
-    } else if (ltHeld) {
+    } else if (isBindHeld(backhandBind)) {
       shotHeld = true;
       shotHeldSide = 'backhand';
       shotHeldType = triggerShotType;
-    } else if (cur[0]) {
+    } else if (extraForehandHeld) {
       shotHeld = true;
       shotHeldSide = 'forehand';
       shotHeldType = 'rasante';
-    } else if (cur[2]) {
+    } else if (extraBackhandHeld) {
       shotHeld = true;
       shotHeldSide = 'backhand';
       shotHeldType = 'rasante';
-    } else if (cur[1]) {
+    } else if (isBindHeld(lobBind)) {
       shotHeld = true;
       shotHeldSide = 'forehand';
       shotHeldType = 'alta';
@@ -261,39 +330,42 @@ export class GamepadManager {
     let releasedSide: SwingSide | null = null;
     let releasedType: ShotType | null = null;
 
-    if (rtJustReleased) {
+    if (isBindJustReleased(forehandBind)) {
       shotJustReleased = true;
       releasedSide = 'forehand';
       releasedType = triggerShotType;
-    } else if (ltJustReleased) {
+    } else if (isBindJustReleased(backhandBind)) {
       shotJustReleased = true;
       releasedSide = 'backhand';
       releasedType = triggerShotType;
-    } else if (justReleased(0)) {
+    } else if (extraForehandReleased) {
       shotJustReleased = true;
       releasedSide = 'forehand';
       releasedType = 'rasante';
-    } else if (justReleased(2)) {
+    } else if (extraBackhandReleased) {
       shotJustReleased = true;
       releasedSide = 'backhand';
       releasedType = 'rasante';
-    } else if (justReleased(1)) {
+    } else if (isBindJustReleased(lobBind)) {
       shotJustReleased = true;
       releasedSide = 'forehand';
       releasedType = 'alta';
     }
 
-    // Sprint (Correr): LB/L1 (4) · Efecto +: RB/R1 (5) · Salto / Remate aéreo: Y/△ (3) · Salvada (plancha): RB + Y
-    const sprintHeld = Boolean(cur[4]);
-    const effectHeld = Boolean(cur[5]);
-    const divePressed = Boolean(cur[5] && justPressed(3));
-    const jumpPressed = Boolean(!cur[5] && justPressed(3));
+    const sprintHeld = isBindHeld(getPadBind('sprint'));
+    const effectHeld = isBindHeld(getPadBind('effect'));
+    const divePressed = isBindJustPressed(diveBind);
+    const diveBlocksJump =
+      diveBind?.kind === 'padCombo' &&
+      jumpBind?.kind === 'padButton' &&
+      diveBind.index === jumpBind.index &&
+      isBtnHeld(diveBind.mod);
+    const jumpPressed = !diveBlocksJump && isBindJustPressed(jumpBind);
 
-    // Vista atrás 180° (L3), centrar vista 1P (R3), 1P/3P (View/Select), Ajustes (Start)
-    const lookBackHeld = Boolean(cur[10]);
-    const centerCameraPressed = justPressed(11);
-    const toggleCameraPressed = justPressed(8);
-    const toggleSettingsPressed = justPressed(9);
+    const lookBackHeld = isBindHeld(getPadBind('lookBack'));
+    const centerCameraPressed = isBindJustPressed(getPadBind('centerCam'));
+    const toggleCameraPressed = isBindJustPressed(getPadBind('toggleCam'));
+    const toggleSettingsPressed = isBindJustPressed(getPadBind('pause'));
 
     const anyMove = Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01;
     const anyButton = cur.some(Boolean) || ltHeld || rtHeld;

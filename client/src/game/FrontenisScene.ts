@@ -21,6 +21,7 @@ import {
   type SfxKind,
   getCharacterDef,
   resolveCharacterId,
+  resolveRacketId,
 } from '@frontenis/shared';
 import * as THREE from 'three';
 import { soundEngine } from '../lib/soundEngine';
@@ -477,6 +478,19 @@ export class FrontenisScene {
     this.ballRenderer.resetTrail();
     this.lastReplayCamAngle = null;
     this.replayOrbitClock = 0;
+  }
+
+  public clearPlayerMeshes(): void {
+    for (const mesh of this.playerMeshes.values()) {
+      this.scene.remove(mesh.root);
+      mesh.dispose();
+    }
+    this.playerMeshes.clear();
+    this.footstepTimers.clear();
+    this.dupSignature = '';
+    this.dupOutlineById.clear();
+    this.dupMutedIds.clear();
+    this.postProcessing.invalidateGtaoCache();
   }
 
   public projectScreenToCourtAim(
@@ -1294,7 +1308,24 @@ export class FrontenisScene {
 
     for (const p of state.players) {
       const isLocal = p.id === localPlayerId;
+      const cid = resolveCharacterId(p.characterId);
+      const rid = resolveRacketId(p.racketId);
       let mesh = this.playerMeshes.get(p.id);
+      if (
+        mesh &&
+        (mesh.characterId !== cid ||
+          mesh.racketId !== rid ||
+          mesh.team !== p.team ||
+          mesh.isLocalPlayer !== isLocal ||
+          mesh.nickname !== p.nickname)
+      ) {
+        this.scene.remove(mesh.root);
+        mesh.dispose();
+        this.playerMeshes.delete(p.id);
+        this.footstepTimers.delete(p.id);
+        mesh = undefined;
+        sceneChanged = true;
+      }
       if (!mesh) {
         mesh = new PlayerMesh(p, isLocal, this.environment.sunDirection);
         this.scene.add(mesh.root);

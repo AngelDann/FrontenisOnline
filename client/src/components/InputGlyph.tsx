@@ -1,4 +1,12 @@
 import type { ControlScheme } from '@frontenis/shared';
+import {
+  formatKeyCode,
+  formatMouseButton,
+  formatPadButton,
+  getBinding,
+  type ControlBindings,
+  type InputBinding,
+} from '../lib/controls';
 
 export type GlyphAction =
   | 'move'
@@ -155,15 +163,64 @@ export function PadGlyph({
   );
 }
 
+interface BindingGlyphProps {
+  binding: InputBinding;
+  accent?: 'neutral' | 'lime' | 'cyan' | 'amber' | 'rose';
+  size?: 'xs' | 'sm' | 'md';
+}
+
+export function BindingGlyph({ binding, accent = 'neutral', size = 'sm' }: BindingGlyphProps) {
+  const mouseSize = size === 'xs' ? 'sm' : size === 'md' ? 'lg' : 'md';
+  if (binding.kind === 'key') {
+    const label = formatKeyCode(binding.code);
+    return <KeyCap label={label} accent={accent} size={size} wide={label.length > 2} />;
+  }
+  if (binding.kind === 'mouse') {
+    if (binding.button === 0) return <MouseGlyph highlight="left" size={mouseSize} />;
+    if (binding.button === 2) return <MouseGlyph highlight="right" size={mouseSize} />;
+    if (binding.button === 1) return <MouseGlyph highlight="middle" size={mouseSize} />;
+    return <KeyCap label={formatMouseButton(binding.button)} accent={accent} size={size} wide />;
+  }
+  if (binding.kind === 'padButton') {
+    const { label, shape } = formatPadButton(binding.index);
+    return <PadGlyph label={label} shape={shape} accent={accent} size={size} />;
+  }
+  const modFmt = formatPadButton(binding.mod);
+  const btnFmt = formatPadButton(binding.index);
+  return (
+    <span className="inline-flex items-center gap-0.5">
+      <PadGlyph label={modFmt.label} shape={modFmt.shape} accent="cyan" size={size} />
+      <span className="text-[10px] font-bold text-slate-400">+</span>
+      <PadGlyph label={btnFmt.label} shape={btnFmt.shape} accent={accent} size={size} />
+    </span>
+  );
+}
+
 interface ActionGlyphProps {
   action: GlyphAction;
   scheme: ControlScheme;
+  bindings?: ControlBindings;
   size?: 'xs' | 'sm' | 'md';
   compact?: boolean;
 }
 
-export function ActionGlyph({ action, scheme, size = 'sm', compact = false }: ActionGlyphProps) {
+export function ActionGlyph({
+  action,
+  scheme,
+  bindings,
+  size = 'sm',
+  compact = false,
+}: ActionGlyphProps) {
   const mouseSize = size === 'xs' ? 'sm' : size === 'md' ? 'lg' : 'md';
+
+  const renderBound = (
+    act: Parameters<typeof getBinding>[2],
+    accent: 'neutral' | 'lime' | 'cyan' | 'amber' | 'rose' = 'neutral',
+  ) => {
+    const b = getBinding(bindings, scheme, act);
+    if (!b) return null;
+    return <BindingGlyph binding={b} accent={accent} size={size} />;
+  };
 
   switch (action) {
     case 'move':
@@ -174,85 +231,60 @@ export function ActionGlyph({ action, scheme, size = 'sm', compact = false }: Ac
           </span>
         );
       }
-      return (
-        <span className="inline-flex items-center gap-0.5">
-          {compact ? (
-            <KeyCap label="WASD" size={size} wide />
-          ) : (
-            <>
-              <KeyCap label="W" size={size} />
-              <KeyCap label="A" size={size} />
-              <KeyCap label="S" size={size} />
-              <KeyCap label="D" size={size} />
-            </>
-          )}
-        </span>
-      );
+      {
+        const up = getBinding(bindings, scheme, 'moveUp');
+        const left = getBinding(bindings, scheme, 'moveLeft');
+        const down = getBinding(bindings, scheme, 'moveDown');
+        const right = getBinding(bindings, scheme, 'moveRight');
+        const isDefaultWasd =
+          up?.kind === 'key' &&
+          up.code === 'KeyW' &&
+          left?.kind === 'key' &&
+          left.code === 'KeyA' &&
+          down?.kind === 'key' &&
+          down.code === 'KeyS' &&
+          right?.kind === 'key' &&
+          right.code === 'KeyD';
+        if (compact && isDefaultWasd) {
+          return <KeyCap label="WASD" size={size} wide />;
+        }
+        return (
+          <span className="inline-flex items-center gap-0.5">
+            {up && <BindingGlyph binding={up} size={size} />}
+            {left && <BindingGlyph binding={left} size={size} />}
+            {down && <BindingGlyph binding={down} size={size} />}
+            {right && <BindingGlyph binding={right} size={size} />}
+          </span>
+        );
+      }
 
     case 'sprint':
-      return scheme === 'gamepad' ? (
-        <PadGlyph label="LB" accent="cyan" size={size} />
-      ) : (
-        <KeyCap label="SHIFT" accent="cyan" size={size} wide />
-      );
+      return renderBound('sprint', 'cyan');
 
     case 'jump':
-      return scheme === 'gamepad' ? (
-        <PadGlyph label="Y" shape="circle" accent="amber" size={size} />
-      ) : (
-        <KeyCap label="ESPACIO" accent="amber" size={size} wide />
-      );
+      return renderBound('jump', 'amber');
 
     case 'dive':
-      return scheme === 'gamepad' ? (
-        <span className="inline-flex items-center gap-0.5">
-          <PadGlyph label="RB" accent="cyan" size={size} />
-          <span className="text-[10px] font-bold text-slate-400">+</span>
-          <PadGlyph label="Y" shape="circle" accent="rose" size={size} />
-        </span>
-      ) : (
-        <KeyCap label="C" accent="rose" size={size} />
-      );
+      return renderBound('dive', 'rose');
 
     case 'backhand':
-      if (scheme === 'gamepad') {
-        return <PadGlyph label="LT" accent="cyan" size={size} />;
-      }
-      if (scheme === 'keyboard-only') {
-        return <KeyCap label="J" accent="cyan" size={size} />;
-      }
-      return <MouseGlyph highlight="left" size={mouseSize} />;
+      return renderBound('backhand', 'cyan');
 
     case 'forehand':
-      if (scheme === 'gamepad') {
-        return <PadGlyph label="RT" accent="lime" size={size} />;
-      }
-      if (scheme === 'keyboard-only') {
-        return <KeyCap label="K" accent="lime" size={size} />;
-      }
-      return <MouseGlyph highlight="right" size={mouseSize} />;
+      return renderBound('forehand', 'lime');
 
     case 'lob':
-      if (scheme === 'gamepad') {
-        return <PadGlyph label="B" shape="circle" accent="amber" size={size} />;
-      }
-      return <KeyCap label="U" accent="amber" size={size} />;
+      return renderBound('lob', 'amber');
 
     case 'effect':
-      if (scheme === 'gamepad') {
-        return <PadGlyph label="RB" accent="cyan" size={size} />;
-      }
-      if (scheme === 'keyboard-only') {
-        return <KeyCap label="L" accent="cyan" size={size} />;
-      }
-      return <KeyCap label="G" accent="cyan" size={size} />;
+      return renderBound('effect', 'cyan');
 
     case 'aim':
       if (scheme === 'gamepad') {
         return <PadGlyph label="RS" shape="stick" accent="neutral" size={size} />;
       }
       if (scheme === 'keyboard-only') {
-        return <KeyCap label="WASD" size={size} wide />;
+        return <ActionGlyph action="move" scheme={scheme} bindings={bindings} size={size} compact />;
       }
       return <MouseGlyph highlight="move" size={mouseSize} />;
 
@@ -262,8 +294,8 @@ export function ActionGlyph({ action, scheme, size = 'sm', compact = false }: Ac
       }
       return (
         <span className="inline-flex items-center gap-0.5">
-          <KeyCap label="Q" size={size} />
-          <KeyCap label="E" size={size} />
+          {renderBound('turnLeft')}
+          {renderBound('turnRight')}
         </span>
       );
 
@@ -271,39 +303,27 @@ export function ActionGlyph({ action, scheme, size = 'sm', compact = false }: Ac
       return scheme === 'gamepad' ? (
         <PadGlyph label="RS" shape="stick" size={size} />
       ) : (
-        <KeyCap label="F" size={size} />
+        renderBound('freelook')
       );
 
     case 'lookBack':
-      return scheme === 'gamepad' ? (
-        <PadGlyph label="L3" shape="stick" accent="amber" size={size} />
-      ) : (
-        <KeyCap label="R" accent="amber" size={size} />
-      );
+      return renderBound('lookBack', 'amber');
 
     case 'centerCam':
-      return scheme === 'gamepad' ? (
-        <PadGlyph label="R3" shape="stick" size={size} />
-      ) : (
-        <KeyCap label="Y" size={size} />
-      );
+      return renderBound('centerCam');
 
     case 'toggleCam':
-      return scheme === 'gamepad' ? (
-        <PadGlyph label="VIEW" size={size} />
-      ) : (
-        <KeyCap label="V" size={size} />
-      );
+      return renderBound('toggleCam');
 
     case 'pause':
       return scheme === 'gamepad' ? (
-        <PadGlyph label="MENU" size={size} />
+        renderBound('pause')
       ) : (
         <KeyCap label="ESC" size={size} />
       );
 
     case 'help':
-      return <KeyCap label="H" size={size} />;
+      return renderBound('help');
   }
 }
 

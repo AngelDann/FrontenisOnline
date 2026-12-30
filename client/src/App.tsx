@@ -10,7 +10,6 @@ import {
   type MatchState,
   type PlayerProfile,
   type ReplayCameraAngle,
-  type ReplaySpeed,
   type RoomState,
   type RoomSummary,
   type SfxEvent,
@@ -42,7 +41,6 @@ import {
   shouldSendInputNow,
 } from './game/OnlineStatePredictor';
 import {
-  REPLAY_CAMERA_PRESETS,
   ReplayRecorder,
   collectReplaySfx,
   resolveDirectorCamera,
@@ -51,6 +49,7 @@ import {
   type PointReplayClip,
 } from './game/ReplaySystem';
 import { getSocket, type TypedSocket } from './lib/network';
+import { getBinding } from './lib/controls';
 import { soundEngine, type MusicIntensity } from './lib/soundEngine';
 import type { SoundtrackTrack } from './lib/soundtrack';
 import {
@@ -217,12 +216,16 @@ export default function App() {
     stepIdx: number;
     completed: boolean;
     reachedMoveTargets: number;
+    sprintTicks: number;
     lastShotType: 'rasante' | 'alta' | null;
     lastShotHadEffect: boolean;
     validServes: number;
     rasanteHits: number;
     altaHits: number;
     effectHits: number;
+    leftWallHits: number;
+    jumpCount: number;
+    diveCount: number;
     maxTutorialRally: number;
     prevBallOwner: string | null;
     prevPhase: string;
@@ -230,12 +233,16 @@ export default function App() {
     stepIdx: 0,
     completed: false,
     reachedMoveTargets: 0,
+    sprintTicks: 0,
     lastShotType: null,
     lastShotHadEffect: false,
     validServes: 0,
     rasanteHits: 0,
     altaHits: 0,
     effectHits: 0,
+    leftWallHits: 0,
+    jumpCount: 0,
+    diveCount: 0,
     maxTutorialRally: 0,
     prevBallOwner: null,
     prevPhase: 'serve_ready',
@@ -248,31 +255,19 @@ export default function App() {
   const replaySessionRef = useRef<{
     active: boolean;
     clip: PointReplayClip | null;
-    clipIndex: number;
     time: number;
     holdTimer: number;
-    camera: ReplayCameraAngle;
-    speed: ReplaySpeed;
   }>({
     active: false,
     clip: null,
-    clipIndex: 0,
     time: 0,
     holdTimer: 0,
-    camera: 'auto',
-    speed: 'auto',
   });
   const [replayUI, setReplayUI] = useState<{
     clip: PointReplayClip;
-    clipIndex: number;
-    totalClips: number;
     playbackTime: number;
     activeCamera: Exclude<ReplayCameraAngle, 'auto'>;
-    selectedCamera: ReplayCameraAngle;
-    speedSetting: ReplaySpeed;
     effectiveSpeed: number;
-    canSkip: boolean;
-    waitingForName: string;
   } | null>(null);
   const replayActiveRef = useRef(false);
   useEffect(() => {
@@ -398,6 +393,7 @@ export default function App() {
     soundEngine.setMusicAdaptive(settings.musicAdaptive);
     soundEngine.setSfxVolume(settings.sfxVolume);
     inputRef.current?.setScheme(settings.controlScheme);
+    inputRef.current?.setBindings(settings.controlBindings);
     inputRef.current?.setSensitivity(settings.mouseSensitivity);
     inputRef.current?.setDeadzone(settings.gamepadDeadzone);
     inputRef.current?.setCameraMode(settings.cameraMode);
@@ -416,101 +412,6 @@ export default function App() {
       const next = order[(idx + 1) % order.length];
       return { ...s, lightingPreset: next };
     });
-  }, []);
-
-  const computeReplaySkipInfo = useCallback(
-    (clip: PointReplayClip, state: MatchState | null, isOnline: boolean) => {
-      const pid = profileRef.current.id;
-      const scorerObj =
-        (clip.scorerId ? state?.players.find((p) => p.id === clip.scorerId) : undefined) ??
-        state?.players.find((p) => p.team === clip.winner);
-      const waitingForName = scorerObj?.nickname ?? clip.scorerName;
-
-      if (!isOnline) {
-        return { canSkip: true, waitingForName };
-      }
-
-      const localPlayer = state?.players.find((p) => p.id === pid);
-      if (!localPlayer || localPlayer.team !== clip.winner) {
-        return { canSkip: false, waitingForName };
-      }
-
-      if (clip.scorerId) {
-        const scorer = state?.players.find((p) => p.id === clip.scorerId);
-        if (scorer && !scorer.isBot && scorer.team === clip.winner) {
-          return { canSkip: scorer.id === pid, waitingForName };
-        }
-      }
-      return { canSkip: true, waitingForName };
-    },
-    [],
-  );
-
-  const handleSkipReplay = useCallback(() => {
-    const rs = replaySessionRef.current;
-    if (!rs.active || !rs.clip) return;
-    const cur = screenRef.current;
-
-    if (cur === 'playing_online') {
-      const info = computeReplaySkipInfo(rs.clip, onlineStateRef.current, true);
-      if (!info.canSkip) return;
-      soundEngine.playUiClick();
-      socketRef.current?.emit('match:skip_replay');
-      return;
-    }
-
-    if (cur === 'playing_local') {
-      soundEngine.playUiClick();
-      localEngineRef.current?.skipReplay();
-      rs.active = false;
-      rs.clip = null;
-      rs.time = 0;
-      rs.holdTimer = 0;
-      sceneRef.current?.resetBallTrail();
-      setReplayUI(null);
-      if (localEngineRef.current) {
-        setMatchState(localEngineRef.current.getSnapshot());
-      }
-    }
-  }, [computeReplaySkipInfo]);
-
-  const handleSelectReplayCamera = useCallback((angle: ReplayCameraAngle) => {
-    replaySessionRef.current.camera = angle;
-    soundEngine.playUiClick();
-  }, []);
-
-  const handleSelectReplaySpeed = useCallback((speed: ReplaySpeed) => {
-    replaySessionRef.current.speed = speed;
-    soundEngine.playUiClick();
-  }, []);
-
-  const handleRestartReplay = useCallback(() => {
-    const rs = replaySessionRef.current;
-    if (!rs.active) return;
-    rs.time = 0;
-    rs.holdTimer = 0;
-    sceneRef.current?.resetBallTrail();
-    soundEngine.playUiClick();
-  }, []);
-
-  const handleSeekReplay = useCallback((targetTime: number) => {
-    const rs = replaySessionRef.current;
-    if (!rs.active || !rs.clip) return;
-    rs.time = Math.max(0, Math.min(rs.clip.duration, targetTime));
-    rs.holdTimer = 0;
-    sceneRef.current?.resetBallTrail();
-  }, []);
-
-  const handleSelectReplayClipIndex = useCallback((nextIdx: number) => {
-    const clips = replayRecorderRef.current.getClips();
-    if (nextIdx < 0 || nextIdx >= clips.length) return;
-    const rs = replaySessionRef.current;
-    rs.clip = clips[nextIdx];
-    rs.clipIndex = nextIdx;
-    rs.time = 0;
-    rs.holdTimer = 0;
-    sceneRef.current?.resetBallTrail();
-    soundEngine.playUiClick();
   }, []);
 
   // Atajos rápidos globales en partida: V (1P/3P), H (Controles), Esc (Pausa / Cerrar modales)
@@ -532,35 +433,18 @@ export default function App() {
         }
       }
 
-      // Atajos durante modo Repetición: 1-6 cámaras, C ciclar, R reiniciar, Espacio/Enter saltar
-      if (replayActiveRef.current && inMatch && !isPausedRef.current) {
-        const camDigitIdx = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(
-          e.code,
-        );
-        if (camDigitIdx >= 0 && REPLAY_CAMERA_PRESETS[camDigitIdx]) {
-          handleSelectReplayCamera(REPLAY_CAMERA_PRESETS[camDigitIdx].id);
-          return;
-        }
-        if (e.code === 'KeyC') {
-          const curIdx = REPLAY_CAMERA_PRESETS.findIndex(
-            (p) => p.id === replaySessionRef.current.camera,
-          );
-          const next = REPLAY_CAMERA_PRESETS[(curIdx + 1) % REPLAY_CAMERA_PRESETS.length];
-          handleSelectReplayCamera(next.id);
-          return;
-        }
-        if (e.code === 'KeyR') {
-          handleRestartReplay();
-          return;
-        }
-        if (e.code === 'Space' || e.code === 'Enter') {
-          e.preventDefault();
-          handleSkipReplay();
-          return;
-        }
-      }
-
-      if (e.code === 'KeyV' && inMatch && !isPausedRef.current && !replayActiveRef.current) {
+      const toggleCamBind = getBinding(
+        settings.controlBindings,
+        settings.controlScheme,
+        'toggleCam',
+      );
+      if (
+        toggleCamBind?.kind === 'key' &&
+        e.code === toggleCamBind.code &&
+        inMatch &&
+        !isPausedRef.current &&
+        !replayActiveRef.current
+      ) {
         soundEngine.playUiClick();
         setSettings((s) => ({
           ...s,
@@ -591,7 +475,8 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyH' && inMatch) {
+      const helpBind = getBinding(settings.controlBindings, settings.controlScheme, 'help');
+      if (helpBind?.kind === 'key' && e.code === helpBind.code && inMatch) {
         soundEngine.playUiClick();
         setShowControlsOverlay((open) => !open);
         return;
@@ -644,10 +529,9 @@ export default function App() {
     showRulesModal,
     showProfileModal,
     showSoloModal,
-    handleSelectReplayCamera,
-    handleRestartReplay,
-    handleSkipReplay,
     handleSkipIntro,
+    settings.controlBindings,
+    settings.controlScheme,
   ]);
 
   // Desbloqueo automático de AudioContext + arranque de música en primera interacción del usuario
@@ -699,6 +583,7 @@ export default function App() {
       replaySessionRef.current.clip = null;
       setReplayUI(null);
       sceneRef.current?.resetBallTrail();
+      sceneRef.current?.clearPlayerMeshes();
       setMatchState(state);
       startMatchIntro();
       setScreen('playing_online');
@@ -777,6 +662,7 @@ export default function App() {
       settings.controlScheme,
       settings.mouseSensitivity,
       settings.gamepadDeadzone,
+      settings.controlBindings,
     );
     inputCtrl.setCameraMode(settings.cameraMode);
     inputCtrl.setAimResolvers({
@@ -923,7 +809,7 @@ export default function App() {
           const prevT = rs.time;
           const effSpeed = isPausedRef.current
             ? 0
-            : resolveReplaySpeed(clip, prevT, rs.speed);
+            : resolveReplaySpeed(clip, prevT, 'auto');
 
           if (!isPausedRef.current) {
             if (rs.time < clip.duration) {
@@ -950,8 +836,7 @@ export default function App() {
           }
 
           const replayState = sampleReplayState(clip, rs.time);
-          const activeCam =
-            rs.camera === 'auto' ? resolveDirectorCamera(clip, rs.time) : rs.camera;
+          const activeCam = resolveDirectorCamera(clip, rs.time);
           scene.syncReplayAndRender(
             replayState,
             pid,
@@ -963,19 +848,11 @@ export default function App() {
           uiThrottle += dt;
           if (uiThrottle >= 0.04) {
             uiThrottle = 0;
-            const clips = replayRecorderRef.current.getClips();
-            const skipInfo = computeReplaySkipInfo(clip, engine.state, false);
             setReplayUI({
               clip,
-              clipIndex: rs.clipIndex,
-              totalClips: clips.length,
               playbackTime: rs.time,
               activeCamera: activeCam,
-              selectedCamera: rs.camera,
-              speedSetting: rs.speed,
               effectiveSpeed: effSpeed || 1,
-              canSkip: skipInfo.canSkip,
-              waitingForName: skipInfo.waitingForName,
             });
           }
           return;
@@ -1017,27 +894,17 @@ export default function App() {
           if (snap.phase === 'replay') {
             const clipToPlay = newClip ?? replayRecorderRef.current.getLatestClip();
             if (clipToPlay) {
-              const clips = replayRecorderRef.current.getClips();
               rs.active = true;
               rs.clip = clipToPlay;
-              rs.clipIndex = Math.max(0, clips.length - 1);
               rs.time = 0;
               rs.holdTimer = 0;
               scene.resetBallTrail();
-              const activeCam =
-                rs.camera === 'auto' ? resolveDirectorCamera(clipToPlay, 0) : rs.camera;
-              const skipInfo = computeReplaySkipInfo(clipToPlay, snap, false);
+              const activeCam = resolveDirectorCamera(clipToPlay, 0);
               setReplayUI({
                 clip: clipToPlay,
-                clipIndex: rs.clipIndex,
-                totalClips: clips.length,
                 playbackTime: 0,
                 activeCamera: activeCam,
-                selectedCamera: rs.camera,
-                speedSetting: rs.speed,
-                effectiveSpeed: resolveReplaySpeed(clipToPlay, 0, rs.speed),
-                canSkip: skipInfo.canSkip,
-                waitingForName: skipInfo.waitingForName,
+                effectiveSpeed: resolveReplaySpeed(clipToPlay, 0, 'auto'),
               });
               scene.syncReplayAndRender(
                 sampleReplayState(clipToPlay, 0),
@@ -1057,9 +924,10 @@ export default function App() {
         if (curScreen === 'playing_tutorial' && !tutCtxRef.current.completed) {
           const tc = tutCtxRef.current;
           const localPlayer = snap.players.find((p) => p.id === pid);
+          const currentStep = TUTORIAL_STEPS[tc.stepIdx];
 
           // Paso 1: waypoints de movimiento
-          if (tc.stepIdx === 0 && localPlayer && tc.reachedMoveTargets < TUTORIAL_WAYPOINTS.length) {
+          if (currentStep?.id === 'move' && localPlayer && tc.reachedMoveTargets < TUTORIAL_WAYPOINTS.length) {
             const wp = TUTORIAL_WAYPOINTS[tc.reachedMoveTargets];
             scene.setTutorialTarget(wp);
             if (Math.hypot(localPlayer.x - wp.x, localPlayer.z - wp.z) < 1.35) {
@@ -1071,35 +939,66 @@ export default function App() {
             scene.setTutorialTarget(null);
           }
 
+          // Paso 2: Sprint
+          if (currentStep?.id === 'sprint' && localPlayer?.sprinting) {
+            tc.sprintTicks += 1;
+          }
+
+          // Pasos de salto y plancha (solo en rally)
+          if (currentStep?.id === 'jump' && localPlayer?.isJumping) {
+            tc.jumpCount += 1;
+          }
+          if (currentStep?.id === 'dive' && localPlayer?.isDiving) {
+            tc.diveCount += 1;
+          }
+
           // Detectar nuevo golpe ejecutado por el jugador local
           if (
             snap.ball.lastHitterId === pid &&
             (tc.prevBallOwner !== pid || (tc.prevPhase === 'serve_ready' && snap.phase === 'rally'))
           ) {
             if (tc.prevPhase === 'serve_ready') {
-              tc.validServes += 1;
+              if (currentStep?.id === 'serve') tc.validServes += 1;
+            } else {
+              if (currentStep?.id === 'rasante' && localPlayer?.swingType === 'rasante') {
+                tc.rasanteHits += 1;
+              }
+              if (currentStep?.id === 'alta' && localPlayer?.swingType === 'alta') {
+                tc.altaHits += 1;
+              }
+              if (
+                currentStep?.id === 'effect' &&
+                (snap.ball.spinY < -2 || localPlayer?.effectActive)
+              ) {
+                tc.effectHits += 1;
+              }
+              if (currentStep?.id === 'left_wall' && localPlayer?.aimWall === 'left_wall') {
+                tc.leftWallHits += 1;
+              }
             }
-            if (localPlayer?.swingType === 'rasante') tc.rasanteHits += 1;
-            if (localPlayer?.swingType === 'alta') tc.altaHits += 1;
-            if (snap.ball.spinY < -2 || localPlayer?.effectActive) tc.effectHits += 1;
           }
-          if (snap.rallyCount > tc.maxTutorialRally) tc.maxTutorialRally = snap.rallyCount;
+          if (currentStep?.id === 'rally' && snap.rallyCount > tc.maxTutorialRally) {
+            tc.maxTutorialRally = snap.rallyCount;
+          }
           tc.prevBallOwner = snap.ball.lastHitterId;
           tc.prevPhase = snap.phase;
 
-          const currentStep = TUTORIAL_STEPS[tc.stepIdx];
           if (currentStep) {
             const checkCtx: TutorialCheckContext = {
               state: snap,
               localId: pid,
               input: sampled,
               reachedMoveTargets: tc.reachedMoveTargets,
+              sprintTicks: tc.sprintTicks,
               lastShotType: tc.lastShotType,
               lastShotHadEffect: tc.lastShotHadEffect,
               validServes: tc.validServes,
               rasanteHits: tc.rasanteHits,
               altaHits: tc.altaHits,
               effectHits: tc.effectHits,
+              leftWallHits: tc.leftWallHits,
+              jumpCount: tc.jumpCount,
+              diveCount: tc.diveCount,
               maxTutorialRally: tc.maxTutorialRally,
             };
             if (currentStep.check(checkCtx)) {
@@ -1206,10 +1105,8 @@ export default function App() {
           if (state.phase === 'replay' && !rs.active) {
             const clipToPlay = newClip ?? replayRecorderRef.current.getLatestClip();
             if (clipToPlay) {
-              const clips = replayRecorderRef.current.getClips();
               rs.active = true;
               rs.clip = clipToPlay;
-              rs.clipIndex = Math.max(0, clips.length - 1);
               rs.time = 0;
               rs.holdTimer = 0;
               scene.resetBallTrail();
@@ -1229,7 +1126,7 @@ export default function App() {
             const prevT = rs.time;
             const effSpeed = isPausedRef.current
               ? 0
-              : resolveReplaySpeed(clip, prevT, rs.speed);
+              : resolveReplaySpeed(clip, prevT, 'auto');
 
             if (!isPausedRef.current && rs.time < clip.duration) {
               rs.time = Math.min(clip.duration, rs.time + dt * effSpeed);
@@ -1240,8 +1137,7 @@ export default function App() {
               }
             }
 
-            const activeCam =
-              rs.camera === 'auto' ? resolveDirectorCamera(clip, rs.time) : rs.camera;
+            const activeCam = resolveDirectorCamera(clip, rs.time);
             scene.syncReplayAndRender(
               sampleReplayState(clip, rs.time),
               pid,
@@ -1253,19 +1149,11 @@ export default function App() {
             uiThrottle += dt;
             if (uiThrottle >= 0.04) {
               uiThrottle = 0;
-              const clips = replayRecorderRef.current.getClips();
-              const skipInfo = computeReplaySkipInfo(clip, state, true);
               setReplayUI({
                 clip,
-                clipIndex: rs.clipIndex,
-                totalClips: clips.length,
                 playbackTime: rs.time,
                 activeCamera: activeCam,
-                selectedCamera: rs.camera,
-                speedSetting: rs.speed,
                 effectiveSpeed: effSpeed || 1,
-                canSkip: skipInfo.canSkip,
-                waitingForName: skipInfo.waitingForName,
               });
             }
             return;
@@ -1331,6 +1219,7 @@ export default function App() {
   }, []);
 
   const handleSaveProfile = useCallback((next: PlayerProfile) => {
+    profileRef.current = next;
     setProfile(next);
     saveTempProfile(next);
     socketRef.current?.emit('profile:set', next);
@@ -1391,6 +1280,7 @@ export default function App() {
       replaySessionRef.current.clip = null;
       setReplayUI(null);
       sceneRef.current?.resetBallTrail();
+      sceneRef.current?.clearPlayerMeshes();
       localEngineRef.current = engine;
       setMatchState(engine.getSnapshot());
       setShowSoloModal(false);
@@ -1400,12 +1290,16 @@ export default function App() {
           stepIdx: 0,
           completed: false,
           reachedMoveTargets: 0,
+          sprintTicks: 0,
           lastShotType: null,
           lastShotHadEffect: false,
           validServes: 0,
           rasanteHits: 0,
           altaHits: 0,
           effectHits: 0,
+          leftWallHits: 0,
+          jumpCount: 0,
+          diveCount: 0,
           maxTutorialRally: 0,
           prevBallOwner: null,
           prevPhase: 'serve_ready',
@@ -1443,6 +1337,7 @@ export default function App() {
       onlineStateRef.current = null;
     }
     localEngineRef.current = null;
+    sceneRef.current?.clearPlayerMeshes();
     introActiveRef.current = false;
     introTimeRef.current = 0;
     setIntroUI(null);
@@ -1626,6 +1521,7 @@ export default function App() {
             localPlayerId={profile.id}
             localTeam={localTeam}
             controlScheme={settings.controlScheme}
+            controlBindings={settings.controlBindings}
             cameraMode={settings.cameraMode}
             showControlsHint={settings.showControlsHint}
             muted={settings.muted}
@@ -1694,22 +1590,10 @@ export default function App() {
       {(screen === 'playing_local' || screen === 'playing_online') && replayUI && (
         <ReplayOverlay
           clip={replayUI.clip}
-          clipIndex={replayUI.clipIndex}
-          totalClips={replayUI.totalClips}
           playbackTime={replayUI.playbackTime}
           activeCamera={replayUI.activeCamera}
-          selectedCamera={replayUI.selectedCamera}
-          speedSetting={replayUI.speedSetting}
           effectiveSpeed={replayUI.effectiveSpeed}
           localTeam={localTeam}
-          canSkip={replayUI.canSkip}
-          waitingForName={replayUI.waitingForName}
-          onSelectCamera={handleSelectReplayCamera}
-          onSelectSpeed={handleSelectReplaySpeed}
-          onRestart={handleRestartReplay}
-          onSeek={handleSeekReplay}
-          onSelectClipIndex={handleSelectReplayClipIndex}
-          onSkip={handleSkipReplay}
         />
       )}
 
@@ -1720,6 +1604,7 @@ export default function App() {
           <PauseModal
             cameraMode={settings.cameraMode}
             controlScheme={settings.controlScheme}
+            controlBindings={settings.controlBindings}
             musicEnabled={settings.musicEnabled}
             muted={settings.muted}
             currentTrackTitle={playbackUI.usingFallback ? currentTrackName : playbackUI.track.title}
@@ -1767,6 +1652,7 @@ export default function App() {
       {showControlsOverlay && (
         <ControlsOverlay
           scheme={settings.controlScheme}
+          bindings={settings.controlBindings}
           onClose={() => setShowControlsOverlay(false)}
         />
       )}
@@ -1776,6 +1662,7 @@ export default function App() {
           stepIndex={tutStepIdx}
           completed={tutCompleted}
           controlScheme={settings.controlScheme}
+          controlBindings={settings.controlBindings}
           reachedMoveTargets={tutMoveCount}
           onSkipStep={() => {
             if (tutStepIdx + 1 >= TUTORIAL_STEPS.length) {

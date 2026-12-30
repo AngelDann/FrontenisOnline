@@ -1,4 +1,5 @@
 import type { ControlScheme } from '@frontenis/shared';
+import type { ControlBindings } from '../lib/controls';
 import {
   CheckCircle2,
   ChevronRight,
@@ -15,6 +16,7 @@ interface TutorialOverlayProps {
   stepIndex: number;
   completed: boolean;
   controlScheme: ControlScheme;
+  controlBindings?: ControlBindings;
   reachedMoveTargets: number;
   onSkipStep: () => void;
   onFinish: () => void;
@@ -24,6 +26,7 @@ export function TutorialOverlay({
   stepIndex,
   completed,
   controlScheme,
+  controlBindings,
   reachedMoveTargets,
   onSkipStep,
   onFinish,
@@ -108,7 +111,13 @@ export function TutorialOverlay({
                 {step.combineWithPlus ? '+' : '/'}
               </span>
             )}
-            <ActionGlyph action={action} scheme={controlScheme} size="sm" compact />
+            <ActionGlyph
+              action={action}
+              scheme={controlScheme}
+              bindings={controlBindings}
+              size="sm"
+              compact
+            />
           </Fragment>
         ))}
       </div>

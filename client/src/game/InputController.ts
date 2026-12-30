@@ -7,6 +7,13 @@ import {
   type ShotType,
   type SwingSide,
 } from '@frontenis/shared';
+import {
+  cloneDefaultBindings,
+  getBinding,
+  type ControlAction,
+  type ControlBindings,
+  type InputBinding,
+} from '../lib/controls';
 import { gamepadManager } from './GamepadManager';
 
 export interface InputActionCallbacks {
@@ -55,7 +62,9 @@ function wrapAngle(rad: number): number {
 
 export class InputController {
   private keys = new Set<string>();
+  private mouseButtons = new Set<number>();
   private scheme: ControlScheme;
+  private bindings: ControlBindings = cloneDefaultBindings();
   private cameraMode: CameraMode = 'third-person';
   private sensitivity = 1.0;
   private deadzone = 0.16;
@@ -118,20 +127,86 @@ export class InputController {
   };
   private onBlurBound = () => {
     this.keys.clear();
+    this.mouseButtons.clear();
     this.middleDragging = false;
     this.pendingJump = false;
     this.pendingDive = false;
     this.cancelCharge();
   };
 
-  constructor(scheme: ControlScheme, sensitivity = 1.0, deadzone = 0.16) {
+  constructor(
+    scheme: ControlScheme,
+    sensitivity = 1.0,
+    deadzone = 0.16,
+    bindings?: ControlBindings,
+  ) {
     this.scheme = scheme;
     this.sensitivity = sensitivity;
     this.deadzone = deadzone;
+    if (bindings) this.bindings = bindings;
   }
 
   public setScheme(scheme: ControlScheme): void {
     this.scheme = scheme;
+  }
+
+  public setBindings(bindings: ControlBindings): void {
+    this.bindings = bindings;
+  }
+
+  private getActiveBind(action: ControlAction): InputBinding | undefined {
+    return getBinding(this.bindings, this.scheme, action);
+  }
+
+  private isKeyBoundAnywhere(code: string): boolean {
+    const schemeBinds = this.bindings[this.scheme];
+    for (const b of Object.values(schemeBinds)) {
+      if (b?.kind === 'key' && b.code === code) return true;
+    }
+    return false;
+  }
+
+  private isMouseBoundAnywhere(button: number): boolean {
+    const schemeBinds = this.bindings[this.scheme];
+    for (const b of Object.values(schemeBinds)) {
+      if (b?.kind === 'mouse' && b.button === button) return true;
+    }
+    return false;
+  }
+
+  private matchesKey(action: ControlAction, code: string): boolean {
+    const b = this.getActiveBind(action);
+    if (b?.kind !== 'key') return false;
+    if (b.code === code) return true;
+    if (b.code === 'ShiftLeft' && code === 'ShiftRight' && !this.isKeyBoundAnywhere('ShiftRight')) {
+      return true;
+    }
+    return false;
+  }
+
+  private matchesMouse(action: ControlAction, button: number): boolean {
+    const b = this.getActiveBind(action);
+    return b?.kind === 'mouse' && b.button === button;
+  }
+
+  private isActionHeld(action: ControlAction): boolean {
+    const b = this.getActiveBind(action);
+    if (!b) return false;
+    if (b.kind === 'key') {
+      if (this.keys.has(b.code)) return true;
+      if (
+        b.code === 'ShiftLeft' &&
+        this.keys.has('ShiftRight') &&
+        !this.isKeyBoundAnywhere('ShiftRight')
+      ) {
+        return true;
+      }
+      return false;
+    }
+    if (b.kind === 'mouse') {
+      return this.scheme === 'mouse-keyboard' && this.mouseButtons.has(b.button);
+    }
+    return false;
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -274,6 +349,7 @@ export class InputController {
       this.element = null;
     }
     this.keys.clear();
+    this.mouseButtons.clear();
     this.pendingJump = false;
     this.pendingDive = false;
     this.middleDragging = false;
@@ -361,36 +437,42 @@ export class InputController {
 
     if (e.repeat) return;
 
-    // Espacio = Saltar (consume 50% de estamina y habilita Remate Aéreo con ambas manos)
-    if (code === 'Space') {
+    if (this.matchesKey('jump', code)) {
       if (this.charging) this.cancelCharge();
       this.pendingJump = true;
       return;
     }
 
-    // C = Salvar la pelota / plancha al suelo (evita Ctrl+W y atajos del navegador)
-    if (code === 'KeyC') {
+    if (this.matchesKey('dive', code)) {
       if (this.charging) this.cancelCharge();
       this.pendingDive = true;
       return;
     }
 
-    // Cámara libre 360° disponible en 1P y en 3P
-    if (code === 'KeyF') {
+    if (this.matchesKey('freelook', code)) {
       this.togglePointerLock();
       return;
     }
-    if (code === 'KeyY') {
+    if (this.matchesKey('centerCam', code)) {
       this.resetFirstPersonLook();
       return;
     }
 
     let shot: { type: ShotType; side: SwingSide } | null = null;
-    if (code === 'Digit1' || code === 'KeyJ' || code === 'KeyZ') {
+    if (
+      this.matchesKey('backhand', code) ||
+      (!this.isKeyBoundAnywhere(code) && (code === 'Digit1' || code === 'KeyZ'))
+    ) {
       shot = { type: 'rasante', side: 'backhand' };
-    } else if (code === 'Digit2' || code === 'KeyK' || code === 'KeyX') {
+    } else if (
+      this.matchesKey('forehand', code) ||
+      (!this.isKeyBoundAnywhere(code) && (code === 'Digit2' || code === 'KeyX'))
+    ) {
       shot = { type: 'rasante', side: 'forehand' };
-    } else if (code === 'Digit3' || code === 'KeyU') {
+    } else if (
+      this.matchesKey('lob', code) ||
+      (!this.isKeyBoundAnywhere(code) && code === 'Digit3')
+    ) {
       shot = { type: 'alta', side: 'forehand' };
     }
 
@@ -468,9 +550,10 @@ export class InputController {
 
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
+    this.mouseButtons.add(e.button);
 
-    // Botón central: en 1P alterna cámara libre 360°; en 3P permite arrastrar la cámara libremente
-    if (e.button === 1) {
+    // Botón central: en 1P alterna cámara libre 360°; en 3P permite arrastrar la cámara libremente (si no está reasignado)
+    if (e.button === 1 && !this.isMouseBoundAnywhere(1)) {
       e.preventDefault();
       if (this.cameraMode === 'first-person') {
         this.togglePointerLock();
@@ -482,17 +565,44 @@ export class InputController {
 
     if (this.scheme !== 'mouse-keyboard') return;
 
-    // Clic izquierdo = Revés (lado izquierdo) · Clic derecho = Derecha (lado derecho)
-    let side: SwingSide | null = null;
-    if (e.button === 0) {
-      side = 'backhand';
-    } else if (e.button === 2) {
+    if (this.matchesMouse('jump', e.button)) {
       e.preventDefault();
+      if (this.charging) this.cancelCharge();
+      this.pendingJump = true;
+      return;
+    }
+    if (this.matchesMouse('dive', e.button)) {
+      e.preventDefault();
+      if (this.charging) this.cancelCharge();
+      this.pendingDive = true;
+      return;
+    }
+    if (this.matchesMouse('freelook', e.button)) {
+      e.preventDefault();
+      this.togglePointerLock();
+      return;
+    }
+    if (this.matchesMouse('centerCam', e.button)) {
+      e.preventDefault();
+      this.resetFirstPersonLook();
+      return;
+    }
+
+    let side: SwingSide | null = null;
+    let baseShotType: ShotType | null = null;
+    if (this.matchesMouse('backhand', e.button)) {
+      side = 'backhand';
+    } else if (this.matchesMouse('forehand', e.button)) {
       side = 'forehand';
+    } else if (this.matchesMouse('lob', e.button)) {
+      side = 'forehand';
+      baseShotType = 'alta';
     }
     if (!side) return;
+    if (e.button === 2) e.preventDefault();
 
-    const shotType: ShotType = this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante';
+    const shotType: ShotType =
+      baseShotType ?? (this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante');
 
     if (this.localPlayerAirborne) {
       // Remate aéreo inmediato al hacer clic en el aire (Derecha o Revés)
@@ -515,6 +625,7 @@ export class InputController {
   }
 
   private handleMouseUp(e: MouseEvent): void {
+    this.mouseButtons.delete(e.button);
     if (e.button === 1) {
       this.middleDragging = false;
     }
@@ -526,7 +637,7 @@ export class InputController {
   }
 
   public sample(dt = 1 / 60): PlayerInput {
-    const pad = gamepadManager.poll(this.deadzone);
+    const pad = gamepadManager.poll(this.deadzone, this.bindings.gamepad);
 
     if (!this.enabled) {
       return {
@@ -558,12 +669,12 @@ export class InputController {
     }
 
     // Cámara libre 360° activa tanto en 1P como en 3P
-    const lookBackActive = this.keys.has('KeyR') || pad.lookBackHeld;
+    const lookBackActive = this.isActionHeld('lookBack') || pad.lookBackHeld;
     const targetBlend = lookBackActive ? 1 : 0;
     this.lookBackBlend += (targetBlend - this.lookBackBlend) * Math.min(1, dt * 12);
 
-    const turnLeft = this.keys.has('KeyQ') ? 1 : 0;
-    const turnRight = this.keys.has('KeyE') ? 1 : 0;
+    const turnLeft = this.isActionHeld('turnLeft') ? 1 : 0;
+    const turnRight = this.isActionHeld('turnRight') ? 1 : 0;
     if (turnLeft !== turnRight) {
       this.camYaw = wrapAngle(this.camYaw + (turnLeft - turnRight) * 2.45 * dt);
     }
@@ -661,16 +772,23 @@ export class InputController {
       this.cancelCharge();
     }
 
-    const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const right = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const left =
+      this.isActionHeld('moveLeft') ||
+      (!this.isKeyBoundAnywhere('ArrowLeft') && this.keys.has('ArrowLeft'));
+    const right =
+      this.isActionHeld('moveRight') ||
+      (!this.isKeyBoundAnywhere('ArrowRight') && this.keys.has('ArrowRight'));
+    const up =
+      this.isActionHeld('moveUp') ||
+      (!this.isKeyBoundAnywhere('ArrowUp') && this.keys.has('ArrowUp'));
+    const down =
+      this.isActionHeld('moveDown') ||
+      (!this.isKeyBoundAnywhere('ArrowDown') && this.keys.has('ArrowDown'));
 
     const keyMoveX = (right ? 1 : 0) - (left ? 1 : 0);
     const keyMoveZ = (down ? 1 : 0) - (up ? 1 : 0);
-    // Shift = Correr (Sprint) · Espacio = Saltar/Remate · G / L = Efecto + (Cortada)
-    const keySprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const keyEffectHeld = this.keys.has('KeyG') || this.keys.has('KeyL');
+    const keySprintHeld = this.isActionHeld('sprint');
+    const keyEffectHeld = this.isActionHeld('effect');
 
     const pending = this.pendingShot;
     this.pendingShot = null;
