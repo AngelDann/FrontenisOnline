@@ -131,7 +131,16 @@ export class RoomManager {
     return room;
   }
 
-  public setPlayerProfile(socketId: string, profile: PlayerProfile): void {
+  public setPlayerProfile(socketId: string, profile: PlayerProfile): GameRoom | null {
     this.socketToPlayerId.set(socketId, profile.id);
+    const code = this.socketToRoom.get(socketId);
+    if (!code) return null;
+    const room = this.rooms.get(code);
+    if (!room) return null;
+    const updated = room.updatePlayerProfile(profile);
+    if (updated) {
+      this.io.to(code).emit('room:updated', room.toState());
+    }
+    return room;
   }
 }

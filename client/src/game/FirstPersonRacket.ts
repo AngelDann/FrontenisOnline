@@ -2,10 +2,16 @@ import {
   RACKET_LENGTH,
   SWING_ANIM_DURATION,
   clamp,
+  getRacketDef,
+  resolveRacketId,
   type PlayerState,
+  type RacketId,
   type SwingSide,
 } from '@frontenis/shared';
 import * as THREE from 'three';
+import { DEFAULT_SUN_DIRECTION } from './EnvironmentBuilder';
+import { createCarbonFiberPBR } from './ProceduralTextures';
+import { applySubsurfaceScattering, updateSubsurfaceScattering } from './Shaders';
 
 function lerpVal(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -25,6 +31,12 @@ export class FirstPersonRacket {
   private swooshMat: THREE.MeshBasicMaterial;
   private frameMat: THREE.MeshStandardMaterial;
   private stringsMat: THREE.MeshBasicMaterial;
+  private gripMat: THREE.MeshStandardMaterial;
+  private headGroup: THREE.Group;
+  private bridgeBar: THREE.Mesh;
+  private currentRacketId: RacketId = 'clasica';
+  private baseFrameColor = '#d9ff3f';
+  private baseStringsColor = '#ecfccb';
   private bobPhase = 0;
 
   private readonly restPos = new THREE.Vector3(0.32, -0.46, -0.82);
@@ -36,23 +48,42 @@ export class FirstPersonRacket {
     this.pivot.rotation.copy(this.restRot);
     this.root.add(this.pivot);
 
-    const skinMat = new THREE.MeshStandardMaterial({
-      color: '#d7a27e',
-      roughness: 0.72,
-      flatShading: true,
-    });
+    const carbonPBR = createCarbonFiberPBR();
+
+    const skinMat = applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({
+        color: '#d8a07a',
+        roughness: 0.62,
+        metalness: 0.02,
+      }),
+      {
+        cacheKey: 'fp_skin',
+        color: '#e57a55',
+        sunDir: DEFAULT_SUN_DIRECTION,
+        power: 3.0,
+        scale: 0.34,
+        distortion: 0.3,
+        wrap: 0.25,
+        ambient: 0.08,
+      },
+    );
     const bandMat = new THREE.MeshStandardMaterial({
       color: '#0f172a',
-      roughness: 0.85,
+      roughness: 0.88,
     });
-    const gripMat = new THREE.MeshStandardMaterial({
+    this.gripMat = new THREE.MeshStandardMaterial({
       color: '#111827',
-      roughness: 0.8,
+      normalMap: carbonPBR.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.86,
     });
     this.frameMat = new THREE.MeshStandardMaterial({
       color: '#d9ff3f',
-      roughness: 0.32,
-      metalness: 0.15,
+      normalMap: carbonPBR.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: carbonPBR.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.35,
     });
     this.stringsMat = new THREE.MeshBasicMaterial({
       color: '#ecfccb',
@@ -61,12 +92,12 @@ export class FirstPersonRacket {
       side: THREE.DoubleSide,
     });
 
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.38, 0.085), skinMat);
+    const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.29, 8, 12), skinMat);
     arm.position.set(0.04, -0.25, 0.14);
     arm.rotation.set(0.65, -0.1, 0.18);
     this.pivot.add(arm);
 
-    const wristband = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.065, 0.095), bandMat);
+    const wristband = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.068, 14), bandMat);
     wristband.position.set(0.015, -0.09, 0.04);
     wristband.rotation.set(0.65, -0.1, 0.18);
     this.pivot.add(wristband);
@@ -77,7 +108,7 @@ export class FirstPersonRacket {
 
     const handle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.018, 0.021, handleLen, 10),
-      gripMat,
+      this.gripMat,
     );
     handle.position.set(0, 0.08, 0);
     this.pivot.add(handle);
@@ -94,21 +125,31 @@ export class FirstPersonRacket {
 
     const headCenterY = handleLen / 2 + 0.11 + headRadiusY;
 
+    this.bridgeBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115, 0.022, 0.022),
+      this.frameMat,
+    );
+    this.bridgeBar.position.set(0, handleLen / 2 + 0.155, 0);
+    this.bridgeBar.visible = false;
+    this.pivot.add(this.bridgeBar);
+
+    this.headGroup = new THREE.Group();
+    this.headGroup.position.set(0, headCenterY, 0);
+    this.pivot.add(this.headGroup);
+
     const frame = new THREE.Mesh(
       new THREE.TorusGeometry(headRadiusY, 0.015, 10, 28),
       this.frameMat,
     );
     frame.scale.set(headRadiusX / headRadiusY, 1, 1);
-    frame.position.set(0, headCenterY, 0);
-    this.pivot.add(frame);
+    this.headGroup.add(frame);
 
     const strings = new THREE.Mesh(
       new THREE.CircleGeometry(headRadiusY - 0.01, 24),
       this.stringsMat,
     );
     strings.scale.set(headRadiusX / headRadiusY, 1, 1);
-    strings.position.set(0, headCenterY, 0);
-    this.pivot.add(strings);
+    this.headGroup.add(strings);
 
     const lineMat = new THREE.LineBasicMaterial({
       color: '#f8fafc',
@@ -120,20 +161,20 @@ export class FirstPersonRacket {
       const gx = i * 0.03;
       const halfH = Math.sqrt(Math.max(0, 1 - (gx / headRadiusX) ** 2)) * (headRadiusY - 0.01);
       gridPoints.push(
-        new THREE.Vector3(gx, headCenterY - halfH, 0.002),
-        new THREE.Vector3(gx, headCenterY + halfH, 0.002),
+        new THREE.Vector3(gx, -halfH, 0.002),
+        new THREE.Vector3(gx, halfH, 0.002),
       );
     }
     for (let j = -4; j <= 4; j++) {
       const gy = j * 0.032;
       const halfW = Math.sqrt(Math.max(0, 1 - (gy / headRadiusY) ** 2)) * (headRadiusX - 0.01);
       gridPoints.push(
-        new THREE.Vector3(-halfW, headCenterY + gy, 0.002),
-        new THREE.Vector3(halfW, headCenterY + gy, 0.002),
+        new THREE.Vector3(-halfW, gy, 0.002),
+        new THREE.Vector3(halfW, gy, 0.002),
       );
     }
     const gridGeo = new THREE.BufferGeometry().setFromPoints(gridPoints);
-    this.pivot.add(new THREE.LineSegments(gridGeo, lineMat));
+    this.headGroup.add(new THREE.LineSegments(gridGeo, lineMat));
 
     // Arco de estela luminoso en 1P
     this.swooshMat = new THREE.MeshBasicMaterial({
@@ -159,6 +200,19 @@ export class FirstPersonRacket {
     this.root.visible = visible;
   }
 
+  public setSunDirection(sunDir: THREE.Vector3): void {
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => updateSubsurfaceScattering(m, { sunDir }));
+        } else if (mat) {
+          updateSubsurfaceScattering(mat, { sunDir });
+        }
+      }
+    });
+  }
+
   public sync(
     player: PlayerState | undefined,
     effectActive: boolean,
@@ -166,6 +220,21 @@ export class FirstPersonRacket {
     expectedReadySide: SwingSide | 'either' = 'either',
   ): void {
     if (!this.root.visible || !player) return;
+
+    const resolvedRacket = resolveRacketId(player.racketId);
+    if (resolvedRacket !== this.currentRacketId) {
+      this.currentRacketId = resolvedRacket;
+      const def = getRacketDef(resolvedRacket);
+      this.baseFrameColor = def.visual.accentCss;
+      this.baseStringsColor = def.visual.stringsCss;
+      this.gripMat.color.setHex(def.visual.gripHex);
+      this.headGroup.scale.set(
+        def.visual.headScaleX,
+        def.visual.headScaleY,
+        def.visual.frameThickness,
+      );
+      this.bridgeBar.visible = Boolean(def.visual.hasBridgeBar || def.visual.throatStyle === 'heavy');
+    }
 
     const speed = Math.hypot(player.vx, player.vz);
     if (speed > 0.35) {
@@ -175,15 +244,31 @@ export class FirstPersonRacket {
     const bobY = speed > 0.35 ? Math.abs(Math.cos(this.bobPhase)) * (player.sprinting ? 0.032 : 0.02) : 0;
 
     const isWhiff = player.wrongSideTimer > 0.55;
+    const recoveryRatio =
+      player.landingRecoveryTimer > 0 && player.landingRecoveryDuration > 0
+        ? clamp(player.landingRecoveryTimer / player.landingRecoveryDuration, 0, 1)
+        : 0;
+    const diveRecoveryRatio =
+      player.diveRecoveryTimer > 0 && player.diveRecoveryDuration > 0
+        ? clamp(player.diveRecoveryTimer / player.diveRecoveryDuration, 0, 1)
+        : 0;
 
-    if (player.swingTimer > 0 && isWhiff) {
+    if (player.isDiving) {
+      this.frameMat.color.set('#fb7185');
+      this.stringsMat.color.set('#fda4af');
+      this.stringsMat.opacity = 0.72;
+    } else if (player.swingTimer > 0 && isWhiff) {
       this.frameMat.color.set('#fb7185');
       this.stringsMat.color.set('#fb7185');
       this.stringsMat.opacity = 0.55;
-    } else if (player.swingTimer > 0 && player.lastSwingQuality === 'remate') {
+    } else if (player.swingTimer > 0 && (player.lastSwingQuality === 'remate' || player.isJumping)) {
       this.frameMat.color.set('#fb7185');
       this.stringsMat.color.set('#facc15');
-      this.stringsMat.opacity = 0.72;
+      this.stringsMat.opacity = 0.78;
+    } else if (player.isJumping) {
+      this.frameMat.color.set('#facc15');
+      this.stringsMat.color.set('#fde047');
+      this.stringsMat.opacity = 0.64;
     } else if (player.chargeActive && player.chargeLevel >= 0.85) {
       this.frameMat.color.set('#facc15');
       this.stringsMat.color.set('#fde047');
@@ -200,17 +285,30 @@ export class FirstPersonRacket {
       this.stringsMat.color.set('#bae6fd');
       this.stringsMat.opacity = 0.52;
     } else {
-      this.frameMat.color.set('#d9ff3f');
-      this.stringsMat.color.set('#ecfccb');
-      this.stringsMat.opacity = 0.32;
+      this.frameMat.color.set(this.baseFrameColor);
+      this.stringsMat.color.set(this.baseStringsColor);
+      this.stringsMat.opacity = 0.34;
     }
 
-    if (player.swingTimer > 0) {
+    if (player.isDiving) {
+      // Vista 1P: raqueta estirada al frente y baja para rascar la pelota del suelo
+      this.swooshArc.visible = player.swingTimer > 0;
+      this.swooshMat.color.set('#fb7185');
+      this.swooshMat.opacity = player.swingTimer > 0 ? 0.52 : 0;
+      const isBackhand = player.swingSide === 'backhand';
+      const lerp = Math.min(1, dt * 16);
+      this.root.position.x = lerpVal(this.root.position.x, isBackhand ? -0.28 : 0.28, lerp);
+      this.root.position.y = lerpVal(this.root.position.y, -0.58, lerp);
+      this.root.position.z = lerpVal(this.root.position.z, -1.02, lerp);
+      this.pivot.rotation.x = lerpVal(this.pivot.rotation.x, 0.78, lerp);
+      this.pivot.rotation.y = lerpVal(this.pivot.rotation.y, isBackhand ? 0.55 : -0.55, lerp);
+      this.pivot.rotation.z = lerpVal(this.pivot.rotation.z, isBackhand ? -0.82 : 0.82, lerp);
+    } else if (player.swingTimer > 0) {
       const p = clamp(1 - player.swingTimer / SWING_ANIM_DURATION, 0, 1);
       const arc = Math.sin(p * Math.PI);
       const isBackhand = player.swingSide === 'backhand';
       const isAlta = player.swingType === 'alta';
-      const isSmash = player.lastSwingQuality === 'remate' && !isWhiff;
+      const isSmash = (player.lastSwingQuality === 'remate' || player.isJumping) && !isWhiff;
       const whiffWobble = isWhiff ? Math.sin(p * Math.PI * 3) * 0.14 : 0;
 
       this.swooshArc.visible = true;
@@ -355,20 +453,55 @@ export class FirstPersonRacket {
       this.swooshMat.opacity = 0;
       const readyBackhand = expectedReadySide === 'backhand';
       const readyForehand = expectedReadySide === 'forehand';
+      const airLiftY = player.isJumping ? 0.16 : 0;
+      const recoveryDropY =
+        recoveryRatio > 0 ? -0.15 * recoveryRatio : diveRecoveryRatio > 0 ? -0.24 * diveRecoveryRatio : 0;
       const targetX =
         this.restPos.x + bobX + (readyBackhand ? -0.66 : readyForehand ? 0.14 : 0);
-      const targetY = this.restPos.y + bobY + (effectActive ? 0.03 : 0);
-      const targetZ = this.restPos.z - (effectActive ? 0.04 : 0);
+      const targetY = this.restPos.y + bobY + (effectActive ? 0.03 : 0) + airLiftY + recoveryDropY;
+      const targetZ = this.restPos.z - (effectActive ? 0.04 : 0) + (player.isJumping ? 0.08 : 0);
       const lerp = Math.min(1, dt * 11);
       this.root.position.x = lerpVal(this.root.position.x, targetX, lerp);
       this.root.position.y = lerpVal(this.root.position.y, targetY, lerp);
       this.root.position.z = lerpVal(this.root.position.z, targetZ, lerp);
 
+      const tiltX = player.isJumping
+        ? -0.45
+        : recoveryRatio > 0
+          ? 0.35 * recoveryRatio
+          : diveRecoveryRatio > 0
+            ? 0.48 * diveRecoveryRatio
+            : 0;
       const tiltY = effectActive ? -0.35 : readyBackhand ? 1.15 : readyForehand ? -0.32 : 0;
       const tiltZ = effectActive ? -0.18 : readyBackhand ? -0.62 : readyForehand ? 0.25 : 0;
-      this.pivot.rotation.x = lerpVal(this.pivot.rotation.x, this.restRot.x, lerp);
+      this.pivot.rotation.x = lerpVal(this.pivot.rotation.x, this.restRot.x + tiltX, lerp);
       this.pivot.rotation.y = lerpVal(this.pivot.rotation.y, this.restRot.y + tiltY, lerp);
       this.pivot.rotation.z = lerpVal(this.pivot.rotation.z, this.restRot.z + tiltZ, lerp);
     }
+  }
+
+  public dispose(): void {
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
+        if (obj.geometry && !geos.has(obj.geometry)) {
+          geos.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+        const m = obj.material;
+        if (Array.isArray(m)) {
+          m.forEach((mm) => {
+            if (!mats.has(mm)) {
+              mats.add(mm);
+              mm.dispose();
+            }
+          });
+        } else if (m && !mats.has(m)) {
+          mats.add(m);
+          m.dispose();
+        }
+      }
+    });
   }
 }

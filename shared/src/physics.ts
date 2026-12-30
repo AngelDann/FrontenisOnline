@@ -8,11 +8,19 @@ import {
   COURT_WIDTH,
   CUADRO_3_Z,
   CUADRO_5_Z,
+  DIVE_MAX_LAUNCH_SPEED_Z,
+  DIVE_POWER_MULT,
   FLOOR_FRICTION,
   FLOOR_RESTITUTION,
   FRONTIS_RESTITUTION,
   FRONTIS_TANGENTIAL_FRICTION,
   GRAVITY,
+  JUMP_SMASH_APEX_PLAYER_Y,
+  JUMP_SMASH_IDEAL_REL_Y,
+  JUMP_SMASH_MIN_PLAYER_Y,
+  JUMP_SMASH_MIN_REL_Y,
+  JUMP_SMASH_REACH_XZ,
+  JUMP_SMASH_SWEET_XZ,
   PHYSICS_SUBSTEPS,
   SIDE_WALL_RESTITUTION,
   SWING_SIDE_CENTER_TOLERANCE,
@@ -89,10 +97,14 @@ export function frontisPointToAim(x: number, y: number): { aimX: number; aimY: n
  * - Pelota a la izquierda (< -0.28 m): Revés ('backhand')
  * - Centro (±0.28 m): cualquiera ('either')
  */
-export function getRequiredSwingSide(ballX: number, playerX: number): SwingSide | 'either' {
+export function getRequiredSwingSide(
+  ballX: number,
+  playerX: number,
+  centerTolerance = SWING_SIDE_CENTER_TOLERANCE,
+): SwingSide | 'either' {
   const relX = ballX - playerX;
-  if (relX > SWING_SIDE_CENTER_TOLERANCE) return 'forehand';
-  if (relX < -SWING_SIDE_CENTER_TOLERANCE) return 'backhand';
+  if (relX > centerTolerance) return 'forehand';
+  if (relX < -centerTolerance) return 'backhand';
   return 'either';
 }
 
@@ -155,23 +167,36 @@ export function stepBallPhysics(
 
     // Colisión con FRONTIS (z <= r)
     if (ball.z <= BALL_RADIUS && ball.vz < 0) {
+      if (ball.y > WALL_HEIGHT) {
+        return {
+          fault: ball.hitFrontis && ball.bouncesAfterFrontis >= 1 ? 'salio_tras_bote' : 'fuera_arriba',
+          pasa: false,
+          events,
+        };
+      }
+
       ball.z = BALL_RADIUS;
 
       if (ball.x > COURT_WIDTH + BALL_RADIUS * 0.4) {
         events.push({ kind: 'chapa', x: ball.x, y: ball.y, z: 0 });
         return { fault: 'fuera_frontis', pasa: false, events };
       }
-      if (ball.y > WALL_HEIGHT) {
-        events.push({ kind: 'wall_frontis', x: ball.x, y: ball.y, z: 0 });
-        return { fault: 'fuera_techo', pasa: false, events };
-      }
       if (ball.y < CHAPA_HEIGHT) {
-        events.push({ kind: 'chapa', intensity: 1, x: ball.x, y: ball.y, z: 0 });
+        const chapaSpeed = speedToKmh(ball.vx, ball.vy, ball.vz);
+        events.push({
+          kind: 'chapa',
+          intensity: clamp((chapaSpeed - 35) / 145, 0.35, 1),
+          x: ball.x,
+          y: ball.y,
+          z: 0,
+          speedKmh: chapaSpeed,
+        });
         ball.vz = -ball.vz * 0.35;
         return { fault: 'chapa', pasa: false, events };
       }
 
       // Rebote válido en frontis con fricción tangencial real
+      const impactSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       ball.vz = -ball.vz * FRONTIS_RESTITUTION;
       ball.vx = ball.vx * FRONTIS_TANGENTIAL_FRICTION + ball.spinX * 0.42;
       if (ball.spinY < 0) {
@@ -184,57 +209,76 @@ export function stepBallPhysics(
       ball.speedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       events.push({
         kind: 'wall_frontis',
-        intensity: clamp(ball.speedKmh / 120, 0.35, 1),
+        intensity: clamp((impactSpeedKmh - 35) / 145, 0.16, 1),
         x: ball.x,
         y: ball.y,
         z: 0,
+        speedKmh: impactSpeedKmh,
       });
     }
 
     // Colisión con PARED IZQUIERDA (x <= r)
     if (ball.x <= BALL_RADIUS && ball.vx < 0) {
-      ball.x = BALL_RADIUS;
       if (ball.y > WALL_HEIGHT) {
-        return { fault: 'fuera_techo', pasa: false, events };
+        return {
+          fault: ball.hitFrontis && ball.bouncesAfterFrontis >= 1 ? 'salio_tras_bote' : 'fuera_arriba',
+          pasa: false,
+          events,
+        };
       }
+      ball.x = BALL_RADIUS;
+      const sideImpactSpeed = Math.abs(ball.vx);
+      const sideSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       ball.vx = -ball.vx * SIDE_WALL_RESTITUTION;
       ball.vz *= 0.91;
       ball.vy *= 0.94;
       ball.touchedSideWall = true;
       events.push({
         kind: 'wall_side',
-        intensity: clamp(Math.abs(ball.vx) / 14, 0.3, 1),
+        intensity: clamp((sideImpactSpeed - 1.5) / 20, 0.16, 1),
         x: 0,
         y: ball.y,
         z: ball.z,
+        speedKmh: sideSpeedKmh,
       });
     }
 
     // Colisión con REBOTE TRASERO (z >= COURT_LENGTH - r)
     if (ball.z >= COURT_LENGTH - BALL_RADIUS && ball.vz > 0) {
-      ball.z = COURT_LENGTH - BALL_RADIUS;
       if (ball.y > WALL_HEIGHT) {
-        return { fault: 'fuera_techo', pasa: false, events };
+        return {
+          fault: ball.hitFrontis && ball.bouncesAfterFrontis >= 1 ? 'salio_tras_bote' : 'fuera_arriba',
+          pasa: false,
+          events,
+        };
       }
+      ball.z = COURT_LENGTH - BALL_RADIUS;
       if (!ball.hitFrontis) {
         return { fault: 'no_llego', pasa: false, events };
       }
+      const backImpactSpeed = Math.abs(ball.vz);
+      const backSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       ball.vz = -ball.vz * BACK_WALL_RESTITUTION;
       ball.vx *= 0.9;
       ball.vy *= 0.92;
       ball.touchedBackWall = true;
       events.push({
         kind: 'wall_back',
-        intensity: clamp(Math.abs(ball.vz) / 18, 0.3, 1),
+        intensity: clamp((backImpactSpeed - 2) / 24, 0.16, 1),
         x: ball.x,
         y: ball.y,
         z: COURT_LENGTH,
+        speedKmh: backSpeedKmh,
       });
     }
 
     // Si se sale demasiado a la contracancha y cae o sigue de largo
     if (ball.x > COURT_WIDTH + 6.5) {
-      return { fault: 'fuera_contracancha', pasa: false, events };
+      return {
+        fault: ball.hitFrontis && ball.bouncesAfterFrontis >= 1 ? 'salio_tras_bote' : 'fuera_contracancha',
+        pasa: false,
+        events,
+      };
     }
 
     // Colisión con PISO (y <= r)
@@ -244,6 +288,13 @@ export function stepBallPhysics(
       if (!ball.hitFrontis) {
         events.push({ kind: 'bounce', intensity: 0.7, x: ball.x, y: 0, z: ball.z });
         return { fault: 'no_llego', pasa: false, events };
+      }
+
+      // Si ya dio un primer bote válido en cancha, un segundo bote (incluso en contracancha) es doble bote
+      if (ball.bouncesAfterFrontis >= 1) {
+        ball.bouncesAfterFrontis += 1;
+        events.push({ kind: 'bounce', intensity: 0.55, x: ball.x, y: 0, z: ball.z });
+        return { fault: 'doble_bote', pasa: false, events };
       }
 
       if (ball.x > COURT_WIDTH + 0.08) {
@@ -266,12 +317,9 @@ export function stepBallPhysics(
 
       ball.bouncesAfterFrontis += 1;
 
-      if (ball.bouncesAfterFrontis >= 2) {
-        events.push({ kind: 'bounce', intensity: 0.55, x: ball.x, y: 0, z: ball.z });
-        return { fault: 'doble_bote', pasa: false, events };
-      }
-
       // Rebote en piso con pérdida realista por fricción y efecto
+      const bounceImpactVy = Math.abs(ball.vy);
+      const bounceSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       const bounceMod = ball.spinY < 0 ? 0.62 : ball.spinY > 0 ? 1.05 : 1.0;
       ball.vy = Math.abs(ball.vy) * FLOOR_RESTITUTION * bounceMod;
       ball.vx *= FLOOR_FRICTION;
@@ -281,10 +329,11 @@ export function stepBallPhysics(
       }
       events.push({
         kind: 'bounce',
-        intensity: clamp(Math.abs(ball.vy) / 10, 0.3, 1),
+        intensity: clamp((bounceImpactVy - 1.2) / 14, 0.14, 1),
         x: ball.x,
         y: 0,
         z: ball.z,
+        speedKmh: bounceSpeedKmh,
       });
     }
   }
@@ -465,6 +514,9 @@ export interface EvaluateShotQualityParams {
   swingSide: SwingSide;
   bouncesAfterFrontis: number;
   bufferFreshness?: number;
+  isAirborne?: boolean;
+  isDiveSave?: boolean;
+  playerY?: number;
 }
 
 /**
@@ -486,7 +538,15 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     swingSide,
     bouncesAfterFrontis,
     bufferFreshness = 1,
+    isAirborne = false,
+    isDiveSave = false,
+    playerY = 0,
   } = params;
+
+  if (isDiveSave) {
+    // Golpe defensivo al lanzarse al suelo: siempre débil para mantener el equilibrio riesgo/recompensa
+    return 'malo';
+  }
 
   if (isServe) {
     const p = clamp(shotPower ?? servePower ?? 0.62, 0, 1);
@@ -495,6 +555,60 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     if (p < 0.72) return 'bueno';
     if (p <= 0.9) return 'perfecto';
     return 'remate';
+  }
+
+  // Evaluación estricta para Remate Aéreo (Salto + Golpe con Derecha o Revés)
+  // Solo puede ser remate si la pelota está estrictamente por arriba de la cabeza del jugador
+  if (isAirborne) {
+    if (ballY <= playerY + JUMP_SMASH_MIN_REL_Y) {
+      return 'regular';
+    }
+
+    let airDistScore: number;
+    if (distXZ >= 0.2 && distXZ <= JUMP_SMASH_SWEET_XZ) {
+      airDistScore = 1.0;
+    } else if (distXZ < 0.2) {
+      airDistScore = 0.78 + (distXZ / 0.2) * 0.22;
+    } else {
+      airDistScore = clamp(
+        1.0 - ((distXZ - JUMP_SMASH_SWEET_XZ) / Math.max(0.1, JUMP_SMASH_REACH_XZ - JUMP_SMASH_SWEET_XZ)) * 0.78,
+        0.22,
+        1.0,
+      );
+    }
+
+    const apexScore = clamp(
+      0.42 +
+        ((playerY - JUMP_SMASH_MIN_PLAYER_Y) /
+          Math.max(0.1, JUMP_SMASH_APEX_PLAYER_Y - JUMP_SMASH_MIN_PLAYER_Y)) *
+          0.58,
+      0.42,
+      1.0,
+    );
+
+    const idealBallY = playerY + JUMP_SMASH_IDEAL_REL_Y;
+    const heightErr = Math.abs(ballY - idealBallY);
+    const heightAlignScore =
+      heightErr <= 0.75
+        ? 1.0
+        : clamp(1.0 - ((heightErr - 0.75) / 0.95) * 0.6, 0.4, 1.0);
+
+    let airTimingScore =
+      ballZ <= playerZ + 0.35
+        ? 1.0
+        : clamp(1.0 - ((ballZ - (playerZ + 0.35)) / 0.6) * 0.5, 0.5, 1.0);
+    airTimingScore = clamp(airTimingScore + clamp(bufferFreshness, 0, 1) * 0.1, 0, 1.1);
+
+    const airScore =
+      airDistScore * 0.36 +
+      apexScore * 0.24 +
+      heightAlignScore * 0.24 +
+      airTimingScore * 0.16;
+
+    if (airScore >= 0.66) return 'remate';
+    if (airScore >= 0.52) return 'perfecto';
+    if (airScore >= 0.4) return 'bueno';
+    return 'regular';
   }
 
   let distScore: number;
@@ -555,14 +669,7 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     return 'malo';
   }
 
-  if (
-    shotType === 'rasante' &&
-    ((ballY >= 1.65 && score >= 0.7) ||
-      (score >= 0.98 && ballZ <= 18.5 && ballY >= 1.15) ||
-      (pwr >= 0.92 && score >= 0.88))
-  ) {
-    return 'remate';
-  }
+  // En el suelo el máximo es 'perfecto': el 'remate' en rally es exclusivo del Salto + Remate Aéreo
   if (score >= 0.84) return 'perfecto';
   if (score >= 0.62) return 'bueno';
   if (score >= 0.42) return 'regular';
@@ -599,10 +706,13 @@ export function computeShotVelocity(params: {
   isServe: boolean;
   ruleSet: RuleSet;
   speedScale?: number;
+  spinScale?: number;
   swingSide?: SwingSide;
   quality?: ShotQuality;
   servePower?: number;
   shotPower?: number;
+  isJumpSmash?: boolean;
+  isDiveSave?: boolean;
 }): ComputedShot {
   const {
     x,
@@ -617,10 +727,13 @@ export function computeShotVelocity(params: {
     isServe,
     ruleSet,
     speedScale = 1,
+    spinScale = 1,
     swingSide = 'forehand',
     quality,
     servePower,
     shotPower,
+    isJumpSmash = false,
+    isDiveSave = false,
   } = params;
 
   const clampedAimX = clamp(aimX, -1, 1);
@@ -760,10 +873,63 @@ export function computeShotVelocity(params: {
 
   // Golpes durante el rally: combinan dirección exacta + barra de carga + calidad + lado
   const aimPt = aimToFrontisPoint(clampedAimX, clampedAimY);
+
+  // Salvada lanzándose al suelo: golpe débil, trayectoria defensiva segura sobre la chapa
+  if (isDiveSave) {
+    const diveTargetX = clamp(aimPt.x, FRONTIS_AIM_MIN_X + 0.35, FRONTIS_AIM_MAX_X - 0.35);
+    const diveTargetY = clamp(Math.max(aimPt.y, 3.1), 2.8, 5.2);
+    const depthBoost = clamp((z - 14) * 0.48, 0, 11.5);
+    const launchSpeedZ = clamp(
+      (27.5 + depthBoost) * DIVE_POWER_MULT * speedScale + Math.max(0, (z - 18) * 0.45),
+      15.5,
+      DIVE_MAX_LAUNCH_SPEED_Z,
+    );
+    const spinX = swingSide === 'backhand' ? -0.35 : 0.25;
+    const spinY = 0.25;
+
+    const { vx, vy, vz } = solveDragCompensatedVelocity({
+      x,
+      y: Math.max(0.45, y),
+      z,
+      targetX: diveTargetX,
+      targetY: diveTargetY,
+      launchSpeedZ,
+      spinX,
+      spinY,
+    });
+
+    const dir: 'left' | 'center' | 'right' | 'down-left' =
+      clampedAimX < -0.25 ? 'left' : clampedAimX > 0.25 ? 'right' : 'center';
+
+    return {
+      vx,
+      vy,
+      vz,
+      spinX,
+      spinY,
+      label: `¡Salvada! · ${sideLabel}`,
+      dir,
+      targetX: diveTargetX,
+      targetY: diveTargetY,
+      quality: 'malo',
+      swingSide,
+    };
+  }
+
   const resolvedQuality: ShotQuality = quality ?? 'bueno';
   const power = clamp(shotPower ?? 0.62, 0, 1);
   // Multiplicador por barra de carga de golpe (0.70x dejada suave -> 1.28x cañonazo cargado)
-  const powerMod = 0.6 + power * 0.68;
+  // En Remate Aéreo bien ejecutado, el salto inyecta fuerza explosiva con ambas manos
+  const isCleanJumpSmash = isJumpSmash && resolvedQuality === 'remate';
+  const isGoodJumpHit = isJumpSmash && resolvedQuality === 'perfecto';
+  const powerMod = isCleanJumpSmash
+    ? 1.3
+    : isGoodJumpHit
+      ? 1.12
+      : isJumpSmash
+        ? 0.92
+        : 0.6 + power * 0.68;
+  const jumpSmashBoost = isCleanJumpSmash ? 1.14 : isGoodJumpHit ? 1.04 : 1.0;
 
   const qualityCfg: Record<
     ShotQuality,
@@ -777,7 +943,13 @@ export function computeShotVelocity(params: {
   };
 
   const qc = qualityCfg[resolvedQuality];
-  const sideSpeed = swingSide === 'forehand' ? 1.04 : 0.98;
+  const sideSpeed = isJumpSmash
+    ? swingSide === 'forehand'
+      ? 1.04
+      : 1.02
+    : swingSide === 'forehand'
+      ? 1.04
+      : 0.98;
   const effectiveDrift = swingSide === 'backhand' ? qc.drift * 0.65 : qc.drift;
   const driftOffsetX =
     effectiveDrift > 0 ? Math.sin(x * 3.7 + y * 5.3 + z * 1.9) * effectiveDrift : 0;
@@ -788,11 +960,11 @@ export function computeShotVelocity(params: {
   let spinX = 0;
   let spinY = 0;
 
-  if (shotType === 'rasante') {
+  if (shotType === 'rasante' || isCleanJumpSmash) {
     targetY = clamp(
-      aimPt.y + qc.yBias,
-      1.28,
-      resolvedQuality === 'remate' ? 2.75 : 8.5,
+      aimPt.y + qc.yBias + (isCleanJumpSmash ? -0.25 : 0),
+      isCleanJumpSmash ? 1.24 : 1.28,
+      isCleanJumpSmash ? 2.45 : resolvedQuality === 'remate' ? 2.75 : 8.5,
     );
     const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.04, 0.82, 1.0) : 1.0;
     const depthBoost = clamp((z - 14) * 0.52, 0, 12.5);
@@ -800,12 +972,15 @@ export function computeShotVelocity(params: {
       (31.5 + depthBoost + (effectActive ? -2.0 : 0)) *
       heightSpeedMod *
       powerMod *
+      jumpSmashBoost *
       qc.qSpeed *
       sideSpeed *
       speedScale;
     if (effectActive) {
-      spinY = -5.4 * qc.spinMult;
+      spinY = (isCleanJumpSmash ? -6.4 : -5.4) * qc.spinMult;
       spinX = (clampedAimX < -0.15 ? -3.6 : clampedAimX > 0.15 ? 2.8 : -2.6) * qc.spinMult;
+    } else if (isCleanJumpSmash) {
+      spinY = 2.4 * qc.spinMult;
     } else {
       spinY = (swingSide === 'forehand' ? 1.1 : 0.2) * qc.spinMult;
     }
@@ -815,6 +990,7 @@ export function computeShotVelocity(params: {
     launchSpeedZ =
       (26.5 + depthBoost + (effectActive ? -1.8 : 0)) *
       powerMod *
+      jumpSmashBoost *
       qc.qSpeed *
       sideSpeed *
       speedScale;
@@ -830,20 +1006,24 @@ export function computeShotVelocity(params: {
     spinX = spinX * 1.25 - 0.7 * qc.spinMult;
   }
 
-  launchSpeedZ = clamp(launchSpeedZ, 16.0, 68.0);
+  // Modificador de Control del personaje (Kai brilla con efectos y colocación)
+  spinX *= spinScale;
+  spinY *= spinScale;
+
+  launchSpeedZ = clamp(launchSpeedZ, 16.0, isCleanJumpSmash ? 78.0 : 68.0);
 
   // Tiro a PARED IZQUIERDA ("Dos paredes" / carambola hacia el frontis)
   if (aimWall === 'left_wall' && x > BALL_RADIUS + 0.25 && z > 1.2) {
     const clampedWallZ = clamp(aimWallZ, 0.45, Math.max(0.8, z - 0.55));
     const bankTargetY = clamp(
-      shotType === 'alta'
+      shotType === 'alta' && !isCleanJumpSmash
         ? Math.max(aimPt.y, 4.6) + qc.yBias * 0.35
-        : aimPt.y + qc.yBias * 0.55 + 0.45,
+        : aimPt.y + qc.yBias * 0.55 + (isCleanJumpSmash ? 0.2 : 0.45),
       1.65,
       8.6,
     );
     // Velocidad diagonal ligeramente reforzada para cubrir pared izquierda + tramo al frontis
-    const bankSpeed = clamp(launchSpeedZ * 1.12, 18.0, 70.0);
+    const bankSpeed = clamp(launchSpeedZ * 1.12, 18.0, isCleanJumpSmash ? 80.0 : 70.0);
     const { vx, vy, vz } = solveDragCompensatedVelocityToLeftWall({
       x,
       y,
@@ -855,8 +1035,13 @@ export function computeShotVelocity(params: {
       spinY,
     });
 
-    const touchTag = shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
-    const label = `Dos paredes · ${touchTag}${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}`;
+    const touchTag = !isJumpSmash && shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+    const qualityTag = isCleanJumpSmash
+      ? 'Remate Aéreo'
+      : isJumpSmash
+        ? `Aéreo · ${SHOT_QUALITY_META[resolvedQuality].short}`
+        : SHOT_QUALITY_META[resolvedQuality].short;
+    const label = `Dos paredes · ${touchTag}${qualityTag} · ${sideLabel}`;
 
     return {
       vx,
@@ -893,8 +1078,13 @@ export function computeShotVelocity(params: {
     dir = 'right';
   }
 
-  const touchTag = shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
-  const label = `${touchTag}${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
+  const touchTag = !isJumpSmash && shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+  const qualityTag = isCleanJumpSmash
+    ? 'Remate Aéreo'
+    : isJumpSmash
+      ? `Aéreo · ${SHOT_QUALITY_META[resolvedQuality].short}`
+      : SHOT_QUALITY_META[resolvedQuality].short;
+  const label = `${touchTag}${qualityTag} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
 
   return {
     vx,
@@ -952,6 +1142,15 @@ export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePred
       }
 
       if (sim.x <= BALL_RADIUS && sim.vx < 0) {
+        if (sim.y > WALL_HEIGHT) {
+          return {
+            x: 0.2,
+            z: clamp(sim.z, 0.3, COURT_LENGTH - 0.3),
+            time: step * dt,
+            valid: false,
+            kind: 'out',
+          };
+        }
         sim.x = BALL_RADIUS;
         sim.vx = -sim.vx * SIDE_WALL_RESTITUTION;
         sim.vz *= 0.91;
@@ -959,6 +1158,15 @@ export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePred
       }
 
       if (sim.z >= COURT_LENGTH - BALL_RADIUS && sim.vz > 0) {
+        if (sim.y > WALL_HEIGHT) {
+          return {
+            x: clamp(sim.x, 0.2, COURT_WIDTH),
+            z: COURT_LENGTH - 0.3,
+            time: step * dt,
+            valid: false,
+            kind: 'out',
+          };
+        }
         sim.z = COURT_LENGTH - BALL_RADIUS;
         sim.vz = -sim.vz * BACK_WALL_RESTITUTION;
         sim.vx *= 0.9;
@@ -968,7 +1176,7 @@ export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePred
       if (sim.y <= BALL_RADIUS && sim.vy < 0) {
         const bx = clamp(sim.x, 0.15, COURT_WIDTH + 3.5);
         const bz = clamp(sim.z, 0.3, COURT_LENGTH - 0.3);
-        if (!sim.hitFrontis || sim.x > COURT_WIDTH + 0.08) {
+        if (!sim.hitFrontis || (sim.bouncesAfterFrontis === 0 && sim.x > COURT_WIDTH + 0.08)) {
           return { x: bx, z: bz, time: step * dt, valid: false, kind: 'out' };
         }
         if (sim.isServeBall && sim.bouncesAfterFrontis === 0) {

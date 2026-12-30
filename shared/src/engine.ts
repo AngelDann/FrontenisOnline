@@ -1,3 +1,5 @@
+import { getCombinedModifiers, resolveCharacterId } from './characters.js';
+import { resolveRacketId } from './rackets.js';
 import { computeBotInput } from './ai.js';
 import {
   CHARGE_MOVE_SPEED_MAX,
@@ -5,8 +7,33 @@ import {
   COURT_WIDTH,
   CUADRO_3_Z,
   CUADRO_5_Z,
+  DIVE_DURATION,
+  DIVE_LAUNCH_SPEED,
+  DIVE_MAX_BALL_Y,
+  DIVE_MIN_BALL_Y,
+  DIVE_REACH_XZ,
+  DIVE_RECOVERY_DURATION,
+  DIVE_RECOVERY_MIN_SPEED_MULT,
+  DIVE_STAMINA_COST,
+  DIVE_STAMINA_REGEN_DELAY,
+  DIVE_SWING_CENTER_TOLERANCE,
+  JUMP_AIR_ACCEL_MULT,
+  JUMP_LANDING_MIN_SPEED_MULT,
+  JUMP_LANDING_RECOVERY,
+  JUMP_LANDING_RECOVERY_SMASH,
+  JUMP_SMASH_BUFFER_SECONDS,
+  JUMP_SMASH_CENTER_TOLERANCE,
+  JUMP_SMASH_MAX_REL_Y,
+  JUMP_SMASH_MIN_PLAYER_Y,
+  JUMP_SMASH_MIN_REL_Y,
+  JUMP_SMASH_REACH_XZ,
+  JUMP_STAMINA_COST,
+  JUMP_STAMINA_REGEN_DELAY,
+  JUMP_VELOCITY,
+  MATCH_INTRO_SECONDS,
   PASA_BANNER_SECONDS,
   PLAYER_ACCEL,
+  PLAYER_GRAVITY,
   PLAYER_MAX_X,
   PLAYER_MAX_Z,
   PLAYER_MIN_X,
@@ -97,14 +124,26 @@ interface ShotBufferEntry {
   shotPower?: number;
   timer: number;
   initialTimer: number;
+  airborne: boolean;
+  dive?: boolean;
 }
 
 export class FrontenisMatchEngine {
   public state: MatchState;
   private inputs = new Map<string, PlayerInput>();
   private shotBuffers = new Map<string, ShotBufferEntry>();
+  private jumpRequests = new Set<string>();
+  private diveRequests = new Set<string>();
   private staminaRegenDelays = new Map<string, number>();
   private serveElapsed = 0;
+  private rallyElapsed = 0;
+  private pointFollowThrough = 0;
+  private replayEnabled = false;
+  private introEnabled = false;
+  private introSkippedBy = new Set<string>();
+  private serverMode = false;
+  private lastBouncePredShotId = -1;
+  private bouncePredAgeTicks = 0;
   private callbacks: EngineCallbacks;
 
   constructor(
@@ -121,15 +160,32 @@ export class FrontenisMatchEngine {
         nickname: p.profile.nickname,
         avatarId: p.profile.avatarId,
         kitColor: p.profile.kitColor,
+        characterId: resolveCharacterId(p.profile.characterId),
+        racketId: resolveRacketId(p.profile.racketId),
         team: p.team,
         role: p.role,
         isBot: p.isBot,
         x: pos.x,
+        y: 0,
         z: pos.z,
         vx: 0,
+        vy: 0,
         vz: 0,
         facingX: 0,
         facingZ: -1,
+        isJumping: false,
+        airSwingUsed: false,
+        landingRecoveryTimer: 0,
+        landingRecoveryDuration: 0,
+        jumpDeniedTimer: 0,
+        isDiving: false,
+        diveTimer: 0,
+        diveDuration: 0,
+        diveDirX: 0,
+        diveDirZ: -1,
+        diveSwingUsed: false,
+        diveRecoveryTimer: 0,
+        diveRecoveryDuration: 0,
         swingTimer: 0,
         swingType: 'rasante',
         swingSide: 'forehand',
@@ -171,9 +227,11 @@ export class FrontenisMatchEngine {
       serverPlayerId: firstServer.id,
       servePasaCount: 0,
       lastPointWinner: null,
+      lastPointScorerId: null,
       lastPointReason: null,
       matchWinner: null,
       phaseTimer: 0,
+      replayDuration: 0,
       statusBanner: 'Elige tu golpe para sacar',
       players,
       ball: createInitialBall(firstServer.x + 0.42, 0.92, firstServer.z - 0.5),
@@ -195,6 +253,8 @@ export class FrontenisMatchEngine {
       aimWall: input.aimWall === 'left_wall' ? 'left_wall' : 'frontis',
       aimWallZ: clamp(input.aimWallZ ?? 0, 0, 39),
       sprintHeld: Boolean(input.sprintHeld),
+      jumpRequested: false,
+      diveRequested: false,
       effectHeld: Boolean(input.effectHeld),
       shotRequest: null,
       swingSide: input.swingSide,
@@ -204,24 +264,69 @@ export class FrontenisMatchEngine {
       servePower: input.servePower,
       serveCharging: Boolean(input.serveCharging),
     });
+    if (input.jumpRequested) {
+      this.jumpRequests.add(playerId);
+    }
+    if (input.diveRequested) {
+      this.diveRequests.add(playerId);
+    }
     if (input.shotRequest) {
-      this.shotBuffers.set(playerId, {
-        type: input.shotRequest,
-        side: input.swingSide,
-        shotPower: resolvedPower,
-        timer: SHOT_BUFFER_SECONDS,
-        initialTimer: SHOT_BUFFER_SECONDS,
-      });
-      // Disparar la animación visual completa de Derecha/Revés al instante
-      if (this.state.phase === 'rally') {
-        const player = this.state.players.find((pl) => pl.id === playerId);
-        if (player && player.hitCooldown <= 0) {
-          player.swingTimer = SWING_ANIM_DURATION;
-          player.swingSide =
-            input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
-          player.swingType = input.shotRequest;
-          player.chargeActive = false;
-          player.chargeLevel = 0;
+      const player = this.state.players.find((pl) => pl.id === playerId);
+      const isAirborne = Boolean(player && player.isJumping);
+      const isDiving = Boolean(player && player.isDiving);
+      if (isDiving && player) {
+        if (!player.diveSwingUsed && player.hitCooldown <= 0) {
+          this.shotBuffers.set(playerId, {
+            type: 'rasante',
+            side: input.swingSide,
+            shotPower: 0.25,
+            timer: Math.max(0.18, player.diveTimer),
+            initialTimer: Math.max(0.18, player.diveTimer),
+            airborne: false,
+            dive: true,
+          });
+        }
+      } else if (isAirborne && player) {
+        // Solo un intento de remate aéreo por salto para evitar spam en el aire
+        if (!player.airSwingUsed && player.hitCooldown <= 0) {
+          player.airSwingUsed = true;
+          this.shotBuffers.set(playerId, {
+            type: input.shotRequest,
+            side: input.swingSide,
+            shotPower: resolvedPower,
+            timer: JUMP_SMASH_BUFFER_SECONDS,
+            initialTimer: JUMP_SMASH_BUFFER_SECONDS,
+            airborne: true,
+          });
+          if (this.state.phase === 'rally') {
+            player.swingTimer = SWING_ANIM_DURATION;
+            player.swingSide =
+              input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
+            player.swingType = input.shotRequest;
+            player.lastSwingQuality = 'remate';
+            player.chargeActive = false;
+            player.chargeLevel = 0;
+          }
+        }
+      } else {
+        this.shotBuffers.set(playerId, {
+          type: input.shotRequest,
+          side: input.swingSide,
+          shotPower: resolvedPower,
+          timer: SHOT_BUFFER_SECONDS,
+          initialTimer: SHOT_BUFFER_SECONDS,
+          airborne: false,
+        });
+        // Disparar la animación visual completa de Derecha/Revés al instante
+        if (this.state.phase === 'rally') {
+          if (player && player.hitCooldown <= 0) {
+            player.swingTimer = SWING_ANIM_DURATION;
+            player.swingSide =
+              input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
+            player.swingType = input.shotRequest;
+            player.chargeActive = false;
+            player.chargeLevel = 0;
+          }
         }
       }
     } else if (prev.shotRequest && !this.shotBuffers.has(playerId)) {
@@ -231,6 +336,7 @@ export class FrontenisMatchEngine {
         shotPower: prev.shotPower ?? prev.servePower,
         timer: SHOT_BUFFER_SECONDS,
         initialTimer: SHOT_BUFFER_SECONDS,
+        airborne: false,
       });
     }
   }
@@ -240,6 +346,81 @@ export class FrontenisMatchEngine {
     if (!p) return;
     p.isBot = true;
     if (botLabel) p.nickname = botLabel;
+    if (this.state.phase === 'intro') {
+      const remainingHumans = this.state.players.filter((pl) => !pl.isBot);
+      if (
+        remainingHumans.length === 0 ||
+        remainingHumans.every((pl) => this.introSkippedBy.has(pl.id))
+      ) {
+        this.introSkippedBy.clear();
+        this.resetForServe();
+      }
+    }
+  }
+
+  public setIntroEnabled(enabled: boolean): void {
+    this.introEnabled = enabled;
+    if (enabled && this.state.tick === 0 && this.state.phase === 'serve_ready') {
+      this.introSkippedBy.clear();
+      this.state.phase = 'intro';
+      this.state.phaseTimer = MATCH_INTRO_SECONDS;
+      this.state.statusBanner = 'PRESENTACIÓN';
+    }
+  }
+
+  public isIntroActive(): boolean {
+    return this.introEnabled && this.state.phase === 'intro';
+  }
+
+  public skipIntro(playerId?: string): boolean {
+    if (this.state.phase !== 'intro') return false;
+    if (!playerId) {
+      this.introSkippedBy.clear();
+      this.resetForServe();
+      return true;
+    }
+    this.introSkippedBy.add(playerId);
+    const humans = this.state.players.filter((p) => !p.isBot);
+    if (humans.length === 0 || humans.every((p) => this.introSkippedBy.has(p.id))) {
+      this.introSkippedBy.clear();
+      this.resetForServe();
+      return true;
+    }
+    return false;
+  }
+
+  public setReplayEnabled(enabled: boolean): void {
+    this.replayEnabled = enabled;
+  }
+
+  /**
+   * Activa optimizaciones headless para servidor autoritativo:
+   * si no hay bots en la sala, delega el cálculo puramente visual del aro
+   * de predicción de bote (predictedBounce) al navegador del cliente.
+   */
+  public setServerMode(enabled: boolean): void {
+    this.serverMode = enabled;
+  }
+
+  public canPlayerSkipReplay(playerId: string): boolean {
+    const state = this.state;
+    if (state.phase !== 'replay' && state.phase !== 'point_over') return false;
+    const player = state.players.find((p) => p.id === playerId);
+    if (!player || !state.lastPointWinner) return false;
+    if (player.team !== state.lastPointWinner) return false;
+    if (state.lastPointScorerId) {
+      const scorer = state.players.find((p) => p.id === state.lastPointScorerId);
+      if (scorer && !scorer.isBot && scorer.team === state.lastPointWinner) {
+        return scorer.id === playerId;
+      }
+    }
+    return true;
+  }
+
+  public skipReplay(): boolean {
+    if (this.state.phase !== 'replay' && this.state.phase !== 'point_over') return false;
+    this.resetForServe();
+    return true;
   }
 
   public resetForServe(): void {
@@ -249,9 +430,24 @@ export class FrontenisMatchEngine {
     for (const p of state.players) {
       const base = spawnPosition(p.team, p.role);
       p.x = base.x;
+      p.y = 0;
       p.z = base.z;
       p.vx = 0;
+      p.vy = 0;
       p.vz = 0;
+      p.isJumping = false;
+      p.airSwingUsed = false;
+      p.landingRecoveryTimer = 0;
+      p.landingRecoveryDuration = 0;
+      p.jumpDeniedTimer = 0;
+      p.isDiving = false;
+      p.diveTimer = 0;
+      p.diveDuration = 0;
+      p.diveDirX = 0;
+      p.diveDirZ = -1;
+      p.diveSwingUsed = false;
+      p.diveRecoveryTimer = 0;
+      p.diveRecoveryDuration = 0;
       p.swingTimer = 0;
       p.serveCharging = false;
       p.chargeActive = false;
@@ -284,11 +480,16 @@ export class FrontenisMatchEngine {
     state.activeTeam = state.servingTeam;
     state.phase = 'serve_ready';
     state.phaseTimer = 0;
+    state.replayDuration = 0;
     state.predictedBounce = null;
     state.serveZoneWarning = 'ok';
     state.statusBanner = `Saque de ${server.nickname}`;
     this.serveElapsed = 0;
+    this.rallyElapsed = 0;
+    this.pointFollowThrough = 0;
     this.shotBuffers.clear();
+    this.jumpRequests.clear();
+    this.diveRequests.clear();
   }
 
   public step(dt: number): void {
@@ -299,14 +500,45 @@ export class FrontenisMatchEngine {
       return;
     }
 
-    // Temporizadores de banner de punto o pasa
+    if (state.phase === 'intro') {
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        this.introSkippedBy.clear();
+        this.resetForServe();
+      }
+      return;
+    }
+
+    // Temporizadores de banner de punto, repetición o pasa
+    if (state.phase === 'replay') {
+      state.phaseTimer -= dt;
+      if (state.phaseTimer <= 0) {
+        this.resetForServe();
+      }
+      return;
+    }
+
     if (state.phase === 'point_over' || state.phase === 'pasa_notice') {
       state.phaseTimer -= dt;
       // Seguimos actualizando brevemente la física para sensación natural
-      if (state.phase === 'point_over' && state.ball.y > 0.14) {
-        stepBallPhysics(state.ball, dt * 0.65, state.config.ruleSet);
+      if (state.phase === 'point_over') {
+        this.pointFollowThrough += dt;
+        if (state.ball.y > 0.14) {
+          stepBallPhysics(state.ball, dt * 0.65, state.config.ruleSet);
+        }
       }
       if (state.phaseTimer <= 0) {
+        if (state.phase === 'point_over' && this.replayEnabled) {
+          const rawClipSec = clamp(this.rallyElapsed + this.pointFollowThrough, 2.0, 16.0);
+          // En modo auto los últimos ~1.6 s van en cámara lenta (0.5×) + breve pausa final
+          const slowTail = Math.min(1.6, rawClipSec * 0.35);
+          const playbackSec = clamp(rawClipSec + slowTail + 1.25, 4.0, 20.0);
+          state.phase = 'replay';
+          state.replayDuration = playbackSec;
+          state.phaseTimer = playbackSec;
+          state.statusBanner = 'REPETICIÓN';
+          return;
+        }
         this.resetForServe();
       }
       return;
@@ -314,12 +546,25 @@ export class FrontenisMatchEngine {
 
     if (state.phase === 'serve_ready') {
       this.serveElapsed += dt;
+    } else if (state.phase === 'rally') {
+      this.rallyElapsed += dt;
     }
 
     // 1. Obtener inputs (humanos + bots) y mover jugadores
     for (const player of state.players) {
       if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
       if (player.hitCooldown > 0) player.hitCooldown = Math.max(0, player.hitCooldown - dt);
+      if (player.landingRecoveryTimer > 0) {
+        player.landingRecoveryTimer = Math.max(0, player.landingRecoveryTimer - dt);
+        if (player.landingRecoveryTimer <= 0) player.landingRecoveryDuration = 0;
+      }
+      if (player.diveRecoveryTimer > 0) {
+        player.diveRecoveryTimer = Math.max(0, player.diveRecoveryTimer - dt);
+        if (player.diveRecoveryTimer <= 0) player.diveRecoveryDuration = 0;
+      }
+      if (player.jumpDeniedTimer > 0) {
+        player.jumpDeniedTimer = Math.max(0, player.jumpDeniedTimer - dt);
+      }
       if (player.wrongSideTimer > 0) {
         player.wrongSideTimer = Math.max(0, player.wrongSideTimer - dt);
         if (player.wrongSideTimer <= 0) player.expectedSide = null;
@@ -328,17 +573,212 @@ export class FrontenisMatchEngine {
       let input: PlayerInput;
       if (player.isBot) {
         input = computeBotInput(state, player, state.config.botDifficulty, this.serveElapsed);
+        if (input.jumpRequested) {
+          this.jumpRequests.add(player.id);
+        }
+        if (input.diveRequested) {
+          this.diveRequests.add(player.id);
+        }
         if (input.shotRequest) {
-          this.shotBuffers.set(player.id, {
-            type: input.shotRequest,
-            side: input.swingSide,
-            shotPower: input.shotPower ?? input.servePower,
-            timer: SHOT_BUFFER_SECONDS,
-            initialTimer: SHOT_BUFFER_SECONDS,
-          });
+          const isAirborne = player.isJumping;
+          const isDiving = player.isDiving;
+          if (isDiving) {
+            if (!player.diveSwingUsed && player.hitCooldown <= 0) {
+              this.shotBuffers.set(player.id, {
+                type: 'rasante',
+                side: input.swingSide,
+                shotPower: 0.25,
+                timer: Math.max(0.18, player.diveTimer),
+                initialTimer: Math.max(0.18, player.diveTimer),
+                airborne: false,
+                dive: true,
+              });
+            }
+          } else if (!isAirborne || !player.airSwingUsed) {
+            if (isAirborne) player.airSwingUsed = true;
+            this.shotBuffers.set(player.id, {
+              type: input.shotRequest,
+              side: input.swingSide,
+              shotPower: input.shotPower ?? input.servePower,
+              timer: isAirborne ? JUMP_SMASH_BUFFER_SECONDS : SHOT_BUFFER_SECONDS,
+              initialTimer: isAirborne ? JUMP_SMASH_BUFFER_SECONDS : SHOT_BUFFER_SECONDS,
+              airborne: isAirborne,
+            });
+          }
         }
       } else {
         input = this.inputs.get(player.id) ?? emptyInput();
+      }
+
+      // Mecánica de Salvar la pelota (plancha/lanzarse al suelo): consume 50% estamina, mayor hitbox abajo, golpe débil, recuperación lenta
+      const wantsDive = this.diveRequests.has(player.id);
+      if (wantsDive) {
+        this.diveRequests.delete(player.id);
+        if (
+          state.phase === 'rally' &&
+          !player.isJumping &&
+          !player.isDiving &&
+          player.landingRecoveryTimer <= 0 &&
+          player.diveRecoveryTimer <= 0
+        ) {
+          const wasSprinting = player.sprinting;
+          const canDive =
+            !player.staminaExhausted &&
+            (wasSprinting ? player.stamina > 0.01 : player.stamina >= DIVE_STAMINA_COST - 0.01);
+          if (canDive) {
+            player.stamina = Math.max(0, player.stamina - DIVE_STAMINA_COST);
+            this.staminaRegenDelays.set(player.id, DIVE_STAMINA_REGEN_DELAY);
+            if (player.stamina <= 0.01) {
+              player.stamina = 0;
+              player.staminaExhausted = true;
+            }
+            let dirX = input.moveX;
+            let dirZ = input.moveZ;
+            const inputLen = Math.hypot(dirX, dirZ);
+            if (inputLen > 0.15) {
+              dirX /= inputLen;
+              dirZ /= inputLen;
+            } else {
+              const bx = state.ball.x - player.x;
+              const bz = state.ball.z - player.z;
+              const bLen = Math.hypot(bx, bz);
+              if (bLen > 0.15) {
+                dirX = bx / bLen;
+                dirZ = bz / bLen;
+              } else {
+                dirX = 0;
+                dirZ = -1;
+              }
+            }
+            const currentSpeed = Math.hypot(player.vx, player.vz);
+            const launchSpeed = wasSprinting
+              ? clamp(Math.max(DIVE_LAUNCH_SPEED, currentSpeed), DIVE_LAUNCH_SPEED, PLAYER_SPRINT_SPEED)
+              : DIVE_LAUNCH_SPEED;
+            player.isDiving = true;
+            player.diveTimer = DIVE_DURATION;
+            player.diveDuration = DIVE_DURATION;
+            player.diveDirX = dirX;
+            player.diveDirZ = dirZ;
+            player.diveSwingUsed = false;
+            player.sprinting = false;
+            player.chargeActive = false;
+            player.chargeLevel = 0;
+            player.swingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
+            player.vx = dirX * launchSpeed;
+            player.vz = dirZ * launchSpeed;
+            this.shotBuffers.delete(player.id);
+            this.callbacks.onSfx?.({
+              kind: 'dive_start',
+              intensity: 0.95,
+              x: player.x,
+              y: 0.08,
+              z: player.z,
+            });
+          } else {
+            player.jumpDeniedTimer = 0.45;
+            this.callbacks.onSfx?.({
+              kind: 'stamina_low',
+              intensity: 0.6,
+              x: player.x,
+              y: 0.8,
+              z: player.z,
+            });
+          }
+        }
+      }
+
+      // Mecánica de Salto (Espacio): consume 50% de estamina, habilita Remate Aéreo con ambas manos
+      const wantsJump = this.jumpRequests.has(player.id);
+      if (wantsJump) {
+        this.jumpRequests.delete(player.id);
+        if (
+          state.phase === 'rally' &&
+          !player.isJumping &&
+          !player.isDiving &&
+          player.landingRecoveryTimer <= 0 &&
+          player.diveRecoveryTimer <= 0
+        ) {
+          if (!player.staminaExhausted && player.stamina >= JUMP_STAMINA_COST - 0.01) {
+            player.stamina = Math.max(0, player.stamina - JUMP_STAMINA_COST);
+            this.staminaRegenDelays.set(player.id, JUMP_STAMINA_REGEN_DELAY);
+            if (player.stamina <= 0.01) {
+              player.stamina = 0;
+              player.staminaExhausted = true;
+            }
+            player.isJumping = true;
+            player.vy = JUMP_VELOCITY;
+            player.airSwingUsed = false;
+            player.sprinting = false;
+            player.chargeActive = false;
+            player.chargeLevel = 0;
+            this.callbacks.onSfx?.({
+              kind: 'jump_takeoff',
+              intensity: 0.9,
+              x: player.x,
+              y: 0.05,
+              z: player.z,
+            });
+          } else {
+            player.jumpDeniedTimer = 0.45;
+            this.callbacks.onSfx?.({
+              kind: 'stamina_low',
+              intensity: 0.6,
+              x: player.x,
+              y: 0.8,
+              z: player.z,
+            });
+          }
+        }
+      }
+
+      // Integrar temporizador activo de plancha/salvada en el suelo
+      if (player.isDiving) {
+        player.diveTimer = Math.max(0, player.diveTimer - dt);
+        this.staminaRegenDelays.set(
+          player.id,
+          Math.max(this.staminaRegenDelays.get(player.id) ?? 0, 0.45),
+        );
+        if (player.diveTimer <= 0) {
+          player.isDiving = false;
+          player.diveDuration = 0;
+          player.diveRecoveryTimer = DIVE_RECOVERY_DURATION;
+          player.diveRecoveryDuration = DIVE_RECOVERY_DURATION;
+          player.diveSwingUsed = false;
+          player.vx *= 0.3;
+          player.vz *= 0.3;
+        }
+      }
+
+      // Integrar física vertical del salto y recuperación lenta al aterrizar
+      if (player.isJumping) {
+        player.vy -= PLAYER_GRAVITY * dt;
+        player.y += player.vy * dt;
+        // Pausar regeneración mientras el jugador sigue en el aire
+        this.staminaRegenDelays.set(
+          player.id,
+          Math.max(this.staminaRegenDelays.get(player.id) ?? 0, 0.35),
+        );
+        if (player.y <= 0) {
+          player.y = 0;
+          player.vy = 0;
+          player.isJumping = false;
+          const recoveryDur = player.airSwingUsed
+            ? JUMP_LANDING_RECOVERY_SMASH
+            : JUMP_LANDING_RECOVERY;
+          player.landingRecoveryTimer = recoveryDur;
+          player.landingRecoveryDuration = recoveryDur;
+          player.airSwingUsed = false;
+          // Impacto pesado al aterrizar: frena inercia horizontal y deja vulnerable brevemente
+          player.vx *= 0.42;
+          player.vz *= 0.42;
+          this.callbacks.onSfx?.({
+            kind: 'jump_land',
+            intensity: recoveryDur === JUMP_LANDING_RECOVERY_SMASH ? 1.0 : 0.72,
+            x: player.x,
+            y: 0.04,
+            z: player.z,
+          });
+        }
       }
 
       player.aimX = input.aimX;
@@ -351,10 +791,13 @@ export class FrontenisMatchEngine {
         player.id === state.serverPlayerId &&
         Boolean(input.serveCharging || input.chargeActive);
       player.chargeActive =
-        player.serveCharging ||
-        (state.phase === 'rally' &&
-          player.team === state.activeTeam &&
-          Boolean(input.chargeActive));
+        !player.isJumping &&
+        !player.isDiving &&
+        player.diveRecoveryTimer <= 0 &&
+        (player.serveCharging ||
+          (state.phase === 'rally' &&
+            player.team === state.activeTeam &&
+            Boolean(input.chargeActive)));
       player.chargeLevel = player.chargeActive ? clamp(input.chargeLevel ?? 0.5, 0, 1) : 0;
       if (player.chargeActive && input.swingSide) {
         player.swingSide = input.swingSide;
@@ -365,12 +808,21 @@ export class FrontenisMatchEngine {
       const mx = len > 1 ? input.moveX / len : input.moveX;
       const mz = len > 1 ? input.moveZ / len : input.moveZ;
 
-      // Mecánica de Sprint + Estamina (no se puede correr mientras cargas un golpe)
-      const wantsSprint = Boolean(input.sprintHeld) && len > 0.15 && !player.chargeActive;
+      // Modificadores de estadísticas del personaje (Velocidad, Estamina)
+      const mods = getCombinedModifiers(player.characterId, player.racketId);
+      // Mecánica de Sprint + Estamina (bloqueada en el aire, al lanzarse, cargar golpe y durante recuperación)
+      const wantsSprint =
+        Boolean(input.sprintHeld) &&
+        len > 0.15 &&
+        !player.chargeActive &&
+        !player.isJumping &&
+        !player.isDiving &&
+        player.landingRecoveryTimer <= 0 &&
+        player.diveRecoveryTimer <= 0;
       const canSprint = wantsSprint && !player.staminaExhausted && player.stamina > 0;
       if (canSprint) {
         player.sprinting = true;
-        player.stamina = Math.max(0, player.stamina - STAMINA_DRAIN_PER_SEC * dt);
+        player.stamina = Math.max(0, player.stamina - STAMINA_DRAIN_PER_SEC * mods.staminaDrainMult * dt);
         this.staminaRegenDelays.set(player.id, STAMINA_REGEN_DELAY);
         if (player.stamina <= 0.01) {
           player.stamina = 0;
@@ -381,27 +833,70 @@ export class FrontenisMatchEngine {
         player.sprinting = false;
         const delay = Math.max(0, (this.staminaRegenDelays.get(player.id) ?? 0) - dt);
         this.staminaRegenDelays.set(player.id, delay);
-        if (delay <= 0 && player.stamina < STAMINA_MAX) {
-          player.stamina = Math.min(STAMINA_MAX, player.stamina + STAMINA_REGEN_PER_SEC * dt);
+        if (delay <= 0 && !player.isJumping && !player.isDiving && player.stamina < STAMINA_MAX) {
+          player.stamina = Math.min(STAMINA_MAX, player.stamina + STAMINA_REGEN_PER_SEC * mods.staminaRegenMult * dt);
         }
         if (player.staminaExhausted && player.stamina >= STAMINA_EXHAUST_RECOVERY) {
           player.staminaExhausted = false;
         }
       }
 
-      // Al cargar el golpe en rally, el personaje se planta y se mueve más lento progresivamente
-      let moveSpeed = player.sprinting ? PLAYER_SPRINT_SPEED : PLAYER_SPEED;
-      let moveAccel = player.sprinting ? PLAYER_SPRINT_ACCEL : PLAYER_ACCEL;
-      if (player.chargeActive && state.phase === 'rally') {
+      // Modificadores de desplazamiento: plancha, recuperación tras plancha, salto, caída y carga
+      let moveSpeed = (player.sprinting ? PLAYER_SPRINT_SPEED : PLAYER_SPEED) * mods.speedMult;
+      let moveAccel = (player.sprinting ? PLAYER_SPRINT_ACCEL : PLAYER_ACCEL) * mods.accelMult;
+      let targetVx = mx * moveSpeed;
+      let targetVz = mz * moveSpeed;
+
+      if (player.isDiving && player.diveDuration > 0) {
+        // Deslizamiento comprometido hacia la dirección de lanzamiento (decae de 100% a ~22%)
+        const p = clamp(1 - player.diveTimer / player.diveDuration, 0, 1);
+        const slideFactor = Math.max(0.22, 1 - p * 0.78);
+        targetVx = player.diveDirX * DIVE_LAUNCH_SPEED * slideFactor;
+        targetVz = player.diveDirZ * DIVE_LAUNCH_SPEED * slideFactor;
+        moveAccel = 18.0;
+      } else if (player.diveRecoveryTimer > 0 && player.diveRecoveryDuration > 0) {
+        // Recuperación lenta al levantarse del suelo (muy vulnerable)
+        const progress = clamp(
+          1 - player.diveRecoveryTimer / player.diveRecoveryDuration,
+          0,
+          1,
+        );
+        const recoverySpeedFactor =
+          DIVE_RECOVERY_MIN_SPEED_MULT +
+          (1 - DIVE_RECOVERY_MIN_SPEED_MULT) * (progress * progress);
+        moveSpeed = PLAYER_SPEED * recoverySpeedFactor;
+        moveAccel = PLAYER_ACCEL * (0.28 + progress * 0.72);
+        targetVx = mx * moveSpeed;
+        targetVz = mz * moveSpeed;
+      } else if (player.isJumping) {
+        moveSpeed = PLAYER_SPEED * 0.9;
+        moveAccel = PLAYER_ACCEL * JUMP_AIR_ACCEL_MULT;
+        targetVx = mx * moveSpeed;
+        targetVz = mz * moveSpeed;
+      } else if (player.landingRecoveryTimer > 0 && player.landingRecoveryDuration > 0) {
+        const progress = clamp(
+          1 - player.landingRecoveryTimer / player.landingRecoveryDuration,
+          0,
+          1,
+        );
+        // Curva cuadrática: muy lento al caer (22%), recuperando movilidad progresivamente
+        const recoverySpeedFactor =
+          JUMP_LANDING_MIN_SPEED_MULT +
+          (1 - JUMP_LANDING_MIN_SPEED_MULT) * (progress * progress);
+        moveSpeed = PLAYER_SPEED * recoverySpeedFactor;
+        moveAccel = PLAYER_ACCEL * (0.38 + progress * 0.62);
+        targetVx = mx * moveSpeed;
+        targetVz = mz * moveSpeed;
+      } else if (player.chargeActive && state.phase === 'rally') {
         const focusFactor =
           CHARGE_MOVE_SPEED_MAX -
           player.chargeLevel * (CHARGE_MOVE_SPEED_MAX - CHARGE_MOVE_SPEED_MIN);
         moveSpeed = PLAYER_SPEED * focusFactor;
         moveAccel = PLAYER_ACCEL * 0.85;
+        targetVx = mx * moveSpeed;
+        targetVz = mz * moveSpeed;
       }
 
-      const targetVx = mx * moveSpeed;
-      const targetVz = mz * moveSpeed;
       const blend = clamp(moveAccel * dt, 0, 1);
       player.vx += (targetVx - player.vx) * blend;
       player.vz += (targetVz - player.vz) * blend;
@@ -468,8 +963,39 @@ export class FrontenisMatchEngine {
         this.executeShot(server, buffered.type, true, buffered.side, buffered.shotPower, 1);
       }
     } else if (state.phase === 'rally') {
-      // Procesar intentos de golpe de jugadores del equipo activo
+      // Procesar intentos de golpe y salvadas en plancha de jugadores del equipo activo
       for (const player of state.players) {
+        // Salvada automática con la hitbox inferior ampliada mientras el jugador se lanza al suelo
+        if (
+          player.isDiving &&
+          !player.diveSwingUsed &&
+          player.team === state.activeTeam &&
+          player.hitCooldown <= 0 &&
+          state.ball.hitFrontis
+        ) {
+          const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
+          const inDiveLowHitbox =
+            distXZ <= DIVE_REACH_XZ &&
+            state.ball.y >= DIVE_MIN_BALL_Y &&
+            state.ball.y <= DIVE_MAX_BALL_Y;
+          if (inDiveLowHitbox) {
+            const diveSide: SwingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
+            player.diveSwingUsed = true;
+            this.shotBuffers.delete(player.id);
+            this.executeShot(
+              player,
+              'rasante',
+              false,
+              diveSide,
+              0.25,
+              1,
+              false,
+              true,
+            );
+            break;
+          }
+        }
+
         const buffered = this.shotBuffers.get(player.id);
         if (!buffered) continue;
         buffered.timer -= dt;
@@ -480,13 +1006,49 @@ export class FrontenisMatchEngine {
         if (player.team !== state.activeTeam || player.hitCooldown > 0) continue;
 
         const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
-        const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y;
-        if (state.ball.hitFrontis && distXZ <= PLAYER_REACH_XZ && canHitY) {
-          const requestedSide: SwingSide =
-            buffered.side ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
-          const requiredSide = getRequiredSwingSide(state.ball.x, player.x);
+        const isAerialAttempt = player.isJumping || buffered.airborne;
+        const isDiveAttempt = player.isDiving || Boolean(buffered.dive);
 
-          if (requiredSide !== 'either' && requestedSide !== requiredSide) {
+        let inReach = false;
+        if (isDiveAttempt) {
+          inReach =
+            player.isDiving &&
+            !player.diveSwingUsed &&
+            distXZ <= DIVE_REACH_XZ &&
+            state.ball.y >= DIVE_MIN_BALL_Y &&
+            state.ball.y <= DIVE_MAX_BALL_Y;
+        } else if (isAerialAttempt) {
+          // Rango más estricto en el aire: solo permite rematar si la pelota está arriba de la cabeza del jugador
+          const minAirBallY = player.y + JUMP_SMASH_MIN_REL_Y;
+          const maxAirBallY = player.y + JUMP_SMASH_MAX_REL_Y;
+          inReach =
+            player.isJumping &&
+            player.y >= JUMP_SMASH_MIN_PLAYER_Y &&
+            distXZ <= JUMP_SMASH_REACH_XZ &&
+            state.ball.y > minAirBallY &&
+            state.ball.y <= maxAirBallY;
+        } else {
+          const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y;
+          inReach = distXZ <= PLAYER_REACH_XZ && canHitY;
+        }
+
+        if (state.ball.hitFrontis && inReach) {
+          const requestedSide: SwingSide = isDiveAttempt
+            ? state.ball.x >= player.x
+              ? 'forehand'
+              : 'backhand'
+            : buffered.side ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
+          const requiredSide = getRequiredSwingSide(
+            state.ball.x,
+            player.x,
+            isDiveAttempt
+              ? DIVE_SWING_CENTER_TOLERANCE
+              : isAerialAttempt
+                ? JUMP_SMASH_CENTER_TOLERANCE
+                : undefined,
+          );
+
+          if (!isDiveAttempt && requiredSide !== 'either' && requestedSide !== requiredSide) {
             // Mecánica principal: golpear con el lado equivocado falla al aire
             this.shotBuffers.delete(player.id);
             player.swingTimer = SWING_ANIM_DURATION * 0.82;
@@ -508,9 +1070,21 @@ export class FrontenisMatchEngine {
             continue;
           }
 
+          if (isDiveAttempt) {
+            player.diveSwingUsed = true;
+          }
           const freshness = buffered.initialTimer > 0 ? buffered.timer / buffered.initialTimer : 1;
           this.shotBuffers.delete(player.id);
-          this.executeShot(player, buffered.type, false, requestedSide, buffered.shotPower, freshness);
+          this.executeShot(
+            player,
+            isDiveAttempt ? 'rasante' : buffered.type,
+            false,
+            requestedSide,
+            buffered.shotPower,
+            freshness,
+            isAerialAttempt,
+            isDiveAttempt,
+          );
           break;
         }
       }
@@ -524,7 +1098,9 @@ export class FrontenisMatchEngine {
       if (res.pasa) {
         const pasaRes = applyPasa(state);
         if (pasaRes.isDoublePasa && pasaRes.winner) {
-          state.phaseTimer = POINT_BANNER_SECONDS;
+          state.lastPointScorerId = null;
+          this.pointFollowThrough = 0;
+          state.phaseTimer = this.replayEnabled ? 1.25 : POINT_BANNER_SECONDS;
           state.statusBanner = 'Doble pasa';
           this.callbacks.onSfx?.({ kind: 'chapa' });
           this.callbacks.onPoint?.(pasaRes.winner, 'doble_pasa', { ...state.scores });
@@ -543,12 +1119,20 @@ export class FrontenisMatchEngine {
         // ¿Quién cometió la falta?
         const hitterTeam = state.ball.lastHitterTeam ?? state.activeTeam;
         const winner: Team =
-          res.fault === 'doble_bote'
+          res.fault === 'doble_bote' || res.fault === 'salio_tras_bote'
             ? otherTeam(state.activeTeam)
             : otherTeam(hitterTeam);
 
+        const scorerId =
+          state.ball.lastHitterTeam === winner && state.ball.lastHitterId
+            ? state.ball.lastHitterId
+            : null;
         const outcome = applyPoint(state, winner, res.fault);
-        state.phaseTimer = POINT_BANNER_SECONDS;
+        state.lastPointScorerId = scorerId;
+        this.pointFollowThrough = 0;
+        if (!outcome.matchEnded) {
+          state.phaseTimer = this.replayEnabled ? 1.25 : POINT_BANNER_SECONDS;
+        }
         this.callbacks.onPoint?.(winner, res.fault, { ...state.scores });
         if (outcome.matchEnded) {
           this.callbacks.onSfx?.({ kind: 'match_over' });
@@ -557,17 +1141,42 @@ export class FrontenisMatchEngine {
         return;
       }
 
-      // Predicción del próximo bote (solo útil cuando la bola ya tocó frontis)
-      state.predictedBounce = predictNextBounce(state.ball, state.config.ruleSet);
-      if (state.predictedBounce) {
-        state.serveZoneWarning =
-          state.predictedBounce.kind === 'falta'
-            ? 'falta'
-            : state.predictedBounce.kind === 'pasa'
-              ? 'pasa'
-              : 'ok';
-      } else {
+      // Predicción del próximo bote:
+      // - En servidor sin bots, el cliente calcula este indicador visual localmente (0 carga en servidor).
+      // - Cuando sí se necesita (local o con bots), se cachea y solo se recalcula al cambiar la trayectoria.
+      const needsBouncePrediction =
+        !this.serverMode || state.players.some((p) => p.isBot);
+
+      if (!needsBouncePrediction) {
+        state.predictedBounce = null;
         state.serveZoneWarning = 'ok';
+      } else {
+        this.bouncePredAgeTicks += 1;
+        const trajectoryChanged =
+          res.events.length > 0 ||
+          state.ball.lastShotId !== this.lastBouncePredShotId ||
+          state.predictedBounce === null ||
+          state.predictedBounce.time <= dt ||
+          this.bouncePredAgeTicks >= 15;
+
+        if (trajectoryChanged) {
+          this.lastBouncePredShotId = state.ball.lastShotId;
+          this.bouncePredAgeTicks = 0;
+          state.predictedBounce = predictNextBounce(state.ball, state.config.ruleSet);
+        } else if (state.predictedBounce) {
+          state.predictedBounce.time = Math.max(0, state.predictedBounce.time - dt);
+        }
+
+        if (state.predictedBounce) {
+          state.serveZoneWarning =
+            state.predictedBounce.kind === 'falta'
+              ? 'falta'
+              : state.predictedBounce.kind === 'pasa'
+                ? 'pasa'
+                : 'ok';
+        } else {
+          state.serveZoneWarning = 'ok';
+        }
       }
     }
 
@@ -578,7 +1187,21 @@ export class FrontenisMatchEngine {
         continue;
       }
       buf.timer -= dt;
-      if (buf.timer <= 0) this.shotBuffers.delete(pid);
+      if (buf.timer <= 0) {
+        if (buf.airborne && state.phase === 'rally') {
+          const pl = state.players.find((p) => p.id === pid);
+          if (pl) {
+            this.callbacks.onSfx?.({
+              kind: 'swing_miss',
+              intensity: 0.72,
+              x: pl.x,
+              y: pl.y + 1.4,
+              z: pl.z,
+            });
+          }
+        }
+        this.shotBuffers.delete(pid);
+      }
     }
   }
 
@@ -589,15 +1212,18 @@ export class FrontenisMatchEngine {
     requestedSide?: SwingSide,
     shotPower?: number,
     bufferFreshness = 1,
+    isAirborne = false,
+    isDiveSave = false,
   ): void {
     const state = this.state;
-    const speedScale = player.isBot
+    const mods = getCombinedModifiers(player.characterId, player.racketId);
+    const speedScale = (player.isBot
       ? state.config.botDifficulty === 'facil'
         ? 0.88
         : state.config.botDifficulty === 'medio'
           ? 0.98
           : 1.05
-      : 1.0;
+      : 1.0) * mods.powerMult;
 
     const swingSide: SwingSide =
       requestedSide ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
@@ -616,25 +1242,31 @@ export class FrontenisMatchEngine {
       swingSide,
       bouncesAfterFrontis: state.ball.bouncesAfterFrontis,
       bufferFreshness,
+      isAirborne: !isServe && isAirborne,
+      isDiveSave: !isServe && isDiveSave,
+      playerY: player.y,
     });
 
     const computed = computeShotVelocity({
       x: state.ball.x,
-      y: Math.max(0.75, state.ball.y),
+      y: Math.max(isDiveSave ? 0.45 : 0.75, state.ball.y),
       z: state.ball.z,
       shotType,
       aimX: player.aimX,
       aimY: player.aimY,
-      aimWall: isServe ? 'frontis' : player.aimWall,
-      aimWallZ: isServe ? 0 : player.aimWallZ,
-      effectActive: player.effectActive,
+      aimWall: isServe || isDiveSave ? 'frontis' : player.aimWall,
+      aimWallZ: isServe || isDiveSave ? 0 : player.aimWallZ,
+      effectActive: isDiveSave ? false : player.effectActive,
       isServe,
       ruleSet: state.config.ruleSet,
       speedScale,
+      spinScale: mods.spinMult,
       swingSide,
       quality,
       servePower: isServe ? shotPower : undefined,
       shotPower,
+      isJumpSmash: !isServe && isAirborne,
+      isDiveSave: !isServe && isDiveSave,
     });
 
     state.ball.vx = computed.vx;
@@ -676,25 +1308,59 @@ export class FrontenisMatchEngine {
     player.expectedSide = null;
     player.hitCooldown = 0.32;
 
-    const sfxKind =
-      quality === 'remate'
-        ? 'hit_smash'
-        : quality === 'perfecto'
-          ? 'hit_perfect'
-          : quality === 'malo'
-            ? 'hit_weak'
-            : player.effectActive
-              ? 'hit_effect'
-              : shotType === 'alta'
-                ? 'hit_alta'
-                : 'hit_rasante';
+    const sfxKind = isDiveSave
+      ? 'dive_save'
+      : isAirborne && quality === 'remate'
+        ? 'jump_smash'
+        : quality === 'remate'
+          ? 'hit_smash'
+          : quality === 'perfecto'
+            ? 'hit_perfect'
+            : quality === 'malo'
+              ? 'hit_weak'
+              : player.effectActive
+                ? 'hit_effect'
+                : shotType === 'alta'
+                  ? 'hit_alta'
+                  : 'hit_rasante';
+
+    const effectivePower = isDiveSave
+      ? 0.22
+      : isAirborne && quality === 'remate'
+        ? 1.0
+        : clamp(shotPower ?? 0.62, 0, 1);
+
+    // Rango dinámico realista: dejada (~60 km/h) -> 0.16, rasante media (~125 km/h) -> 0.42,
+    // cargado (~165 km/h) -> 0.64, perfecto (~195 km/h) -> 0.81, remate aéreo (230+ km/h) -> 1.0
+    const rawIntensity = clamp((kmh - 50) / 180, 0.16, 1);
+    const qualityBoost =
+      isDiveSave
+        ? -0.06
+        : quality === 'remate'
+          ? 0.12
+          : quality === 'perfecto'
+            ? 0.06
+            : quality === 'malo'
+              ? -0.08
+              : 0;
+    const hitIntensity = clamp(rawIntensity + qualityBoost, 0.15, 1);
 
     this.callbacks.onSfx?.({
       kind: sfxKind,
-      intensity: clamp(kmh / 120, 0.45, 1),
+      intensity: hitIntensity,
       x: player.x,
       y: state.ball.y,
       z: player.z,
+      speedKmh: kmh,
+      power: effectivePower,
+      shotType,
+      quality,
+      swingSide,
+      effect: !isDiveSave && player.effectActive,
+      isServe,
+      isAirborne: !isServe && isAirborne,
+      isDiveSave: !isServe && isDiveSave,
+      hitterId: player.id,
     });
   }
 
@@ -707,6 +1373,73 @@ export class FrontenisMatchEngine {
       players: this.state.players.map((p) => ({ ...p })),
       ball: { ...this.state.ball },
       predictedBounce: this.state.predictedBounce ? { ...this.state.predictedBounce } : null,
+    };
+  }
+
+  /**
+   * Snapshot cuantizado para transmisión por red (~35–45 % menos bytes JSON):
+   * posiciones/velocidades a 1 mm (3 decimales) y temporizadores a 2 decimales.
+   */
+  public getNetworkSnapshot(): MatchState {
+    const r3 = (v: number) => Math.round(v * 1000) / 1000;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const s = this.state;
+    const b = s.ball;
+    const pb = s.predictedBounce;
+
+    return {
+      ...s,
+      phaseTimer: r2(s.phaseTimer),
+      maxSpeedKmh: r2(s.maxSpeedKmh),
+      lastShotSpeedKmh: r2(s.lastShotSpeedKmh),
+      config: { ...s.config },
+      scores: { ...s.scores },
+      setsWon: { ...s.setsWon },
+      players: s.players.map((p) => ({
+        ...p,
+        x: r3(p.x),
+        y: r3(p.y),
+        z: r3(p.z),
+        vx: r3(p.vx),
+        vy: r3(p.vy),
+        vz: r3(p.vz),
+        facingX: r2(p.facingX),
+        facingZ: r2(p.facingZ),
+        landingRecoveryTimer: r2(p.landingRecoveryTimer),
+        jumpDeniedTimer: r2(p.jumpDeniedTimer),
+        diveTimer: r2(p.diveTimer),
+        diveDirX: r2(p.diveDirX),
+        diveDirZ: r2(p.diveDirZ),
+        diveRecoveryTimer: r2(p.diveRecoveryTimer),
+        swingTimer: r2(p.swingTimer),
+        chargeLevel: r2(p.chargeLevel),
+        stamina: r2(p.stamina),
+        wrongSideTimer: r2(p.wrongSideTimer),
+        aimX: r2(p.aimX),
+        aimY: r2(p.aimY),
+        aimWallZ: r2(p.aimWallZ),
+        hitCooldown: r2(p.hitCooldown),
+      })),
+      ball: {
+        ...b,
+        x: r3(b.x),
+        y: r3(b.y),
+        z: r3(b.z),
+        vx: r3(b.vx),
+        vy: r3(b.vy),
+        vz: r3(b.vz),
+        spinX: r2(b.spinX),
+        spinY: r2(b.spinY),
+        speedKmh: r2(b.speedKmh),
+      },
+      predictedBounce: pb
+        ? {
+            ...pb,
+            x: r2(pb.x),
+            z: r2(pb.z),
+            time: r2(pb.time),
+          }
+        : null,
     };
   }
 }

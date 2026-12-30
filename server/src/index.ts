@@ -18,12 +18,22 @@ app.use(cors());
 app.use(express.json());
 
 const httpServer = createServer(app);
+// Desactivar algoritmo de Nagle (TCP_NODELAY) para eliminar retrasos de ~40 ms en paquetes pequeños en tiempo real
+httpServer.on('connection', (tcpSocket) => {
+  tcpSocket.setNoDelay(true);
+});
+
 const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
   cors: {
     origin: '*',
     methods: ['GET', 'POST'],
   },
   transports: ['websocket', 'polling'],
+  // Evitar compresión zlib por paquete en snapshots de 30 Hz (baja latencia y CPU del servidor)
+  perMessageDeflate: false,
+  httpCompression: false,
+  pingInterval: 10000,
+  pingTimeout: 8000,
 });
 
 const roomManager = new RoomManager(io);
@@ -41,11 +51,23 @@ app.get('/api/rooms', (_req, res) => {
   res.json({ rooms: roomManager.listPublicRooms() });
 });
 
-// En producción, servir el build de Vite si existe
+// En producción, servir el build de Vite con caché agresiva en assets con hash para carga instantánea en cliente
 const clientDist = path.resolve(__dirname, '../../client/dist');
 if (existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  app.use(
+    '/assets',
+    express.static(path.join(clientDist, 'assets'), {
+      maxAge: '30d',
+      immutable: true,
+    }),
+  );
+  app.use(
+    express.static(clientDist, {
+      maxAge: '1h',
+    }),
+  );
   app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
@@ -150,6 +172,18 @@ io.on('connection', (socket) => {
     const entry = roomManager.getRoomForSocket(socket.id);
     if (!entry) return;
     entry.room.handleInput(entry.playerId, input);
+  });
+
+  socket.on('match:skip_intro', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.handleSkipIntro(entry.playerId);
+  });
+
+  socket.on('match:skip_replay', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.handleSkipReplay(entry.playerId);
   });
 
   socket.on('disconnect', () => {

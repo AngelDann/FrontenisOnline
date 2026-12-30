@@ -16,6 +16,8 @@ export interface GamepadPollResult {
   rawRightY: number;
   hasRightStickAim: boolean;
   sprintHeld: boolean;
+  jumpPressed: boolean;
+  divePressed: boolean;
   effectHeld: boolean;
   shotRequest: ShotType | null;
   swingSide?: SwingSide;
@@ -145,6 +147,8 @@ export class GamepadManager {
         rawRightY: 0,
         hasRightStickAim: false,
         sprintHeld: false,
+        jumpPressed: false,
+        divePressed: false,
         effectHeld: false,
         shotRequest: null,
         swingSide: undefined,
@@ -224,9 +228,6 @@ export class GamepadManager {
     } else if (justPressed(1)) {
       shotRequest = 'alta';
       swingSide = 'forehand';
-    } else if (justPressed(3)) {
-      shotRequest = 'alta';
-      swingSide = 'backhand';
     }
 
     // Estado mantenido / liberado (para la barra de potencia de saque)
@@ -254,10 +255,6 @@ export class GamepadManager {
       shotHeld = true;
       shotHeldSide = 'forehand';
       shotHeldType = 'alta';
-    } else if (cur[3]) {
-      shotHeld = true;
-      shotHeldSide = 'backhand';
-      shotHeldType = 'alta';
     }
 
     let shotJustReleased = false;
@@ -284,15 +281,13 @@ export class GamepadManager {
       shotJustReleased = true;
       releasedSide = 'forehand';
       releasedType = 'alta';
-    } else if (justReleased(3)) {
-      shotJustReleased = true;
-      releasedSide = 'backhand';
-      releasedType = 'alta';
     }
 
-    // Sprint (Correr): LB/L1 (4) · Efecto +: RB/R1 (5)
+    // Sprint (Correr): LB/L1 (4) · Efecto +: RB/R1 (5) · Salto / Remate aéreo: Y/△ (3) · Salvada (plancha): RB + Y
     const sprintHeld = Boolean(cur[4]);
     const effectHeld = Boolean(cur[5]);
+    const divePressed = Boolean(cur[5] && justPressed(3));
+    const jumpPressed = Boolean(!cur[5] && justPressed(3));
 
     // Vista atrás 180° (L3), centrar vista 1P (R3), 1P/3P (View/Select), Ajustes (Start)
     const lookBackHeld = Boolean(cur[10]);
@@ -315,6 +310,8 @@ export class GamepadManager {
       rawRightY,
       hasRightStickAim,
       sprintHeld,
+      jumpPressed,
+      divePressed,
       effectHeld,
       shotRequest,
       swingSide,
@@ -333,6 +330,26 @@ export class GamepadManager {
 
   public rumble(intensity = 0.4, durationMs = 80, enabled = true): void {
     if (!enabled) return;
+    const clamped = clamp(intensity, 0.05, 1);
+
+    // Vibración háptica del navegador / dispositivos móviles compatibles
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.vibrate === 'function' &&
+        clamped >= 0.28
+      ) {
+        const ms = Math.round(clamp(durationMs * (0.42 + clamped * 0.32), 20, 140));
+        if (clamped >= 0.8) {
+          navigator.vibrate([Math.round(ms * 0.45), 22, Math.round(ms * 0.7)]);
+        } else {
+          navigator.vibrate(ms);
+        }
+      }
+    } catch {
+      // Dispositivo o política del navegador sin soporte de vibración
+    }
+
     const pad = this.findActivePad();
     if (!pad) return;
     try {
@@ -352,12 +369,11 @@ export class GamepadManager {
         }
       ).vibrationActuator;
       if (actuator && typeof actuator.playEffect === 'function') {
-        const clamped = clamp(intensity, 0.05, 1);
         actuator
           .playEffect('dual-rumble', {
             startDelay: 0,
             duration: durationMs,
-            weakMagnitude: clamped * 0.75,
+            weakMagnitude: Math.min(1, clamped * 0.8),
             strongMagnitude: clamped,
           })
           .catch(() => {});

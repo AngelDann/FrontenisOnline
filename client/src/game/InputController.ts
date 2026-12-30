@@ -70,8 +70,11 @@ export class InputController {
   private mouseAimWallZ = 0;
   private localPlayerZ = 18.0;
 
-  // Solicitud de golpe pendiente
+  // Solicitud de golpe, salto y plancha/salvada pendiente
   private pendingShot: { type: ShotType; side?: SwingSide; shotPower?: number } | null = null;
+  private pendingJump = false;
+  private pendingDive = false;
+  private localPlayerAirborne = false;
   private element: HTMLElement | null = null;
   private enabled = true;
   private callbacks: InputActionCallbacks = {};
@@ -116,6 +119,8 @@ export class InputController {
   private onBlurBound = () => {
     this.keys.clear();
     this.middleDragging = false;
+    this.pendingJump = false;
+    this.pendingDive = false;
     this.cancelCharge();
   };
 
@@ -158,12 +163,20 @@ export class InputController {
     this.aimResolvers = resolvers;
   }
 
-  public setChargeContext(canChargeServe: boolean, canChargeRally: boolean, playerZ = 18.0): void {
+  public setChargeContext(
+    canChargeServe: boolean,
+    canChargeRally: boolean,
+    playerZ = 18.0,
+    isAirborne = false,
+  ): void {
     this.canChargeServe = canChargeServe;
     this.canChargeRally = canChargeRally;
     this.localPlayerZ = playerZ;
+    this.localPlayerAirborne = isAirborne;
     if (this.charging) {
-      if (this.chargeMode === 'serve' && !canChargeServe) {
+      if (isAirborne) {
+        this.cancelCharge();
+      } else if (this.chargeMode === 'serve' && !canChargeServe) {
         this.cancelCharge();
       } else if (this.chargeMode === 'rally' && !canChargeRally) {
         this.cancelCharge();
@@ -220,6 +233,8 @@ export class InputController {
     if (!enabled) {
       this.keys.clear();
       this.pendingShot = null;
+      this.pendingJump = false;
+      this.pendingDive = false;
       this.middleDragging = false;
       this.cancelCharge();
       if (this.element && document.pointerLockElement === this.element) {
@@ -259,6 +274,8 @@ export class InputController {
       this.element = null;
     }
     this.keys.clear();
+    this.pendingJump = false;
+    this.pendingDive = false;
     this.middleDragging = false;
     this.cancelCharge();
   }
@@ -344,12 +361,26 @@ export class InputController {
 
     if (e.repeat) return;
 
+    // Espacio = Saltar (consume 50% de estamina y habilita Remate Aéreo con ambas manos)
+    if (code === 'Space') {
+      if (this.charging) this.cancelCharge();
+      this.pendingJump = true;
+      return;
+    }
+
+    // C = Salvar la pelota / plancha al suelo (evita Ctrl+W y atajos del navegador)
+    if (code === 'KeyC') {
+      if (this.charging) this.cancelCharge();
+      this.pendingDive = true;
+      return;
+    }
+
     // Cámara libre 360° disponible en 1P y en 3P
     if (code === 'KeyF') {
       this.togglePointerLock();
       return;
     }
-    if (code === 'KeyC') {
+    if (code === 'KeyY') {
       this.resetFirstPersonLook();
       return;
     }
@@ -364,7 +395,10 @@ export class InputController {
     }
 
     if (shot) {
-      if (this.canChargeServe) {
+      if (this.localPlayerAirborne) {
+        // En el aire el remate se dispara al instante (sin carga) para timing preciso
+        this.pendingShot = { type: shot.type, side: shot.side, shotPower: 1.0 };
+      } else if (this.canChargeServe) {
         if (!this.charging) {
           this.startCharge('serve', 'key', shot.type, shot.side, code);
         }
@@ -460,7 +494,10 @@ export class InputController {
 
     const shotType: ShotType = this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante';
 
-    if (this.canChargeServe) {
+    if (this.localPlayerAirborne) {
+      // Remate aéreo inmediato al hacer clic en el aire (Derecha o Revés)
+      this.pendingShot = { type: 'rasante', side, shotPower: 1.0 };
+    } else if (this.canChargeServe) {
       if (!this.charging) {
         this.startCharge('serve', 'mouse', shotType, side, undefined, e.button);
       }
@@ -500,6 +537,8 @@ export class InputController {
         aimWall: 'frontis',
         aimWallZ: 0,
         sprintHeld: false,
+        jumpRequested: false,
+        diveRequested: false,
         effectHeld: false,
         shotRequest: null,
         serveCharging: false,
@@ -573,7 +612,7 @@ export class InputController {
     }
 
     // Barra de carga de golpe (Saque o Rally) con Gamepad + avance continuo
-    if (this.canChargeServe || this.canChargeRally) {
+    if (!this.localPlayerAirborne && (this.canChargeServe || this.canChargeRally)) {
       const activeMode: 'serve' | 'rally' = this.canChargeServe ? 'serve' : 'rally';
       if (pad.shotRequest && !this.charging) {
         this.startCharge(activeMode, 'pad', pad.shotRequest, pad.swingSide ?? 'forehand');
@@ -629,12 +668,19 @@ export class InputController {
 
     const keyMoveX = (right ? 1 : 0) - (left ? 1 : 0);
     const keyMoveZ = (down ? 1 : 0) - (up ? 1 : 0);
-    // Shift = Correr (Sprint) · Espacio / L = Efecto + (Cortada)
+    // Shift = Correr (Sprint) · Espacio = Saltar/Remate · G / L = Efecto + (Cortada)
     const keySprintHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const keyEffectHeld = this.keys.has('Space') || this.keys.has('KeyL');
+    const keyEffectHeld = this.keys.has('KeyG') || this.keys.has('KeyL');
 
     const pending = this.pendingShot;
     this.pendingShot = null;
+    const jumpRequested = this.pendingJump || pad.jumpPressed;
+    this.pendingJump = false;
+    const diveRequested = this.pendingDive || pad.divePressed;
+    this.pendingDive = false;
+    if ((jumpRequested || diveRequested) && this.charging) {
+      this.cancelCharge();
+    }
 
     const usePadMove =
       this.scheme === 'gamepad' ||
@@ -705,6 +751,10 @@ export class InputController {
       shotRequest = pending.type;
       swingSide = pending.side;
       shotPower = pending.shotPower;
+    } else if (this.localPlayerAirborne && pad.shotRequest) {
+      shotRequest = 'rasante';
+      swingSide = pad.swingSide;
+      shotPower = 1.0;
     } else if (!this.canChargeServe && !this.canChargeRally && pad.shotRequest) {
       shotRequest = pad.shotRequest;
       swingSide = pad.swingSide;
@@ -718,6 +768,8 @@ export class InputController {
       aimWall: allowLeftWall ? aimWall : 'frontis',
       aimWallZ: allowLeftWall ? aimWallZ : 0,
       sprintHeld,
+      jumpRequested,
+      diveRequested,
       effectHeld,
       shotRequest,
       swingSide,

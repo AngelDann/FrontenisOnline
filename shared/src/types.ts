@@ -1,3 +1,6 @@
+import type { CharacterId } from './characters.js';
+import type { RacketId } from './rackets.js';
+
 export type Team = 'A' | 'B';
 export type PlayerRole = 'solo' | 'delantero' | 'zaguero';
 export type GameMode = '1v1' | '2v2';
@@ -58,17 +61,23 @@ export const SHOT_QUALITY_META: Record<ShotQuality, ShotQualityMeta> = {
 };
 
 export type MatchPhase =
+  | 'intro'
   | 'serve_ready'
   | 'rally'
   | 'pasa_notice'
   | 'point_over'
+  | 'replay'
   | 'match_over';
+
+export type ReplayCameraAngle = 'auto' | 'tv' | 'frontis' | 'ball' | 'aerial' | 'player';
+export type ReplaySpeed = 'auto' | 0.35 | 0.65 | 1;
 
 export type PointReason =
   | 'doble_bote'
+  | 'salio_tras_bote'
   | 'chapa'
   | 'fuera_frontis'
-  | 'fuera_techo'
+  | 'fuera_arriba'
   | 'fuera_contracancha'
   | 'no_llego'
   | 'falta_saque'
@@ -79,6 +88,8 @@ export interface PlayerProfile {
   nickname: string;
   avatarId: number;
   kitColor: string;
+  characterId?: CharacterId;
+  racketId?: RacketId;
 }
 
 export interface MatchConfig {
@@ -96,6 +107,8 @@ export interface PlayerInput {
   aimWall?: AimWall; // 'frontis' o 'left_wall' (dos paredes)
   aimWallZ?: number; // coordenada Z objetivo sobre la pared izquierda
   sprintHeld?: boolean; // true mientras mantiene botón de correr (Sprint)
+  jumpRequested?: boolean; // true al pulsar Espacio para saltar y rematar en el aire
+  diveRequested?: boolean; // true al pulsar C para lanzarse al suelo y salvar una pelota baja
   effectHeld: boolean;
   shotRequest: ShotType | null;
   swingSide?: SwingSide;
@@ -111,15 +124,32 @@ export interface PlayerState {
   nickname: string;
   avatarId: number;
   kitColor: string;
+  characterId: CharacterId;
+  racketId: RacketId;
   team: Team;
   role: PlayerRole;
   isBot: boolean;
   x: number;
+  y: number; // altura sobre el suelo (0 en piso, > 0 durante salto)
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   facingX: number;
   facingZ: number;
+  isJumping: boolean;
+  airSwingUsed: boolean;
+  landingRecoveryTimer: number; // > 0 mientras se recupera al caer (vulnerable)
+  landingRecoveryDuration: number;
+  jumpDeniedTimer: number; // > 0 tras intentar saltar o lanzarse sin estamina suficiente
+  isDiving: boolean;
+  diveTimer: number; // > 0 mientras se lanza/desliza por el suelo para salvar una pelota baja
+  diveDuration: number;
+  diveDirX: number;
+  diveDirZ: number;
+  diveSwingUsed: boolean;
+  diveRecoveryTimer: number; // > 0 mientras se levanta del suelo tras lanzarse (vulnerable)
+  diveRecoveryDuration: number;
   swingTimer: number; // > 0 mientras ejecuta animación de golpe
   swingType: ShotType;
   swingSide: SwingSide;
@@ -189,9 +219,11 @@ export interface MatchState {
   serverPlayerId: string;
   servePasaCount: number;
   lastPointWinner: Team | null;
+  lastPointScorerId: string | null;
   lastPointReason: PointReason | null;
   matchWinner: Team | null;
   phaseTimer: number;
+  replayDuration: number;
   statusBanner: string;
   players: PlayerState[];
   ball: BallState;
@@ -204,6 +236,12 @@ export type SfxKind =
   | 'hit_alta'
   | 'hit_effect'
   | 'hit_smash'
+  | 'jump_smash'
+  | 'jump_takeoff'
+  | 'jump_land'
+  | 'dive_start'
+  | 'dive_save'
+  | 'stamina_low'
   | 'hit_perfect'
   | 'hit_weak'
   | 'swing_miss'
@@ -223,6 +261,16 @@ export interface SfxEvent {
   x?: number;
   y?: number;
   z?: number;
+  speedKmh?: number;
+  power?: number;
+  shotType?: ShotType;
+  quality?: ShotQuality;
+  swingSide?: SwingSide;
+  effect?: boolean;
+  isServe?: boolean;
+  isAirborne?: boolean;
+  isDiveSave?: boolean;
+  hitterId?: string;
 }
 
 export interface RoomSlot {
@@ -277,6 +325,8 @@ export interface ClientToServerEvents {
   'room:start': (cb: (res: { ok: boolean; error?: string }) => void) => void;
   'room:rematch': () => void;
   'match:input': (input: PlayerInput) => void;
+  'match:skip_intro': () => void;
+  'match:skip_replay': () => void;
   'net:ping': (clientTime: number, cb: (clientTime: number, serverTime: number) => void) => void;
 }
 
@@ -302,6 +352,11 @@ export const POINT_REASON_LABELS: Record<PointReason, PointReasonMeta> = {
     short: 'Doble bote',
     description: 'La pelota botó dos veces en el piso sin ser devuelta.',
   },
+  salio_tras_bote: {
+    title: 'Salió tras bote',
+    short: 'Salió tras bote',
+    description: 'La pelota botó buena en cancha y salió del frontón sin devolución.',
+  },
   chapa: {
     title: 'Chapa',
     short: 'Chapa (abajo)',
@@ -312,15 +367,15 @@ export const POINT_REASON_LABELS: Record<PointReason, PointReasonMeta> = {
     short: 'Fuera frontis',
     description: 'La pelota salió a la derecha de la línea roja del frontis.',
   },
-  fuera_techo: {
-    title: 'Fuera por arriba',
-    short: 'Arriba de límite',
-    description: 'La pelota superó la altura reglamentaria de 10 m.',
+  fuera_arriba: {
+    title: 'Sobre la pared',
+    short: 'Arriba de pared',
+    description: 'La pelota rebasó el límite superior de 10 m de la pared sin botar en cancha.',
   },
   fuera_contracancha: {
     title: 'Contracancha',
     short: 'Fuera contracancha',
-    description: 'El bote cayó a la derecha de la línea roja en contracancha.',
+    description: 'El primer bote cayó a la derecha de la línea roja en contracancha.',
   },
   no_llego: {
     title: 'No llegó',

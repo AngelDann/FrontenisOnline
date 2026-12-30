@@ -1,4 +1,19 @@
-import { COURT_WIDTH, PLAYER_MAX_X, PLAYER_MIN_X, PLAYER_MIN_Z, PLAYER_MAX_Z } from './constants.js';
+import {
+  COURT_WIDTH,
+  DIVE_MAX_BALL_Y,
+  DIVE_REACH_XZ,
+  DIVE_STAMINA_COST,
+  JUMP_SMASH_MAX_REL_Y,
+  JUMP_SMASH_MIN_PLAYER_Y,
+  JUMP_SMASH_MIN_REL_Y,
+  JUMP_SMASH_REACH_XZ,
+  JUMP_STAMINA_COST,
+  PLAYER_HEIGHT,
+  PLAYER_MAX_X,
+  PLAYER_MAX_Z,
+  PLAYER_MIN_X,
+  PLAYER_MIN_Z,
+} from './constants.js';
 import { clamp } from './physics.js';
 import { getServeLineZ } from './rules.js';
 import type { BotDifficulty, MatchState, PlayerInput, PlayerState, ShotType } from './types.js';
@@ -135,6 +150,8 @@ export function computeBotInput(
   let aimWall: 'frontis' | 'left_wall' = 'frontis';
   let aimWallZ = 0;
   let effectHeld = false;
+  let jumpRequested = false;
+  let diveRequested = false;
 
   if (myTurn) {
     const ball = state.ball;
@@ -159,11 +176,61 @@ export function computeBotInput(
         targetZ = clamp(ball.z + 0.9, PLAYER_MIN_Z + 1.2, PLAYER_MAX_Z - 1.2);
       }
 
-      // Si estamos a distancia de golpe, ejecutamos el disparo
+      // Si estamos a distancia de golpe, ejecutamos el disparo (o saltamos primero para remate aéreo si la bola viene arriba de la cabeza)
       const distXZ = Math.hypot(ball.x - bot.x, ball.z - bot.z);
-      const canHitHeight = ball.y >= 0.08 && ball.y <= 3.15;
-      if (ball.hitFrontis && distXZ < 2.2 && canHitHeight && bot.hitCooldown <= 0) {
-        shotRequest = r1 < prof.lobChance ? 'alta' : 'rasante';
+      if (
+        difficulty !== 'facil' &&
+        !bot.isJumping &&
+        !bot.isDiving &&
+        bot.landingRecoveryTimer <= 0 &&
+        bot.diveRecoveryTimer <= 0 &&
+        !bot.staminaExhausted &&
+        bot.stamina >= DIVE_STAMINA_COST + 10 &&
+        ball.hitFrontis &&
+        ball.bouncesAfterFrontis >= 1 &&
+        ball.y >= 0.04 &&
+        ball.y <= DIVE_MAX_BALL_Y - 0.15 &&
+        ball.vy < 1.2 &&
+        distXZ > 2.25 &&
+        distXZ <= DIVE_REACH_XZ + 0.5 &&
+        r2 < (difficulty === 'dificil' ? 0.35 : 0.18)
+      ) {
+        diveRequested = true;
+      }
+
+      if (
+        difficulty !== 'facil' &&
+        !diveRequested &&
+        !bot.isJumping &&
+        !bot.isDiving &&
+        bot.landingRecoveryTimer <= 0 &&
+        bot.diveRecoveryTimer <= 0 &&
+        !bot.staminaExhausted &&
+        bot.stamina >= JUMP_STAMINA_COST + 15 &&
+        ball.hitFrontis &&
+        ball.y >= PLAYER_HEIGHT + 0.5 &&
+        ball.y <= 4.1 &&
+        distXZ < 2.6 &&
+        bot.z <= 21.5 &&
+        r2 < (difficulty === 'dificil' ? 0.28 : 0.12)
+      ) {
+        jumpRequested = true;
+      }
+
+      // Si el bot decidió saltar en este tick, NO golpea en el piso: primero sube de forma visible
+      // En el aire solo golpea si la pelota está estrictamente por arriba de su cabeza
+      const airSwingReady =
+        bot.isJumping &&
+        !bot.airSwingUsed &&
+        (bot.y >= 0.52 || (bot.vy < 0 && bot.y >= JUMP_SMASH_MIN_PLAYER_Y)) &&
+        ball.y > bot.y + JUMP_SMASH_MIN_REL_Y &&
+        ball.y <= bot.y + JUMP_SMASH_MAX_REL_Y;
+      const canHitHeight = bot.isJumping
+        ? airSwingReady
+        : !jumpRequested && !diveRequested && ball.y >= 0.08 && ball.y <= 3.15;
+      const hitReach = bot.isJumping ? JUMP_SMASH_REACH_XZ * 0.94 : 2.2;
+      if (ball.hitFrontis && distXZ < hitReach && canHitHeight && bot.hitCooldown <= 0) {
+        shotRequest = bot.isJumping ? 'rasante' : r1 < prof.lobChance ? 'alta' : 'rasante';
         // En dificultades altas busca ángulos a la pared izquierda o contrarios al rival
         const opponents = state.players.filter((p) => p.team !== bot.team);
         const avgOppX = opponents.reduce((acc, p) => acc + p.x, 0) / Math.max(1, opponents.length);
@@ -216,8 +283,11 @@ export function computeBotInput(
       moveZ: 0,
       aimX,
       aimY,
+      jumpRequested,
+      diveRequested,
       effectHeld,
       shotRequest,
+      swingSide: shotRequest ? (state.ball.x < bot.x ? 'backhand' : 'forehand') : undefined,
     };
   }
 
@@ -249,6 +319,8 @@ export function computeBotInput(
     aimWall,
     aimWallZ,
     sprintHeld: botSprint,
+    jumpRequested,
+    diveRequested,
     effectHeld,
     shotRequest,
     swingSide: shotRequest ? botSide : undefined,

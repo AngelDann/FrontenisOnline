@@ -33,6 +33,37 @@ export const STAMINA_DRAIN_PER_SEC = 66; // ~1.5 s de sprint explosivo
 export const STAMINA_REGEN_PER_SEC = 26; // recuperación gradual al dejar de correr
 export const STAMINA_REGEN_DELAY = 0.5; // breve pausa antes de recuperar estamina
 export const STAMINA_EXHAUST_RECOVERY = 22; // umbral mínimo tras agotarse para volver a correr
+export const JUMP_STAMINA_COST = STAMINA_MAX * 0.5; // saltar consume exactamente la mitad de la estamina
+export const JUMP_STAMINA_REGEN_DELAY = 0.85; // pausa de regeneración tras el esfuerzo del salto
+export const JUMP_VELOCITY = 6.4; // m/s impulso vertical (altura pico ~1.09 m, ~0.68 s en aire)
+export const PLAYER_GRAVITY = 18.8; // m/s² gravedad del salto del pelotari
+export const JUMP_AIR_ACCEL_MULT = 0.28; // control aéreo reducido: obliga a posicionarse antes de saltar
+export const JUMP_LANDING_RECOVERY = 0.65; // s de recuperación lenta al caer tras saltar
+export const JUMP_LANDING_RECOVERY_SMASH = 0.85; // s de recuperación más lenta tras ejecutar remate aéreo
+export const JUMP_LANDING_MIN_SPEED_MULT = 0.22; // velocidad inicial al tocar piso (vulnerable)
+export const JUMP_SMASH_MIN_PLAYER_Y = 0.2; // altura mínima del salto para conectar golpe aéreo
+export const JUMP_SMASH_APEX_PLAYER_Y = 0.48; // zona óptima amplia en la parte media-alta del salto
+export const JUMP_SMASH_REACH_XZ = 2.05; // rango horizontal amplio para remate aéreo (ligeramente menor a 2.3 m en piso)
+export const JUMP_SMASH_SWEET_XZ = 1.48; // punto dulce horizontal amplio para potencia máxima de remate
+export const JUMP_SMASH_MIN_REL_Y = PLAYER_HEIGHT; // solo pelotas estrictamente por arriba de la cabeza del jugador (1.65 m)
+export const JUMP_SMASH_MAX_REL_Y = PLAYER_HEIGHT + 1.65; // alcance generoso sobre la cabeza (3.30 m sobre los pies)
+export const JUMP_SMASH_IDEAL_REL_Y = PLAYER_HEIGHT + 0.75; // altura óptima de impacto aéreo sobre la cabeza (2.40 m)
+export const JUMP_SMASH_BUFFER_SECONDS = 0.16; // ventana de timing más cómoda en el aire
+export const JUMP_SMASH_CENTER_TOLERANCE = 0.34; // tolerancia central cómoda para rematar con ambas manos
+// Mecánica de Salvar la pelota (plancha/lanzarse al suelo): mayor hitbox abajo, poca fuerza, recuperación lenta, 50% estamina
+export const DIVE_STAMINA_COST = STAMINA_MAX * 0.5; // lanzarse al suelo consume exactamente la mitad de la estamina
+export const DIVE_STAMINA_REGEN_DELAY = 1.0; // pausa de regeneración tras lanzarse al suelo
+export const DIVE_DURATION = 0.46; // s de plancha/deslizamiento activo sobre el piso
+export const DIVE_RECOVERY_DURATION = 1.05; // s de recuperación lenta al levantarse del suelo (vulnerable)
+export const DIVE_RECOVERY_MIN_SPEED_MULT = 0.14; // velocidad mínima al empezar a levantarse (muy vulnerable)
+export const DIVE_LAUNCH_SPEED = 11.8; // m/s impulso inicial hacia la pelota / dirección elegida
+export const DIVE_REACH_XZ = 3.05; // hitbox horizontal ampliada al estirarse en el suelo (vs 2.3 m normal)
+export const DIVE_MIN_BALL_Y = 0.02; // captura pelotas casi rozando el suelo
+export const DIVE_MAX_BALL_Y = 1.25; // hitbox enfocada en pelotas bajas
+export const DIVE_SWING_CENTER_TOLERANCE = 0.95; // tolerancia amplia en salvada desesperada
+export const DIVE_HIT_BUFFER_SECONDS = 0.28; // ventana generosa para alcanzar la pelota baja
+export const DIVE_POWER_MULT = 0.56; // golpe notablemente más débil (solo para salvar el punto)
+export const DIVE_MAX_LAUNCH_SPEED_Z = 38.0; // tope de velocidad de salida de una salvada
 export const CHARGE_MOVE_SPEED_MAX = 0.62; // velocidad al iniciar carga de golpe
 export const CHARGE_MOVE_SPEED_MIN = 0.38; // velocidad plantado a carga máxima
 export const PLAYER_REACH_XZ = 2.3; // Alcance lateral + brazo + raqueta de 0.68 m
@@ -58,6 +89,7 @@ export const FIXED_DT = 1 / PHYSICS_HZ;
 export const PHYSICS_SUBSTEPS = 4;
 
 // Tiempos de transiciones de estado
+export const MATCH_INTRO_SECONDS = 13.0;
 export const POINT_BANNER_SECONDS = 2.15;
 export const PASA_BANNER_SECONDS = 1.65;
 

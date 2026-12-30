@@ -1,0 +1,831 @@
+import {
+  CHARACTER_ROSTER,
+  RACKET_ROSTER,
+  getCharacterDef,
+  getCombinedModifiers,
+  getLoadoutSynergy,
+  getRacketDef,
+  type CharacterId,
+  type RacketId,
+} from '@frontenis/shared';
+import {
+  ArrowLeft,
+  Check,
+  Crosshair,
+  Flame,
+  Gauge,
+  Headphones,
+  Map,
+  Moon,
+  Rotate3d,
+  Shield,
+  ShieldCheck,
+  Skull,
+  Sparkles,
+  Sun,
+  Sunset,
+  Swords,
+  Trees,
+  User,
+  Zap,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { COURT_THEME_INFO, getCourtThemeInfo } from '../lib/courtThemes';
+import { soundEngine } from '../lib/soundEngine';
+import type { CourtTheme, LightingPreset } from '../lib/storage';
+import { RacketIcon } from './RacketIcon';
+
+export type LoadoutTab = 'character' | 'racket' | 'court';
+
+export interface LoadoutPreviewState {
+  characterId: CharacterId;
+  racketId: RacketId;
+  courtTheme: CourtTheme;
+  focus: LoadoutTab;
+  userYaw: number;
+}
+
+interface LoadoutScreenProps {
+  characterId: CharacterId;
+  racketId: RacketId;
+  courtTheme: CourtTheme;
+  lightingPreset: LightingPreset;
+  initialTab?: LoadoutTab;
+  onChangeCharacter: (id: CharacterId) => void;
+  onChangeRacket: (id: RacketId) => void;
+  onChangeCourtTheme: (theme: CourtTheme) => void;
+  onChangeLighting: (preset: LightingPreset) => void;
+  onPreviewChange: (preview: LoadoutPreviewState) => void;
+  onBack: () => void;
+}
+
+const STAT_META = [
+  { key: 'speed', label: 'Velocidad', short: 'VEL', color: '#38bdf8', icon: Gauge },
+  { key: 'power', label: 'Potencia', short: 'POT', color: '#f97316', icon: Flame },
+  { key: 'stamina', label: 'Estamina', short: 'EST', color: '#a3e635', icon: Zap },
+  { key: 'control', label: 'Control', short: 'CON', color: '#2dd4bf', icon: Crosshair },
+] as const;
+
+const COURT_ICONS = {
+  clasica: Trees,
+  pelotari: Flame,
+  alba: Skull,
+  kai: Headphones,
+  bruno: Crosshair,
+} as const;
+
+function formatDelta(val: number): string {
+  if (val > 0) return `+${val}`;
+  if (val < 0) return `${val}`;
+  return '0';
+}
+
+function formatPct(mult: number, invert = false): string {
+  const pct = Math.round(((invert ? 2 - mult : mult) - 1) * 100);
+  if (pct > 0) return `+${pct}%`;
+  return `${pct}%`;
+}
+
+export function LoadoutScreen({
+  characterId,
+  racketId,
+  courtTheme,
+  lightingPreset,
+  initialTab = 'character',
+  onChangeCharacter,
+  onChangeRacket,
+  onChangeCourtTheme,
+  onChangeLighting,
+  onPreviewChange,
+  onBack,
+}: LoadoutScreenProps) {
+  const [tab, setTab] = useState<LoadoutTab>(initialTab);
+  const [hoveredChar, setHoveredChar] = useState<CharacterId | null>(null);
+  const [hoveredRacket, setHoveredRacket] = useState<RacketId | null>(null);
+  const [hoveredCourt, setHoveredCourt] = useState<CourtTheme | null>(null);
+  const [userYaw, setUserYaw] = useState(0);
+  const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
+
+  const previewCharId = hoveredChar ?? characterId;
+  const previewRacketId = hoveredRacket ?? racketId;
+  const previewCourtTheme = hoveredCourt ?? courtTheme;
+  const isHoverPreview =
+    (tab === 'character' && hoveredChar !== null && hoveredChar !== characterId) ||
+    (tab === 'racket' && hoveredRacket !== null && hoveredRacket !== racketId) ||
+    (tab === 'court' && hoveredCourt !== null && hoveredCourt !== courtTheme);
+
+  // Sincronizar el escaparate 3D con la selección / hover en vivo
+  useEffect(() => {
+    onPreviewChange({
+      characterId: previewCharId,
+      racketId: previewRacketId,
+      courtTheme: previewCourtTheme,
+      focus: tab,
+      userYaw,
+    });
+  }, [previewCharId, previewRacketId, previewCourtTheme, tab, userYaw, onPreviewChange]);
+
+  const activeChar = getCharacterDef(characterId);
+  const activeRacket = getRacketDef(racketId);
+  const activeCourt = getCourtThemeInfo(courtTheme);
+
+  const shownChar = getCharacterDef(previewCharId);
+  const shownRacket = getRacketDef(previewRacketId);
+  const shownCourt = getCourtThemeInfo(previewCourtTheme);
+  const combined = getCombinedModifiers(previewCharId, previewRacketId);
+  const synergy = getLoadoutSynergy(previewCharId, previewRacketId);
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (tab === 'court') return;
+    dragRef.current = { active: true, lastX: e.clientX };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.lastX;
+    dragRef.current.lastX = e.clientX;
+    setUserYaw((y) => y + dx * 0.012);
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const switchTab = (next: LoadoutTab) => {
+    soundEngine.playUiClick();
+    setHoveredChar(null);
+    setHoveredRacket(null);
+    setHoveredCourt(null);
+    setTab(next);
+  };
+
+  const cycleLighting = () => {
+    soundEngine.playUiClick();
+    const order: LightingPreset[] = ['morning', 'golden', 'night'];
+    const idx = order.indexOf(lightingPreset);
+    onChangeLighting(order[(idx + 1) % order.length]);
+  };
+
+  const LightingIcon =
+    lightingPreset === 'morning' ? Sun : lightingPreset === 'night' ? Moon : Sunset;
+  const lightingLabel =
+    lightingPreset === 'morning' ? 'Mañana' : lightingPreset === 'night' ? 'Noche' : 'Tarde';
+
+  const ShownCourtIcon = COURT_ICONS[shownCourt.id];
+
+  return (
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-6 pointer-events-none select-none">
+      {/* BARRA SUPERIOR */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onBack();
+            }}
+            className="h-10 px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Menú</span>
+          </button>
+          <h1 className="hidden sm:block font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
+            EQUIPAMIENTO
+          </h1>
+        </div>
+
+        {/* Pestañas con contador de elementos disponibles */}
+        <div className="flex items-center gap-1 p-1 rounded-2xl hud-glass shadow-hud">
+          {(
+            [
+              {
+                id: 'character' as const,
+                label: 'Personajes',
+                count: CHARACTER_ROSTER.length,
+                icon: User,
+              },
+              {
+                id: 'racket' as const,
+                label: 'Raquetas',
+                count: RACKET_ROSTER.length,
+                icon: Sparkles,
+              },
+              {
+                id: 'court' as const,
+                label: 'Canchas',
+                count: COURT_THEME_INFO.length,
+                icon: Map,
+              },
+            ] as const
+          ).map(({ id, label, count, icon: Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => switchTab(id)}
+                className={`h-9 px-3 md:px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-limefront text-slate-950 shadow'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10 transition-colors'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold leading-none ${
+                    active ? 'bg-slate-950/20 text-slate-950' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Iluminación rápida */}
+        <button
+          type="button"
+          onClick={cycleLighting}
+          className="h-10 px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center gap-1.5 transition"
+          title="Cambiar momento del día"
+        >
+          <LightingIcon
+            className={`w-4 h-4 ${
+              lightingPreset === 'morning'
+                ? 'text-sky-300'
+                : lightingPreset === 'night'
+                  ? 'text-indigo-300'
+                  : 'text-amber-300'
+            }`}
+          />
+          <span className="hidden sm:inline">{lightingLabel}</span>
+        </button>
+      </div>
+
+      {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
+      <div className="flex-1 min-h-0 my-3 grid grid-cols-1 lg:grid-cols-[310px_1fr_310px] gap-4 items-stretch">
+        {/* PANEL IZQUIERDO: Catálogo de elementos disponibles */}
+        <div className="pointer-events-auto flex flex-col min-h-0 rounded-2xl hud-glass p-3.5 shadow-hud overflow-hidden">
+          <div className="flex items-center justify-between mb-2.5 px-0.5">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              {tab === 'character'
+                ? 'Personajes disponibles'
+                : tab === 'racket'
+                  ? 'Raquetas disponibles'
+                  : 'Canchas disponibles'}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-white/10 font-mono text-[10px] font-bold text-limefront">
+              {tab === 'character'
+                ? `${CHARACTER_ROSTER.length}/${CHARACTER_ROSTER.length}`
+                : tab === 'racket'
+                  ? `${RACKET_ROSTER.length}/${RACKET_ROSTER.length}`
+                  : `${COURT_THEME_INFO.length}/${COURT_THEME_INFO.length}`}
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+            {tab === 'character' &&
+              CHARACTER_ROSTER.map((char) => {
+                const selected = characterId === char.id;
+                const RoleIcon =
+                  char.roleHint === 'delantero'
+                    ? Swords
+                    : char.roleHint === 'zaguero'
+                      ? Shield
+                      : User;
+                return (
+                  <button
+                    key={char.id}
+                    type="button"
+                    onMouseEnter={() => setHoveredChar(char.id)}
+                    onMouseLeave={() => setHoveredChar(null)}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onChangeCharacter(char.id);
+                    }}
+                    className={`relative w-full rounded-xl border p-3 text-left transition flex items-center gap-3 ${
+                      selected
+                        ? 'border-limefront bg-limefront/15 shadow-md'
+                        : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
+                    }`}
+                  >
+                    <span
+                      className="w-11 h-11 rounded-xl font-display font-extrabold text-sm flex items-center justify-center border-2 shrink-0 shadow"
+                      style={{
+                        backgroundColor: char.secondaryColor,
+                        color: char.accentColor,
+                        borderColor: selected ? '#d9ff3f' : `${char.accentColor}88`,
+                      }}
+                    >
+                      {char.initials}
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-extrabold text-sm text-white truncate">
+                          {char.name}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
+                          <RoleIcon className="w-2.5 h-2.5" />
+                          {char.roleHint === 'solo' ? 'Versátil' : char.roleHint}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                        {char.archetype.split(' (')[0]}
+                      </div>
+
+                      {/* Mini huella visual de 4 stats */}
+                      <div className="grid grid-cols-4 gap-1.5 mt-2">
+                        {STAT_META.map((s) => {
+                          const v = char.stats[s.key];
+                          return (
+                            <div key={s.key} className="flex flex-col gap-0.5">
+                              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${(v / 5) * 100}%`,
+                                    backgroundColor: s.color,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {selected && (
+                      <span className="w-5 h-5 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+            {tab === 'racket' &&
+              RACKET_ROSTER.map((racket) => {
+                const selected = racketId === racket.id;
+                return (
+                  <button
+                    key={racket.id}
+                    type="button"
+                    onMouseEnter={() => setHoveredRacket(racket.id)}
+                    onMouseLeave={() => setHoveredRacket(null)}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onChangeRacket(racket.id);
+                    }}
+                    className={`relative w-full rounded-xl border p-2.5 text-left transition flex items-center gap-3 ${
+                      selected
+                        ? 'border-limefront bg-limefront/15 shadow-md'
+                        : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
+                    }`}
+                  >
+                    <div className="w-11 h-12 rounded-xl bg-slate-950/80 border border-white/10 flex items-center justify-center shrink-0">
+                      <RacketIcon racket={racket} className="w-7 h-10" />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-extrabold text-sm text-white truncate">
+                          {racket.name}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
+                          {racket.style}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        {STAT_META.map((s) => {
+                          const d = racket.deltas[s.key];
+                          if (d === 0 && racket.id !== 'clasica') return null;
+                          const tone =
+                            d > 0
+                              ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
+                              : d < 0
+                                ? 'text-rose-300 bg-rose-500/15 border-rose-400/35'
+                                : 'text-slate-400 bg-white/5 border-white/10';
+                          return (
+                            <span
+                              key={s.key}
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold leading-none ${tone}`}
+                            >
+                              {s.short} {formatDelta(d)}
+                            </span>
+                          );
+                        })}
+                        {racket.id === 'clasica' && (
+                          <span className="px-1.5 py-0.5 rounded border border-white/15 bg-white/5 text-[9px] font-bold text-slate-300 leading-none">
+                            Balanceada
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {selected && (
+                      <span className="w-5 h-5 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+            {tab === 'court' &&
+              COURT_THEME_INFO.map((c) => {
+                const selected = courtTheme === c.id;
+                const Icon = COURT_ICONS[c.id];
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onMouseEnter={() => setHoveredCourt(c.id)}
+                    onMouseLeave={() => setHoveredCourt(null)}
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onChangeCourtTheme(c.id);
+                    }}
+                    className={`relative w-full rounded-xl border p-2.5 text-left transition flex items-center gap-3 ${
+                      selected
+                        ? 'bg-white/12 shadow-md'
+                        : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
+                    }`}
+                    style={
+                      selected
+                        ? { borderColor: c.accent, boxShadow: `0 0 0 1px ${c.accent}55` }
+                        : undefined
+                    }
+                  >
+                    <div
+                      className="w-14 h-11 rounded-lg flex items-center justify-center shrink-0 border border-white/20 shadow-inner"
+                      style={{ background: c.gradient }}
+                    >
+                      <Icon className="w-5 h-5 drop-shadow" style={{ color: c.accent }} />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display font-extrabold text-sm text-white truncate">
+                          {c.label}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-300 shrink-0">
+                          Neutral
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 truncate mt-0.5">{c.style}</div>
+                    </div>
+
+                    {selected && (
+                      <span
+                        className="w-5 h-5 rounded-full text-slate-950 flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: c.accent }}
+                      >
+                        <Check className="w-3 h-3 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        {/* ESCENARIO CENTRAL 3D INTERACTIVO (transparente, arrastra para rotar) */}
+        <div
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
+          className={`hidden lg:flex flex-col items-center justify-end pb-2 pointer-events-auto ${
+            tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
+        >
+          {tab !== 'court' && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/60 border border-white/15 text-[11px] font-semibold text-slate-300 backdrop-blur-md">
+              <Rotate3d className="w-3.5 h-3.5 text-limefront" />
+              <span>Arrastra para rotar 360°</span>
+            </div>
+          )}
+        </div>
+
+        {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
+        <div className="pointer-events-auto flex flex-col justify-between min-h-0 rounded-2xl hud-glass p-4 shadow-hud overflow-y-auto">
+          {tab === 'court' ? (
+            <div className="space-y-4">
+              {/* Banner de cancha */}
+              <div
+                className="h-28 rounded-xl border border-white/15 p-3.5 flex flex-col justify-between relative overflow-hidden"
+                style={{ background: shownCourt.gradient }}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950/65 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider text-white border border-white/15">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+                    Neutral
+                  </span>
+                  {isHoverPreview && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-400/90 text-slate-950 text-[10px] font-extrabold uppercase">
+                      Vista previa
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-end justify-between">
+                  <div>
+                    <h2 className="font-display text-2xl font-extrabold text-white drop-shadow leading-none">
+                      {shownCourt.label}
+                    </h2>
+                    <p className="text-xs font-semibold text-white/85 drop-shadow mt-1">
+                      {shownCourt.style}
+                    </p>
+                  </div>
+                  <div className="w-10 h-10 rounded-xl bg-slate-950/55 border border-white/20 flex items-center justify-center">
+                    <ShownCourtIcon className="w-5 h-5" style={{ color: shownCourt.accent }} />
+                  </div>
+                </div>
+              </div>
+
+              {/* Aviso claro de cancha neutral */}
+              <div className="rounded-xl bg-slate-900/70 border border-white/10 p-3.5 flex items-start gap-2.5">
+                <ShieldCheck className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-bold text-white">Cancha neutral</div>
+                  <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                    Misma física y medidas oficiales (11 cuadros · 40 m). No modifica stats.
+                  </p>
+                </div>
+              </div>
+
+              {/* Selector rápido de iluminación */}
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Iluminación
+                </span>
+                <div className="grid grid-cols-3 gap-2 mt-1.5">
+                  {(
+                    [
+                      { id: 'morning' as const, label: 'Mañana', icon: Sun, tone: 'text-sky-300 border-sky-300 bg-sky-400/20' },
+                      { id: 'golden' as const, label: 'Tarde', icon: Sunset, tone: 'text-amber-300 border-amber-300 bg-amber-400/20' },
+                      { id: 'night' as const, label: 'Noche', icon: Moon, tone: 'text-indigo-300 border-indigo-300 bg-indigo-500/25' },
+                    ] as const
+                  ).map(({ id, label, icon: Icon, tone }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onChangeLighting(id);
+                      }}
+                      className={`py-2.5 rounded-xl border flex flex-col items-center gap-1 transition ${
+                        lightingPreset === id
+                          ? `${tone} text-white`
+                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span className="text-[11px] font-bold">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Encabezado del elemento inspeccionado */}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  {tab === 'character' ? (
+                    <span
+                      className="w-12 h-12 rounded-2xl font-display font-extrabold text-base flex items-center justify-center border-2 shrink-0 shadow"
+                      style={{
+                        backgroundColor: shownChar.secondaryColor,
+                        color: shownChar.accentColor,
+                        borderColor: shownChar.accentColor,
+                      }}
+                    >
+                      {shownChar.initials}
+                    </span>
+                  ) : (
+                    <div className="w-12 h-12 rounded-2xl bg-slate-950/80 border border-white/15 flex items-center justify-center shrink-0">
+                      <RacketIcon racket={shownRacket} className="w-7 h-10" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <h2 className="font-display text-xl font-extrabold text-white truncate leading-none">
+                        {tab === 'character' ? shownChar.name : shownRacket.name}
+                      </h2>
+                      {isHoverPreview && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[9px] font-extrabold uppercase">
+                          Preview
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-300 mt-1 truncate">
+                      {tab === 'character'
+                        ? shownChar.archetype
+                        : `${shownRacket.style} · ${shownRacket.subtitle}`}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Barras de Stats combinados (Personaje + Raqueta) */}
+              <div className="rounded-xl bg-slate-900/75 border border-white/10 p-3.5 space-y-3">
+                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <span>Stats combinados</span>
+                  <span className="font-mono text-slate-200">
+                    {shownChar.name} + {shownRacket.name}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {STAT_META.map((row) => {
+                    const Icon = row.icon;
+                    const baseVal = shownChar.stats[row.key];
+                    const delta = shownRacket.deltas[row.key];
+                    const pct =
+                      row.key === 'speed'
+                        ? formatPct(combined.speedMult)
+                        : row.key === 'power'
+                          ? formatPct(combined.powerMult)
+                          : row.key === 'stamina'
+                            ? formatPct(combined.staminaDrainMult, true)
+                            : formatPct(combined.spinMult);
+                    const capped = combined.cappedStats[row.key];
+                    const effectivePips = Math.max(1, Math.min(6, baseVal + delta));
+
+                    return (
+                      <div key={row.key}>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="flex items-center gap-1.5 font-bold text-slate-100">
+                            <Icon className="w-3.5 h-3.5" style={{ color: row.color }} />
+                            {row.label}
+                          </span>
+                          <div className="flex items-center gap-1.5 font-mono">
+                            {delta !== 0 && (
+                              <span
+                                className={`px-1 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                                  delta > 0
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-rose-500/20 text-rose-300'
+                                }`}
+                              >
+                                {formatDelta(delta)}
+                              </span>
+                            )}
+                            <span className="text-xs font-extrabold text-white tabular-nums">
+                              {pct}
+                            </span>
+                            {capped && (
+                              <span className="px-1 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[8px] font-extrabold uppercase leading-none">
+                                Tope
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Barra de 6 segmentos: base + delta positivo/negativo */}
+                        <div className="grid grid-cols-6 gap-1">
+                          {[1, 2, 3, 4, 5, 6].map((seg) => {
+                            let bg = 'rgba(255,255,255,0.08)';
+                            if (delta > 0) {
+                              if (seg <= baseVal) bg = row.color;
+                              else if (seg <= effectivePips) bg = '#34d399';
+                            } else if (delta < 0) {
+                              if (seg <= effectivePips) bg = row.color;
+                              else if (seg <= baseVal) bg = 'rgba(244,63,94,0.45)';
+                            } else if (seg <= baseVal) {
+                              bg = row.color;
+                            }
+                            return (
+                              <span
+                                key={seg}
+                                className="h-2 rounded-sm transition-colors duration-150"
+                                style={{ backgroundColor: bg }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Nota rápida de uso (en raquetas) */}
+              {tab === 'racket' && (
+                <div className="rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 text-[11px] text-slate-200 leading-snug">
+                  {shownRacket.idealFor}
+                </div>
+              )}
+
+              {/* Tarjeta de Sinergia si el combo tiene bonus reconocido */}
+              {synergy && (
+                <div
+                  className={`rounded-xl border p-3 ${
+                    synergy.kind === 'compensate'
+                      ? 'bg-emerald-500/12 border-emerald-400/40'
+                      : 'bg-amber-500/12 border-amber-400/40'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide">
+                    <Sparkles
+                      className={`w-3.5 h-3.5 ${
+                        synergy.kind === 'compensate' ? 'text-emerald-300' : 'text-amber-300'
+                      }`}
+                    />
+                    <span
+                      className={
+                        synergy.kind === 'compensate' ? 'text-emerald-200' : 'text-amber-200'
+                      }
+                    >
+                      Sinergia · {synergy.label}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-200 mt-1 leading-snug">
+                    {synergy.description}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Pie del inspector: Resumen del combo activo */}
+          <div className="pt-3 mt-4 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+            <span className="truncate font-semibold">
+              {activeChar.name} · {activeRacket.name} · {activeCourt.label}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* BARRA INFERIOR: Resumen del equipamiento activo + Confirmar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => switchTab('character')}
+            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+              tab === 'character' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: activeChar.accentColor }}
+            />
+            <span>{activeChar.name}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('racket')}
+            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+              tab === 'racket' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: activeRacket.visual.accentCss }}
+            />
+            <span>{activeRacket.name}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('court')}
+            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+              tab === 'court' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full"
+              style={{ backgroundColor: activeCourt.accent }}
+            />
+            <span>{activeCourt.label}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            soundEngine.playUiClick();
+            onBack();
+          }}
+          className="h-10 px-6 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide flex items-center gap-2 shadow-hud transition"
+        >
+          <Check className="w-4 h-4 stroke-[3]" />
+          <span>Listo</span>
+        </button>
+      </div>
+    </div>
+  );
+}

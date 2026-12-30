@@ -1,7 +1,8 @@
-import { FrontenisMatchEngine, PHYSICS_HZ, FIXED_DT } from '@frontenis/shared';
+import { FrontenisMatchEngine, FIXED_DT } from '@frontenis/shared';
 import type {
   EngineParticipant,
   MatchConfig,
+  MatchPhase,
   PlayerInput,
   PlayerProfile,
   PlayerRole,
@@ -12,18 +13,26 @@ import type {
   ClientToServerEvents,
   Team,
 } from '@frontenis/shared';
+import { performance } from 'node:perf_hooks';
 import type { Server } from 'socket.io';
 
 export type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 
 function makeBotProfile(slotIndex: number): PlayerProfile {
-  const names = ['COM Maya', 'COM Tigre', 'COM Brisa', 'COM Halcón'];
-  const kits = ['dark', 'emerald', 'white', 'navy'];
+  const roster = [
+    { id: 'pelotari', racket: 'pluma',   name: 'COM Pelotari', kit: 'dark', avatar: 0 },
+    { id: 'alba',     racket: 'canon',   name: 'COM Alba',     kit: 'white', avatar: 1 },
+    { id: 'kai',      racket: 'bisturi', name: 'COM Kai',      kit: 'emerald', avatar: 2 },
+    { id: 'bruno',    racket: 'muro',    name: 'COM Bruno',    kit: 'navy', avatar: 3 },
+  ] as const;
+  const pick = roster[slotIndex % roster.length];
   return {
     id: `bot-${slotIndex}-${Math.random().toString(36).slice(2, 6)}`,
-    nickname: names[slotIndex % names.length],
-    avatarId: (slotIndex + 2) % 6,
-    kitColor: kits[slotIndex % kits.length],
+    nickname: pick.name,
+    avatarId: pick.avatar,
+    kitColor: pick.kit,
+    characterId: pick.id,
+    racketId: pick.racket,
   };
 }
 
@@ -121,6 +130,14 @@ export class GameRoom {
       return true;
     }
     return false;
+  }
+
+  public updatePlayerProfile(profile: PlayerProfile): boolean {
+    if (this.status !== 'lobby') return false;
+    const slot = this.slots.find((s) => !s.isBot && s.player?.id === profile.id);
+    if (!slot) return false;
+    slot.player = { ...profile };
+    return true;
   }
 
   public removePlayer(playerId: string): boolean {
@@ -234,25 +251,79 @@ export class GameRoom {
         this.io.to(this.code).emit('room:updated', this.toState());
       },
     });
+    this.engine.setReplayEnabled(true);
+    this.engine.setIntroEnabled(true);
+    // El servidor es 100 % headless: delegar cálculos puramente visuales (aro de bote) al cliente cuando no hay bots
+    this.engine.setServerMode(true);
 
     this.status = 'playing';
     this.tickCounter = 0;
 
-    const initial = this.engine.getSnapshot();
+    const initial = this.engine.getNetworkSnapshot();
     this.io.to(this.code).emit('room:updated', this.toState());
     this.io.to(this.code).emit('match:started', initial);
 
     this.stopLoop();
-    const intervalMs = Math.round(1000 / PHYSICS_HZ);
+    let lastBroadcastShotId = 0;
+    let lastActionMask = 0;
+    let lastPhase: MatchPhase = this.engine.state.phase;
+    let lastTimeMs = performance.now();
+    let accumulatorSec = 0;
+
+    // Bucle de paso fijo a 60.000 Hz exactos sin drift (corrige el redondeo a 17 ms / 58.8 Hz)
     this.interval = setInterval(() => {
       if (!this.engine) return;
-      this.engine.step(FIXED_DT);
-      this.tickCounter += 1;
-      // Broadcast a 30 Hz para equilibrio perfecto entre fluidez y ancho de banda
-      if (this.tickCounter % 2 === 0) {
-        this.io.to(this.code).emit('match:state', this.engine.getSnapshot());
+      const nowMs = performance.now();
+      const elapsedSec = Math.min(0.05, Math.max(0, (nowMs - lastTimeMs) / 1000));
+      lastTimeMs = nowMs;
+      accumulatorSec += elapsedSec;
+
+      let steps = 0;
+      let criticalChange = false;
+
+      while (accumulatorSec >= FIXED_DT && steps < 3) {
+        this.engine.step(FIXED_DT);
+        accumulatorSec -= FIXED_DT;
+        this.tickCounter += 1;
+        steps += 1;
+
+        const st = this.engine.state;
+        let actionMask = 0;
+        for (let i = 0; i < st.players.length; i++) {
+          if (st.players[i].isJumping) actionMask |= 1 << i;
+          if (st.players[i].isDiving) actionMask |= 1 << (i + 8);
+        }
+        if (
+          st.ball.lastShotId !== lastBroadcastShotId ||
+          actionMask !== lastActionMask ||
+          st.phase !== lastPhase
+        ) {
+          criticalChange = true;
+          lastBroadcastShotId = st.ball.lastShotId;
+          lastActionMask = actionMask;
+          lastPhase = st.phase;
+        }
       }
-    }, intervalMs);
+
+      if (steps === 0) return;
+
+      const phase = this.engine.state.phase;
+      const passivePhase =
+        phase === 'intro' ||
+        phase === 'replay' ||
+        phase === 'point_over' ||
+        phase === 'pasa_notice' ||
+        phase === 'match_over';
+      const stride = passivePhase ? 6 : 2; // 30 Hz en juego activo, 10 Hz en fases pasivas
+
+      if (criticalChange) {
+        // Eventos críticos (golpes, saltos, planchas, cambios de fase): envío confiable inmediato
+        this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+      } else if (this.tickCounter % stride === 0) {
+        // Ticks rutinarios: volatile evita acumulación de paquetes atrasados si un cliente sufre congestión
+        this.io.to(this.code).volatile.emit('match:state', this.engine.getNetworkSnapshot());
+      }
+    }, 8);
 
     return { ok: true };
   }
@@ -268,6 +339,20 @@ export class GameRoom {
   public handleInput(playerId: string, input: PlayerInput): void {
     if (this.status !== 'playing' || !this.engine) return;
     this.engine.setPlayerInput(playerId, input);
+  }
+
+  public handleSkipIntro(playerId: string): void {
+    if (this.status !== 'playing' || !this.engine) return;
+    if (this.engine.skipIntro(playerId)) {
+      this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+    }
+  }
+
+  public handleSkipReplay(playerId: string): void {
+    if (this.status !== 'playing' || !this.engine) return;
+    if (this.engine.canPlayerSkipReplay(playerId) && this.engine.skipReplay()) {
+      this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+    }
   }
 
   public stopLoop(): void {

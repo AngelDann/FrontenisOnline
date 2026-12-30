@@ -11,6 +11,9 @@ import {
   type ShotQuality,
 } from '@frontenis/shared';
 import * as THREE from 'three';
+import { DEFAULT_SUN_DIRECTION } from './EnvironmentBuilder';
+import { createBallRubberPBR } from './ProceduralTextures';
+import { applySubsurfaceScattering, updateSubsurfaceScattering } from './Shaders';
 
 function makeReticleTexture(
   dir: 'center' | 'left' | 'right' | 'down-left',
@@ -96,7 +99,6 @@ function makeQualityPopupTexture(quality: ShotQuality): THREE.CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  // Resplandor exterior estilo Nintendo Sports
   ctx.shadowColor = meta.glowColor;
   ctx.shadowBlur = quality === 'remate' ? 28 : quality === 'perfecto' ? 22 : 14;
   ctx.lineWidth = 14;
@@ -110,6 +112,37 @@ function makeQualityPopupTexture(quality: ShotQuality): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/**
+ * Material instanciado ligero para la estela multicapa de la pelota:
+ * permite color + opacidad individual por nodo en 1 solo draw call por capa.
+ */
+function createInstancedTrailMaterial(additive: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: /* glsl */ `
+      attribute vec3 aInstColor;
+      attribute float aInstAlpha;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vColor = aInstColor;
+        vAlpha = aInstAlpha;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        gl_FragColor = vec4(vColor, vAlpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+  });
 }
 
 const TRAIL_COUNT = 22;
@@ -173,14 +206,35 @@ export class BallRenderer {
   private ballMat: THREE.MeshStandardMaterial;
   private ballHalo: THREE.Mesh;
   private ballHaloMat: THREE.MeshBasicMaterial;
+  private velocityStreak: THREE.Mesh;
+  private velocityStreakMat: THREE.MeshBasicMaterial;
+  private velDir = new THREE.Vector3();
+  private upAxis = new THREE.Vector3(0, 1, 0);
+  private targetBallPos = new THREE.Vector3();
   private shadowMesh: THREE.Mesh;
   private bounceOuter: THREE.Mesh;
   private bounceInner: THREE.Mesh;
   private bounceOuterMat: THREE.MeshBasicMaterial;
   private bounceInnerMat: THREE.MeshBasicMaterial;
-  private trailMeshes: THREE.Mesh[] = [];
-  private trailGlowMeshes: THREE.Mesh[] = [];
-  private trailHistory: THREE.Vector3[] = [];
+
+  // Estela instanciada (2 draw calls totales en vez de 44!) + ring buffer sin GC
+  private trailCoreMesh: THREE.InstancedMesh;
+  private trailGlowMesh: THREE.InstancedMesh;
+  private trailCoreColors: Float32Array;
+  private trailCoreAlphas: Float32Array;
+  private trailGlowColors: Float32Array;
+  private trailGlowAlphas: Float32Array;
+  private trailCoreColorAttr: THREE.InstancedBufferAttribute;
+  private trailCoreAlphaAttr: THREE.InstancedBufferAttribute;
+  private trailGlowColorAttr: THREE.InstancedBufferAttribute;
+  private trailGlowAlphaAttr: THREE.InstancedBufferAttribute;
+  private trailRing: THREE.Vector3[];
+  private trailHead = 0;
+  private trailLen = 0;
+  private trailDummy = new THREE.Object3D();
+  private tmpCoreCol = new THREE.Color();
+  private tmpOuterCol = new THREE.Color();
+
   private reticle: THREE.Mesh;
   private reticleTextures: Record<string, THREE.CanvasTexture>;
   private currentReticleKey = '';
@@ -190,7 +244,6 @@ export class BallRenderer {
   private bankFrontisDotMat: THREE.MeshBasicMaterial;
   private tutorialMarker: THREE.Group;
 
-  // Anillo expansivo y etiqueta flotante 3D de calidad del golpe
   private shockwaveRing: THREE.Mesh;
   private shockwaveMat: THREE.MeshBasicMaterial;
   private shockwaveTimer = 0;
@@ -204,18 +257,51 @@ export class BallRenderer {
   private lastSeenShotId = 0;
 
   constructor(scene: THREE.Scene) {
-    // Pelota oficial verde-lima brillante
-    this.ballMat = new THREE.MeshStandardMaterial({
-      color: '#d9ff3f',
-      emissive: '#93c800',
-      emissiveIntensity: 0.55,
-      roughness: 0.28,
-    });
-    this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS * 1.08, 16, 14), this.ballMat);
+    const ballPBR = createBallRubberPBR();
+    this.ballMat = applySubsurfaceScattering(
+      new THREE.MeshStandardMaterial({
+        color: '#d9ff3f',
+        normalMap: ballPBR.normalMap,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: ballPBR.roughnessMap,
+        roughness: 1.0,
+        metalness: 0.04,
+        emissive: '#93c800',
+        emissiveIntensity: 0.58,
+      }),
+      {
+        cacheKey: 'ball_rubber',
+        color: '#d9ff3f',
+        sunDir: DEFAULT_SUN_DIRECTION,
+        power: 2.2,
+        scale: 0.75,
+        distortion: 0.28,
+        wrap: 0.3,
+        ambient: 0.14,
+      },
+    );
+    this.ballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS * 1.08, 20, 16),
+      this.ballMat,
+    );
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
 
-    // Aura luminosa alrededor de la pelota para golpes buenos / perfectos / remates
+    this.velocityStreakMat = new THREE.MeshBasicMaterial({
+      color: '#ecfccb',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.velocityStreak = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS * 0.96, 10, 8),
+      this.velocityStreakMat,
+    );
+    this.velocityStreak.visible = false;
+    this.velocityStreak.userData.skipGtao = true;
+    this.group.add(this.velocityStreak);
+
     this.ballHaloMat = new THREE.MeshBasicMaterial({
       color: '#ff4500',
       transparent: true,
@@ -224,12 +310,12 @@ export class BallRenderer {
       depthWrite: false,
     });
     this.ballHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS * 2.2, 12, 10),
+      new THREE.SphereGeometry(BALL_RADIUS * 2.2, 10, 8),
       this.ballHaloMat,
     );
+    this.ballHalo.userData.skipGtao = true;
     this.group.add(this.ballHalo);
 
-    // Sombra proyectada directa en el piso
     this.shadowMesh = new THREE.Mesh(
       new THREE.CircleGeometry(BALL_RADIUS * 1.65, 16),
       new THREE.MeshBasicMaterial({
@@ -241,37 +327,47 @@ export class BallRenderer {
     );
     this.shadowMesh.rotation.x = -Math.PI / 2;
     this.shadowMesh.position.y = 0.02;
+    this.shadowMesh.userData.skipGtao = true;
     this.group.add(this.shadowMesh);
 
-    // Estela multicapa estilo Nintendo Sports (núcleo + halo aditivo)
-    const trailGeo = new THREE.SphereGeometry(BALL_RADIUS * 0.92, 8, 8);
-    const glowGeo = new THREE.SphereGeometry(BALL_RADIUS * 1.48, 8, 8);
-    for (let i = 0; i < TRAIL_COUNT; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        color: '#d9ff3f',
-        transparent: true,
-        opacity: 0.4,
-        depthWrite: false,
-      });
-      const m = new THREE.Mesh(trailGeo, mat);
-      m.visible = false;
-      this.trailMeshes.push(m);
-      this.group.add(m);
+    // Estela multicapa instanciada (2 draw calls totales)
+    this.trailRing = Array.from({ length: TRAIL_COUNT + 1 }, () => new THREE.Vector3());
+    this.trailCoreColors = new Float32Array(TRAIL_COUNT * 3);
+    this.trailCoreAlphas = new Float32Array(TRAIL_COUNT);
+    this.trailGlowColors = new Float32Array(TRAIL_COUNT * 3);
+    this.trailGlowAlphas = new Float32Array(TRAIL_COUNT);
 
-      const gMat = new THREE.MeshBasicMaterial({
-        color: '#ff4500',
-        transparent: true,
-        opacity: 0.2,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const gm = new THREE.Mesh(glowGeo, gMat);
-      gm.visible = false;
-      this.trailGlowMeshes.push(gm);
-      this.group.add(gm);
-    }
+    this.trailCoreColorAttr = new THREE.InstancedBufferAttribute(this.trailCoreColors, 3);
+    this.trailCoreAlphaAttr = new THREE.InstancedBufferAttribute(this.trailCoreAlphas, 1);
+    this.trailGlowColorAttr = new THREE.InstancedBufferAttribute(this.trailGlowColors, 3);
+    this.trailGlowAlphaAttr = new THREE.InstancedBufferAttribute(this.trailGlowAlphas, 1);
 
-    // Onda expansiva 3D en el punto de impacto
+    const trailGeo = new THREE.SphereGeometry(BALL_RADIUS * 0.92, 8, 6);
+    trailGeo.setAttribute('aInstColor', this.trailCoreColorAttr);
+    trailGeo.setAttribute('aInstAlpha', this.trailCoreAlphaAttr);
+    this.trailCoreMesh = new THREE.InstancedMesh(
+      trailGeo,
+      createInstancedTrailMaterial(false),
+      TRAIL_COUNT,
+    );
+    this.trailCoreMesh.count = 0;
+    this.trailCoreMesh.frustumCulled = false;
+    this.trailCoreMesh.userData.skipGtao = true;
+    this.group.add(this.trailCoreMesh);
+
+    const glowGeo = new THREE.SphereGeometry(BALL_RADIUS * 1.48, 8, 6);
+    glowGeo.setAttribute('aInstColor', this.trailGlowColorAttr);
+    glowGeo.setAttribute('aInstAlpha', this.trailGlowAlphaAttr);
+    this.trailGlowMesh = new THREE.InstancedMesh(
+      glowGeo,
+      createInstancedTrailMaterial(true),
+      TRAIL_COUNT,
+    );
+    this.trailGlowMesh.count = 0;
+    this.trailGlowMesh.frustumCulled = false;
+    this.trailGlowMesh.userData.skipGtao = true;
+    this.group.add(this.trailGlowMesh);
+
     this.shockwaveMat = new THREE.MeshBasicMaterial({
       color: '#facc15',
       side: THREE.DoubleSide,
@@ -280,11 +376,11 @@ export class BallRenderer {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.shockwaveRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 28), this.shockwaveMat);
+    this.shockwaveRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.34, 24), this.shockwaveMat);
     this.shockwaveRing.visible = false;
+    this.shockwaveRing.userData.skipGtao = true;
     this.group.add(this.shockwaveRing);
 
-    // Texturas flotantes 3D de calidad de golpe
     this.qualityTextures = {
       malo: makeQualityPopupTexture('malo'),
       regular: makeQualityPopupTexture('regular'),
@@ -298,13 +394,14 @@ export class BallRenderer {
         transparent: true,
         opacity: 0,
         depthWrite: false,
+        depthTest: false,
       }),
     );
+    this.qualitySprite.renderOrder = 25;
     this.qualitySprite.scale.set(2.4, 0.75, 1);
     this.qualitySprite.visible = false;
     this.group.add(this.qualitySprite);
 
-    // Doble aro verde de predicción de bote en el piso
     this.bounceOuterMat = new THREE.MeshBasicMaterial({
       color: '#d9ff3f',
       transparent: true,
@@ -312,10 +409,11 @@ export class BallRenderer {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.bounceOuter = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 28), this.bounceOuterMat);
+    this.bounceOuter = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 24), this.bounceOuterMat);
     this.bounceOuter.rotation.x = -Math.PI / 2;
     this.bounceOuter.position.y = 0.03;
     this.bounceOuter.visible = false;
+    this.bounceOuter.userData.skipGtao = true;
     this.group.add(this.bounceOuter);
 
     this.bounceInnerMat = new THREE.MeshBasicMaterial({
@@ -325,13 +423,13 @@ export class BallRenderer {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.bounceInner = new THREE.Mesh(new THREE.CircleGeometry(0.11, 20), this.bounceInnerMat);
+    this.bounceInner = new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), this.bounceInnerMat);
     this.bounceInner.rotation.x = -Math.PI / 2;
     this.bounceInner.position.y = 0.032;
     this.bounceInner.visible = false;
+    this.bounceInner.userData.skipGtao = true;
     this.group.add(this.bounceInner);
 
-    // Mira dinámica sobre el frontis
     this.reticleTextures = {
       center_false: makeReticleTexture('center', false),
       center_true: makeReticleTexture('center', true),
@@ -352,9 +450,9 @@ export class BallRenderer {
       }),
     );
     this.reticle.position.set(5, 2.6, 0.08);
+    this.reticle.userData.skipGtao = true;
     this.group.add(this.reticle);
 
-    // Línea de vista previa del rebote "Dos paredes" (pared izquierda -> frontis)
     this.bankPreviewMat = new THREE.LineBasicMaterial({
       color: '#38bdf8',
       transparent: true,
@@ -381,12 +479,12 @@ export class BallRenderer {
     );
     this.bankFrontisDot.position.set(3.0, 2.5, 0.08);
     this.bankFrontisDot.visible = false;
+    this.bankFrontisDot.userData.skipGtao = true;
     this.group.add(this.bankFrontisDot);
 
-    // Marcador luminoso en piso para tutorial interactivo
     this.tutorialMarker = new THREE.Group();
     const tutRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.05, 32),
+      new THREE.RingGeometry(0.85, 1.05, 28),
       new THREE.MeshBasicMaterial({
         color: '#22d3ee',
         side: THREE.DoubleSide,
@@ -397,9 +495,10 @@ export class BallRenderer {
     );
     tutRing.rotation.x = -Math.PI / 2;
     tutRing.position.y = 0.04;
+    tutRing.userData.skipGtao = true;
     this.tutorialMarker.add(tutRing);
     const tutPillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.95, 0.95, 2.2, 24, 1, true),
+      new THREE.CylinderGeometry(0.95, 0.95, 2.2, 20, 1, true),
       new THREE.MeshBasicMaterial({
         color: '#22d3ee',
         transparent: true,
@@ -409,6 +508,7 @@ export class BallRenderer {
       }),
     );
     tutPillar.position.y = 1.1;
+    tutPillar.userData.skipGtao = true;
     this.tutorialMarker.add(tutPillar);
     this.tutorialMarker.visible = false;
     this.group.add(this.tutorialMarker);
@@ -429,14 +529,40 @@ export class BallRenderer {
     playerPos?: { x: number; z: number },
   ): void {
     const lerp = Math.min(1, dt * 36);
-    this.ballMesh.position.lerp(new THREE.Vector3(ball.x, ball.y, ball.z), lerp);
+    this.targetBallPos.set(ball.x, ball.y, ball.z);
+    this.ballMesh.position.lerp(this.targetBallPos, lerp);
     this.ballHalo.position.copy(this.ballMesh.position);
+
+    if (ball.speedKmh > 65) {
+      this.velDir.set(ball.vx, ball.vy, ball.vz);
+      const vLen = this.velDir.length();
+      if (vLen > 0.1) {
+        this.velDir.multiplyScalar(1 / vLen);
+        const stretch = clamp(1 + (ball.speedKmh - 65) * 0.042, 1.1, 4.4);
+        this.velocityStreak.visible = true;
+        this.velocityStreak.position
+          .copy(this.ballMesh.position)
+          .addScaledVector(this.velDir, -BALL_RADIUS * stretch * 0.55);
+        this.velocityStreak.quaternion.setFromUnitVectors(this.upAxis, this.velDir);
+        this.velocityStreak.scale.set(0.88, stretch, 0.88);
+        this.velocityStreakMat.color.set(
+          ball.lastShotQuality === 'remate'
+            ? '#ff9233'
+            : ball.lastShotQuality === 'perfecto'
+              ? '#67e8f9'
+              : '#d9ff3f',
+        );
+        this.velocityStreakMat.opacity = clamp((ball.speedKmh - 65) / 95, 0.08, 0.42);
+      }
+    } else {
+      this.velocityStreak.visible = false;
+      this.velocityStreakMat.opacity = 0;
+    }
 
     this.shadowMesh.position.set(this.ballMesh.position.x, 0.02, this.ballMesh.position.z);
     const hFactor = clamp(1 - ball.y / 11, 0.35, 1.1);
     this.shadowMesh.scale.set(hFactor, hFactor, 1);
 
-    // Detectar nuevo golpe para disparar onda expansiva y rótulo 3D
     if (ball.lastShotId !== this.lastSeenShotId) {
       this.lastSeenShotId = ball.lastShotId;
       if (ball.lastShotId > 0) {
@@ -469,7 +595,6 @@ export class BallRenderer {
       }
     }
 
-    // Animar onda expansiva
     if (this.shockwaveTimer > 0) {
       this.shockwaveTimer = Math.max(0, this.shockwaveTimer - dt);
       const p = 1 - this.shockwaveTimer / this.shockwaveDuration;
@@ -479,26 +604,29 @@ export class BallRenderer {
       if (this.shockwaveTimer <= 0) this.shockwaveRing.visible = false;
     }
 
-    // Animar etiqueta 3D de calidad
     if (this.qualityTimer > 0) {
       this.qualityTimer = Math.max(0, this.qualityTimer - dt);
       const p = 1 - this.qualityTimer / this.qualityDuration;
       this.qualitySprite.position.y += dt * 1.15;
       const sMat = this.qualitySprite.material as THREE.SpriteMaterial;
       sMat.opacity = p < 0.18 ? p / 0.18 : 1 - (p - 0.18) / 0.82;
-      const popScale = p < 0.15 ? 0.75 + (p / 0.15) * 0.4 : 1.15;
+      const popScale =
+        (p < 0.15 ? 0.75 + (p / 0.15) * 0.4 : 1.15) *
+        (ball.lastShotQuality === 'remate' ? 1.24 : 1.0);
       this.qualitySprite.scale.set(2.3 * popScale, 0.72 * popScale, 1);
       if (this.qualityTimer <= 0) this.qualitySprite.visible = false;
     }
 
-    // Estela multicapa basada en la calidad real del golpe (Nintendo Sports)
     const quality: ShotQuality = ball.lastShotQuality ?? 'bueno';
     const qStyle = QUALITY_TRAIL_STYLE[quality];
     const hasSlice = ball.spinY < -2 || effectActive;
+    const ringSize = this.trailRing.length;
 
     if (ball.speedKmh > 18) {
-      this.trailHistory.unshift(this.ballMesh.position.clone());
-      if (this.trailHistory.length > TRAIL_COUNT) this.trailHistory.pop();
+      this.trailHead = (this.trailHead + ringSize - 1) % ringSize;
+      this.trailRing[this.trailHead].copy(this.ballMesh.position);
+      if (this.trailLen < ringSize) this.trailLen += 1;
+
       this.ballHaloMat.opacity = qStyle.haloOpacity;
       this.ballHaloMat.color.set(hasSlice && quality !== 'remate' ? '#67e8f9' : qStyle.outer);
       const haloPulse = 0.95 + Math.sin(performance.now() * 0.025) * 0.15;
@@ -506,46 +634,66 @@ export class BallRenderer {
       this.ballMat.emissive.set(quality === 'remate' ? '#ff6a00' : quality === 'perfecto' ? '#0ea5e9' : '#93c800');
       this.ballMat.emissiveIntensity = quality === 'remate' ? 0.95 : quality === 'perfecto' ? 0.75 : 0.55;
     } else {
-      this.trailHistory.length = 0;
+      this.trailLen = 0;
       this.ballHaloMat.opacity = 0;
       this.ballMat.emissive.set('#93c800');
       this.ballMat.emissiveIntensity = 0.5;
     }
 
-    const coreColor = hasSlice && quality === 'bueno' ? '#67e8f9' : qStyle.core;
-    const outerColor = hasSlice && quality === 'bueno' ? '#06b6d4' : qStyle.outer;
+    const activeTrailNodes = Math.min(Math.max(0, this.trailLen - 1), qStyle.nodes);
+    const showGlowLayer =
+      activeTrailNodes > 0 && (quality === 'remate' || quality === 'perfecto' || quality === 'bueno');
 
-    for (let i = 0; i < TRAIL_COUNT; i++) {
-      const m = this.trailMeshes[i];
-      const gm = this.trailGlowMeshes[i];
-      const pt = this.trailHistory[i + 1];
-      if (pt && i < qStyle.nodes) {
+    if (activeTrailNodes > 0) {
+      this.tmpCoreCol.set(hasSlice && quality === 'bueno' ? '#67e8f9' : qStyle.core);
+      this.tmpOuterCol.set(hasSlice && quality === 'bueno' ? '#06b6d4' : qStyle.outer);
+
+      for (let i = 0; i < activeTrailNodes; i++) {
+        const pt = this.trailRing[(this.trailHead + i + 1) % ringSize];
         const t = 1 - i / qStyle.nodes;
         const s = Math.max(0.18, t * qStyle.baseScale);
-        m.visible = true;
-        m.position.copy(pt);
-        m.scale.setScalar(s);
-        const mat = m.material as THREE.MeshBasicMaterial;
-        mat.color.set(i % 2 === 0 ? coreColor : outerColor);
-        mat.opacity = t * qStyle.opacity;
 
-        if (quality === 'remate' || quality === 'perfecto' || quality === 'bueno') {
-          gm.visible = true;
-          gm.position.copy(pt);
-          gm.scale.setScalar(s * 1.15);
-          const gMat = gm.material as THREE.MeshBasicMaterial;
-          gMat.color.set(outerColor);
-          gMat.opacity = t * qStyle.opacity * 0.42;
-        } else {
-          gm.visible = false;
+        this.trailDummy.position.copy(pt);
+        this.trailDummy.scale.setScalar(s);
+        this.trailDummy.updateMatrix();
+        this.trailCoreMesh.setMatrixAt(i, this.trailDummy.matrix);
+
+        const col = i % 2 === 0 ? this.tmpCoreCol : this.tmpOuterCol;
+        const i3 = i * 3;
+        this.trailCoreColors[i3] = col.r;
+        this.trailCoreColors[i3 + 1] = col.g;
+        this.trailCoreColors[i3 + 2] = col.b;
+        this.trailCoreAlphas[i] = t * qStyle.opacity;
+
+        if (showGlowLayer) {
+          this.trailDummy.scale.setScalar(s * 1.15);
+          this.trailDummy.updateMatrix();
+          this.trailGlowMesh.setMatrixAt(i, this.trailDummy.matrix);
+          this.trailGlowColors[i3] = this.tmpOuterCol.r;
+          this.trailGlowColors[i3 + 1] = this.tmpOuterCol.g;
+          this.trailGlowColors[i3 + 2] = this.tmpOuterCol.b;
+          this.trailGlowAlphas[i] = t * qStyle.opacity * 0.42;
         }
-      } else {
-        m.visible = false;
-        gm.visible = false;
       }
+
+      this.trailCoreMesh.count = activeTrailNodes;
+      this.trailCoreMesh.instanceMatrix.needsUpdate = true;
+      this.trailCoreColorAttr.needsUpdate = true;
+      this.trailCoreAlphaAttr.needsUpdate = true;
+
+      if (showGlowLayer) {
+        this.trailGlowMesh.count = activeTrailNodes;
+        this.trailGlowMesh.instanceMatrix.needsUpdate = true;
+        this.trailGlowColorAttr.needsUpdate = true;
+        this.trailGlowAlphaAttr.needsUpdate = true;
+      } else {
+        this.trailGlowMesh.count = 0;
+      }
+    } else {
+      this.trailCoreMesh.count = 0;
+      this.trailGlowMesh.count = 0;
     }
 
-    // Doble aro de predicción de bote en el suelo
     if (prediction) {
       this.bounceOuter.visible = true;
       this.bounceInner.visible = true;
@@ -567,7 +715,6 @@ export class BallRenderer {
       this.bounceInner.visible = false;
     }
 
-    // Mira dinámica en el frontis o sobre la pared izquierda ("Dos paredes")
     this.reticle.visible = showReticle;
     if (showReticle) {
       const targetPt = aimToFrontisPoint(aimX, aimY);
@@ -581,7 +728,6 @@ export class BallRenderer {
         this.reticle.position.y += (wallY - this.reticle.position.y) * reticleLerp;
         this.reticle.position.z += (wallZ - this.reticle.position.z) * reticleLerp;
 
-        // Mostrar proyección del rebote pared izquierda -> frontis
         if (playerPos) {
           const projX = estimateLeftWallBankFrontisX(playerPos.x, playerPos.z, wallZ);
           const isValidAngle = projX <= COURT_WIDTH - 0.15;
@@ -639,6 +785,17 @@ export class BallRenderer {
     }
   }
 
+  public resetTrail(): void {
+    this.trailLen = 0;
+    this.trailCoreMesh.count = 0;
+    this.trailGlowMesh.count = 0;
+    this.lastSeenShotId = 0;
+    this.shockwaveTimer = 0;
+    this.shockwaveRing.visible = false;
+    this.qualityTimer = 0;
+    this.qualitySprite.visible = false;
+  }
+
   public setTutorialTarget(pos: { x: number; z: number } | null): void {
     if (!pos) {
       this.tutorialMarker.visible = false;
@@ -648,5 +805,22 @@ export class BallRenderer {
     this.tutorialMarker.position.set(pos.x, 0, pos.z);
     const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.1;
     this.tutorialMarker.scale.set(pulse, 1, pulse);
+  }
+
+  public setSunDirection(sunDir: THREE.Vector3): void {
+    updateSubsurfaceScattering(this.ballMat, { sunDir });
+  }
+
+  public dispose(): void {
+    for (const tex of Object.values(this.reticleTextures)) tex.dispose();
+    for (const tex of Object.values(this.qualityTextures)) tex.dispose();
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Sprite || obj instanceof THREE.Line) {
+        obj.geometry?.dispose?.();
+        const mat = obj.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      }
+    });
   }
 }

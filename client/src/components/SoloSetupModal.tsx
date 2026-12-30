@@ -1,18 +1,52 @@
-import type { BotDifficulty, GameMode, MatchConfig, MatchFormat, RuleSet } from '@frontenis/shared';
-import { Bot, Play, Users, X } from 'lucide-react';
+import {
+  getCharacterDef,
+  getRacketDef,
+  type BotDifficulty,
+  type GameMode,
+  type MatchConfig,
+  type MatchFormat,
+  type PlayerProfile,
+  type RuleSet,
+} from '@frontenis/shared';
+import { Award, Bot, ChevronRight, Moon, Play, Sparkles, Sun, Sunset, Target, User, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { soundEngine } from '../lib/soundEngine';
+import type { CourtTheme, LightingPreset } from '../lib/storage';
+import { CourtThemePicker } from './CourtThemePicker';
+import type { LoadoutTab } from './LoadoutScreen';
 
 interface SoloSetupModalProps {
+  profile: PlayerProfile;
+  lightingPreset: LightingPreset;
+  onChangeLighting: (preset: LightingPreset) => void;
+  courtTheme: CourtTheme;
+  onChangeCourtTheme: (theme: CourtTheme) => void;
+  onOpenLoadout: (tab?: LoadoutTab) => void;
   onStart: (config: MatchConfig) => void;
   onClose: () => void;
 }
 
-export function SoloSetupModal({ onStart, onClose }: SoloSetupModalProps) {
+export function SoloSetupModal({
+  profile,
+  lightingPreset,
+  onChangeLighting,
+  courtTheme,
+  onChangeCourtTheme,
+  onOpenLoadout,
+  onStart,
+  onClose,
+}: SoloSetupModalProps) {
+  const activeChar = getCharacterDef(profile.characterId);
+  const activeRacket = getRacketDef(profile.racketId);
   const [mode, setMode] = useState<GameMode>('1v1');
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medio');
   const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
   const [format, setFormat] = useState<MatchFormat>('quick7');
+
+  const pick = <T,>(setter: (v: T) => void, val: T) => () => {
+    soundEngine.playUiClick();
+    setter(val);
+  };
 
   const handleStart = () => {
     soundEngine.playUiClick();
@@ -20,142 +54,275 @@ export function SoloSetupModal({ onStart, onClose }: SoloSetupModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-lg rounded-2xl hud-glass p-6 shadow-hud animate-pop-in">
-        <div className="flex items-center justify-between mb-5">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl hud-glass p-5 shadow-hud animate-pop-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-limefront/20 text-limefront">
+            <div className="w-9 h-9 rounded-xl bg-limefront/20 text-limefront flex items-center justify-center">
               <Bot className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="font-display text-xl font-bold text-white">Jugar vs COM</h2>
-              <p className="text-xs text-slate-300">Solos (1v1) o Dúos (2v2 con compañero COM)</p>
-            </div>
+            <h2 className="font-display text-lg font-bold text-white uppercase tracking-tight">
+              VS COM
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-300 hover:bg-white/10 transition"
+            className="w-8 h-8 rounded-lg text-slate-300 hover:bg-white/10 flex items-center justify-center transition"
+            aria-label="Cerrar"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="space-y-4">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Modalidad
+          {/* Resumen rápido de Personaje + Raqueta con acceso directo a Equipamiento */}
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onOpenLoadout('character');
+            }}
+            className="w-full px-3 py-2 rounded-xl bg-slate-900/75 hover:bg-slate-900 border border-white/10 hover:border-limefront/50 flex items-center justify-between gap-2 text-left transition"
+          >
+            <div className="flex items-center gap-2 min-w-0 text-xs font-bold text-white">
+              <Sparkles className="w-3.5 h-3.5 text-limefront shrink-0" />
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeChar.accentColor }}
+              />
+              <span className="truncate">{activeChar.name}</span>
+              <span className="text-slate-500">·</span>
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeRacket.visual.accentCss }}
+              />
+              <span className="truncate">{activeRacket.name}</span>
+            </div>
+            <span className="text-[10px] font-bold uppercase text-limefront flex items-center gap-0.5 shrink-0">
+              Cambiar
+              <ChevronRight className="w-3.5 h-3.5" />
             </span>
-            <div className="grid grid-cols-2 gap-2.5 mt-2">
+          </button>
+
+          {/* Modo */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Modo
+            </span>
+            <div className="grid grid-cols-2 gap-2 mt-1.5">
               <button
                 type="button"
-                onClick={() => setMode('1v1')}
-                className={`p-3 rounded-xl border text-left transition flex items-center gap-2.5 ${
+                onClick={pick(setMode, '1v1')}
+                className={`py-3 px-3 rounded-xl border flex items-center justify-center gap-2 transition ${
                   mode === '1v1'
                     ? 'border-limefront bg-limefront/15 text-white'
                     : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                 }`}
               >
-                <Bot className="w-4 h-4 shrink-0" />
-                <div>
-                  <div className="font-bold text-sm">1 vs 1</div>
-                  <div className="text-[11px] opacity-80">Solos contra COM</div>
-                </div>
+                <User className="w-4 h-4 text-limefront" />
+                <span className="font-display font-bold text-base">1 vs 1</span>
               </button>
               <button
                 type="button"
-                onClick={() => setMode('2v2')}
-                className={`p-3 rounded-xl border text-left transition flex items-center gap-2.5 ${
+                onClick={pick(setMode, '2v2')}
+                className={`py-3 px-3 rounded-xl border flex items-center justify-center gap-2 transition ${
                   mode === '2v2'
                     ? 'border-limefront bg-limefront/15 text-white'
                     : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                 }`}
               >
-                <Users className="w-4 h-4 shrink-0" />
-                <div>
-                  <div className="font-bold text-sm">2 vs 2</div>
-                  <div className="text-[11px] opacity-80">Dúos con compañero COM</div>
-                </div>
+                <Users className="w-4 h-4 text-limefront" />
+                <span className="font-display font-bold text-base">2 vs 2</span>
               </button>
             </div>
           </div>
 
+          {/* Dificultad con barras visuales */}
           <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Dificultad del COM
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Nivel IA
             </span>
-            <div className="grid grid-cols-3 gap-2 mt-2">
-              {([
-                { id: 'facil', label: 'Fácil' },
-                { id: 'medio', label: 'Medio' },
-                { id: 'dificil', label: 'Difícil' },
-              ] as const).map((d) => (
+            <div className="grid grid-cols-3 gap-2 mt-1.5">
+              {(
+                [
+                  { id: 'facil', label: 'Fácil', bars: 1 },
+                  { id: 'medio', label: 'Medio', bars: 2 },
+                  { id: 'dificil', label: 'Difícil', bars: 3 },
+                ] as const
+              ).map((d) => (
                 <button
                   key={d.id}
                   type="button"
-                  onClick={() => setBotDifficulty(d.id)}
-                  className={`py-2.5 rounded-xl border font-semibold text-sm transition ${
+                  onClick={pick(setBotDifficulty, d.id)}
+                  className={`py-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition ${
                     botDifficulty === d.id
                       ? 'border-cyan-400 bg-cyan-500/20 text-white'
                       : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                   }`}
                 >
-                  {d.label}
+                  <div className="flex items-end gap-1 h-3.5">
+                    {[1, 2, 3].map((lvl) => (
+                      <span
+                        key={lvl}
+                        className={`w-1.5 rounded-sm transition ${
+                          lvl === 1 ? 'h-1.5' : lvl === 2 ? 'h-2.5' : 'h-3.5'
+                        } ${
+                          lvl <= d.bars
+                            ? botDifficulty === d.id
+                              ? 'bg-cyan-300'
+                              : 'bg-slate-400'
+                            : 'bg-white/10'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="text-xs font-bold">{d.label}</span>
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Regla de saque
-              </span>
-              <div className="flex flex-col gap-1.5 mt-2">
-                {([
-                  { id: 'olimpico', label: 'Olímpico (C5 · con pasa)' },
-                  { id: 'preolimpico', label: 'Preolímpico (C3 · sin pasa)' },
-                ] as const).map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setRuleSet(r.id)}
-                    className={`py-2 px-3 rounded-xl border text-left text-xs font-medium transition ${
-                      ruleSet === r.id
-                        ? 'border-limefront bg-limefront/15 text-white'
-                        : 'border-white/10 bg-slate-900/60 text-slate-300'
-                    }`}
-                  >
-                    {r.label}
-                  </button>
-                ))}
-              </div>
+          {/* Regla */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Saque
+            </span>
+            <div className="grid grid-cols-2 gap-2 mt-1.5">
+              <button
+                type="button"
+                onClick={pick(setRuleSet, 'olimpico')}
+                title="Saque desde Cuadro 5 con pasa"
+                className={`py-2.5 px-3 rounded-xl border flex items-center justify-between transition ${
+                  ruleSet === 'olimpico'
+                    ? 'border-limefront bg-limefront/15 text-white'
+                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  <Award className="w-3.5 h-3.5 text-limefront" />
+                  Olímpico
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px] font-bold">
+                  C5
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={pick(setRuleSet, 'preolimpico')}
+                title="Saque desde Cuadro 3 sin pasa"
+                className={`py-2.5 px-3 rounded-xl border flex items-center justify-between transition ${
+                  ruleSet === 'preolimpico'
+                    ? 'border-limefront bg-limefront/15 text-white'
+                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  <Target className="w-3.5 h-3.5 text-cyan-300" />
+                  Preolímpico
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px] font-bold">
+                  C3
+                </span>
+              </button>
             </div>
+          </div>
 
-            <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Duración
-              </span>
-              <div className="flex flex-col gap-1.5 mt-2">
-                {([
-                  { id: 'quick7', label: 'Rápido (1 set a 7)' },
-                  { id: 'set15', label: 'Estándar (1 set a 15)' },
-                  { id: 'official_bo3', label: 'Oficial FIPV (15/15/10)' },
-                ] as const).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setFormat(f.id)}
-                    className={`py-2 px-3 rounded-xl border text-left text-xs font-medium transition ${
-                      format === f.id
-                        ? 'border-limefront bg-limefront/15 text-white'
-                        : 'border-white/10 bg-slate-900/60 text-slate-300'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
+          {/* Cancha temática */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Cancha
+            </span>
+            <CourtThemePicker
+              value={courtTheme}
+              onChange={(t) => {
+                soundEngine.playUiClick();
+                onChangeCourtTheme(t);
+              }}
+            />
+          </div>
+
+          {/* Momento del día */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Momento del día
+            </span>
+            <div className="grid grid-cols-3 gap-2 mt-1.5">
+              {(
+                [
+                  {
+                    id: 'morning',
+                    label: 'Mañana',
+                    icon: Sun,
+                    activeClass: 'border-sky-300 bg-sky-400/20 text-white',
+                    iconClass: 'text-sky-300',
+                  },
+                  {
+                    id: 'golden',
+                    label: 'Tarde',
+                    icon: Sunset,
+                    activeClass: 'border-amber-300 bg-amber-400/20 text-white',
+                    iconClass: 'text-amber-300',
+                  },
+                  {
+                    id: 'night',
+                    label: 'Noche',
+                    icon: Moon,
+                    activeClass: 'border-indigo-300 bg-indigo-500/25 text-white',
+                    iconClass: 'text-indigo-300',
+                  },
+                ] as const
+              ).map(({ id, label, icon: Icon, activeClass, iconClass }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={pick(onChangeLighting, id)}
+                  className={`py-2 px-2 rounded-xl border flex items-center justify-center gap-1.5 transition ${
+                    lightingPreset === id
+                      ? activeClass
+                      : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <Icon className={`w-3.5 h-3.5 ${iconClass}`} />
+                  <span className="text-xs font-bold">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sets */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Formato
+            </span>
+            <div className="grid grid-cols-3 gap-2 mt-1.5">
+              {(
+                [
+                  { id: 'quick7', big: '7', sub: '1 set' },
+                  { id: 'set15', big: '15', sub: '1 set' },
+                  { id: 'official_bo3', big: 'BO3', sub: '15·15·10' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={pick(setFormat, f.id)}
+                  className={`py-2.5 rounded-xl border text-center transition ${
+                    format === f.id
+                      ? 'border-amber-300 bg-amber-400/15 text-white'
+                      : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  <div className="font-display font-extrabold text-base leading-none">{f.big}</div>
+                  <div className="text-[10px] text-slate-400 mt-1">{f.sub}</div>
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -163,10 +330,10 @@ export function SoloSetupModal({ onStart, onClose }: SoloSetupModalProps) {
         <button
           type="button"
           onClick={handleStart}
-          className="mt-6 w-full py-3.5 rounded-xl bg-limefront text-slate-950 font-display font-bold text-sm flex items-center justify-center gap-2 hover:brightness-110 transition"
+          className="mt-5 w-full py-3 rounded-xl bg-limefront text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide flex items-center justify-center gap-2 hover:brightness-110 transition"
         >
           <Play className="w-4 h-4 fill-current" />
-          Iniciar partido
+          Jugar
         </button>
       </div>
     </div>

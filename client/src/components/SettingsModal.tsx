@@ -1,16 +1,73 @@
-import { Eye, Gamepad2, Keyboard, Mouse, Music, Video, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Compass,
+  Eye,
+  Gamepad2,
+  HelpCircle,
+  Keyboard,
+  ListMusic,
+  Lock,
+  Monitor,
+  Moon,
+  Mouse,
+  Move,
+  Music,
+  Play,
+  Sparkles,
+  Sun,
+  Sunset,
+  Vibrate,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
+  Zap,
+} from 'lucide-react';
+import { useState } from 'react';
 import { gamepadManager, type GamepadInfo } from '../game/GamepadManager';
-import type { GameSettings } from '../lib/storage';
 import { soundEngine } from '../lib/soundEngine';
+import type { GameSettings } from '../lib/storage';
+import { CourtThemePicker } from './CourtThemePicker';
+import { ActionGlyph, KeyCap, ToggleSwitch, type GlyphAction } from './InputGlyph';
 
 interface SettingsModalProps {
   settings: GameSettings;
   gamepadInfo: GamepadInfo;
+  matchActive?: boolean;
   onChange: (next: GameSettings) => void;
+  onOpenSoundtrack?: () => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: SettingsModalProps) {
+type SettingsTab = 'controls' | 'video' | 'audio';
+
+const PREVIEW_BINDINGS: Array<{
+  action: GlyphAction;
+  label: string;
+  icon: typeof Move;
+  tone: string;
+}> = [
+  { action: 'move', label: 'Mover', icon: Move, tone: 'text-white' },
+  { action: 'sprint', label: 'Sprint', icon: Zap, tone: 'text-cyan-300' },
+  { action: 'backhand', label: 'Revés', icon: ArrowDownLeft, tone: 'text-cyan-300' },
+  { action: 'forehand', label: 'Derecha', icon: ArrowUpRight, tone: 'text-limefront' },
+  { action: 'lob', label: 'Globo', icon: ArrowUpRight, tone: 'text-amber-300' },
+  { action: 'effect', label: 'Efecto +', icon: Sparkles, tone: 'text-cyan-300' },
+  { action: 'camera', label: 'Cámara', icon: Compass, tone: 'text-slate-300' },
+  { action: 'toggleCam', label: '1P / 3P', icon: Eye, tone: 'text-slate-300' },
+];
+
+export function SettingsModal({
+  settings,
+  gamepadInfo,
+  matchActive = false,
+  onChange,
+  onOpenSoundtrack,
+  onClose,
+}: SettingsModalProps) {
+  const [tab, setTab] = useState<SettingsTab>('controls');
+
   const update = (patch: Partial<GameSettings>) => {
     soundEngine.unlock();
     soundEngine.playUiClick();
@@ -19,328 +76,503 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
 
   const handleTestSfx = () => {
     soundEngine.unlock();
-    soundEngine.play({ kind: 'hit_rasante', intensity: 0.9 });
-    window.setTimeout(() => soundEngine.play({ kind: 'wall_frontis', intensity: 0.85 }), 160);
+    // Demostración breve: toque suave -> golpe fuerte -> impacto con eco en frontis
+    soundEngine.play({
+      kind: 'hit_weak',
+      intensity: 0.2,
+      power: 0.16,
+      shotType: 'rasante',
+      x: 4.5,
+      y: 1.0,
+      z: 16,
+    });
+    window.setTimeout(() => {
+      soundEngine.play({
+        kind: 'jump_smash',
+        intensity: 0.96,
+        power: 1.0,
+        shotType: 'rasante',
+        quality: 'remate',
+        swingSide: 'forehand',
+        x: 5.5,
+        y: 2.3,
+        z: 17,
+      });
+    }, 360);
+    window.setTimeout(() => {
+      soundEngine.play({
+        kind: 'wall_frontis',
+        intensity: 0.92,
+        speedKmh: 175,
+        x: 4.0,
+        y: 2.2,
+        z: 0,
+      });
+    }, 580);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md max-h-[92vh] overflow-y-auto rounded-2xl hud-glass p-6 shadow-hud animate-pop-in">
-        <div className="flex items-center justify-between mb-5">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white">Controles y Audio</h2>
-            <p className="text-xs text-slate-300">Cambia el esquema o mezcla música y efectos</p>
-          </div>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl hud-glass p-5 shadow-hud animate-pop-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Cabecera */}
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display text-lg font-bold text-white uppercase tracking-tight">
+            Ajustes
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-300 hover:bg-white/10 transition"
+            className="w-8 h-8 rounded-lg text-slate-300 hover:bg-white/10 flex items-center justify-center transition"
+            aria-label="Cerrar"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="space-y-4">
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Esquema de controles para PC
-            </span>
-            <div className="grid grid-cols-1 gap-2.5 mt-2">
-              <button
-                type="button"
-                onClick={() => update({ controlScheme: 'mouse-keyboard' })}
-                className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
-                  settings.controlScheme === 'mouse-keyboard'
-                    ? 'border-limefront bg-limefront/15 text-white'
-                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Mouse className="w-5 h-5 shrink-0 mt-0.5 text-limefront" />
-                <div>
-                  <div className="font-bold text-sm">Teclado + Mouse</div>
-                  <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Shift (Correr con estamina) · Espacio (Efecto +) · Mouse apunta Frontis o Pared Izq · Mantén Clic Izq (Revés) o Clic Der (Derecha) para enfocar y cargar fuerza · Q/E/F/R/C + Rueda cámara 360°
-                  </div>
-                </div>
-              </button>
+        {/* Pestañas icónicas */}
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-950/75 border border-white/10 mb-4">
+          {(
+            [
+              { id: 'controls', label: 'Controles', icon: Gamepad2 },
+              { id: 'video', label: 'Video', icon: Monitor },
+              { id: 'audio', label: 'Audio', icon: Volume2 },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setTab(id);
+              }}
+              className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                tab === id
+                  ? 'bg-limefront text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
 
-              <button
-                type="button"
-                onClick={() => update({ controlScheme: 'keyboard-only' })}
-                className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
-                  settings.controlScheme === 'keyboard-only'
-                    ? 'border-limefront bg-limefront/15 text-white'
-                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Keyboard className="w-5 h-5 shrink-0 mt-0.5 text-cyan-300" />
-                <div>
-                  <div className="font-bold text-sm">Solo Teclado (estilo arcade)</div>
-                  <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Shift (Correr con estamina) · J / 1 / Z (Revés) · K / 2 / X (Derecha) · U / 3 (Globo) · Espacio / L (Efecto +) · Mantén para cargar fuerza
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => update({ controlScheme: 'gamepad' })}
-                className={`p-3.5 rounded-xl border text-left transition flex items-start gap-3 ${
-                  settings.controlScheme === 'gamepad'
-                    ? 'border-limefront bg-limefront/15 text-white'
-                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Gamepad2 className="w-5 h-5 shrink-0 mt-0.5 text-emerald-300" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm">Mando / Gamepad (Xbox · PlayStation · PC)</span>
-                  </div>
-                  <div className="text-xs text-slate-300 mt-0.5">
-                    Stick Izq/D-Pad moverte · LB/L1 (Correr con estamina) · RB/R1 (Efecto +) · Stick Der mira/360° · Mantén LT/L2 (Revés) o RT/R2 (Derecha) para enfocar y cargar fuerza · B/Y (Globo) · L3 (Atrás) · R3 (Centrar)
-                  </div>
-                  <div
-                    className={`inline-flex items-center gap-1.5 mt-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      gamepadInfo.connected
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
-                        : 'bg-white/5 text-slate-400 border border-white/10'
+        {/* Contenido de pestaña */}
+        <div className="overflow-y-auto space-y-4 pr-0.5">
+          {tab === 'controls' && (
+            <>
+              {/* Selector de dispositivo (3 tarjetas compactas) */}
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'mouse-keyboard', label: 'Mouse', icon: Mouse, accent: 'text-limefront' },
+                    { id: 'keyboard-only', label: 'Teclado', icon: Keyboard, accent: 'text-cyan-300' },
+                    { id: 'gamepad', label: 'Mando', icon: Gamepad2, accent: 'text-emerald-300' },
+                  ] as const
+                ).map(({ id, label, icon: Icon, accent }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => update({ controlScheme: id })}
+                    className={`relative py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                      settings.controlScheme === id
+                        ? 'border-limefront bg-limefront/15 text-white'
+                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                     }`}
                   >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        gamepadInfo.connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-                      }`}
-                    />
-                    {gamepadInfo.connected
-                      ? `Conectado: ${gamepadInfo.name ?? 'Mando estándar'}`
-                      : 'Conecta un mando y pulsa un botón'}
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {settings.controlScheme === 'gamepad' && (
-            <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3.5 space-y-3">
-              <div>
-                <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                  <span className="font-semibold uppercase tracking-wider">Zona muerta del stick</span>
-                  <span className="font-mono text-white">{Math.round(settings.gamepadDeadzone * 100)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={0.4}
-                  step={0.01}
-                  value={settings.gamepadDeadzone}
-                  onChange={(e) =>
-                    onChange({ ...settings, gamepadDeadzone: Number(e.target.value) })
-                  }
-                  className="w-full accent-[#d9ff3f]"
-                />
+                    <Icon className={`w-5 h-5 ${accent}`} />
+                    <span className="text-xs font-bold">{label}</span>
+                    {id === 'gamepad' && (
+                      <span
+                        className={`absolute top-2 right-2 w-2 h-2 rounded-full ${
+                          gamepadInfo.connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'
+                        }`}
+                        title={gamepadInfo.connected ? gamepadInfo.name ?? 'Conectado' : 'Desconectado'}
+                      />
+                    )}
+                  </button>
+                ))}
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                <span className="text-xs font-semibold text-white">Vibración del mando</span>
-                <div className="flex items-center gap-2">
-                  {gamepadInfo.connected && (
-                    <button
-                      type="button"
-                      onClick={() => gamepadManager.rumble(0.7, 160, true)}
-                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-slate-200 transition"
-                    >
-                      Probar vibración
-                    </button>
-                  )}
+              {/* Mapa visual de glifos (sin párrafos) */}
+              <div className="grid grid-cols-2 gap-1.5">
+                {PREVIEW_BINDINGS.map(({ action, label, icon: Icon, tone }) => (
+                  <div
+                    key={action}
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/70 border border-white/10"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${tone}`} />
+                      <span className="text-[11px] font-semibold text-slate-200 truncate">
+                        {label}
+                      </span>
+                    </div>
+                    <ActionGlyph action={action} scheme={settings.controlScheme} size="xs" compact />
+                  </div>
+                ))}
+              </div>
+
+              {/* Ajustes específicos por dispositivo */}
+              {settings.controlScheme === 'mouse-keyboard' && (
+                <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3">
+                  <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                    <span className="font-semibold">Sensibilidad</span>
+                    <span className="font-mono font-bold text-white">
+                      {settings.mouseSensitivity.toFixed(1)}×
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.6}
+                    step={0.1}
+                    value={settings.mouseSensitivity}
+                    onChange={(e) =>
+                      onChange({ ...settings, mouseSensitivity: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#d9ff3f]"
+                  />
+                </div>
+              )}
+
+              {settings.controlScheme === 'gamepad' && (
+                <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3 space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                      <span className="font-semibold">Zona muerta</span>
+                      <span className="font-mono font-bold text-white">
+                        {Math.round(settings.gamepadDeadzone * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.4}
+                      step={0.01}
+                      value={settings.gamepadDeadzone}
+                      onChange={(e) =>
+                        onChange({ ...settings, gamepadDeadzone: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#d9ff3f]"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                    <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <Vibrate className="w-4 h-4 text-emerald-300" />
+                      Vibración
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {gamepadInfo.connected && (
+                        <button
+                          type="button"
+                          onClick={() => gamepadManager.rumble(0.7, 160, true)}
+                          className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition"
+                          title="Probar vibración"
+                          aria-label="Probar vibración"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                        </button>
+                      )}
+                      <ToggleSwitch
+                        checked={settings.gamepadVibration}
+                        onChange={(v) => update({ gamepadVibration: v })}
+                        ariaLabel="Vibración"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Toggle de pista rápida [H] */}
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-900/60 border border-white/10">
+                <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <HelpCircle className="w-4 h-4 text-cyan-300" />
+                  Atajo controles
+                  <KeyCap label="H" size="xs" />
+                </span>
+                <ToggleSwitch
+                  checked={settings.showControlsHint}
+                  onChange={(v) => update({ showControlsHint: v })}
+                  accent="cyan"
+                  ariaLabel="Mostrar atajo de controles"
+                />
+              </div>
+            </>
+          )}
+
+          {tab === 'video' && (
+            <>
+              {/* Cámara */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Cámara
+                  </span>
+                  <KeyCap label="V" size="xs" />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => update({ gamepadVibration: !settings.gamepadVibration })}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                      settings.gamepadVibration
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-slate-700 text-slate-300'
+                    onClick={() => update({ cameraMode: 'third-person' })}
+                    className={`py-3.5 px-3 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                      settings.cameraMode === 'third-person'
+                        ? 'border-limefront bg-limefront/15 text-white'
+                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                     }`}
                   >
-                    {settings.gamepadVibration ? 'Activa' : 'Apagada'}
+                    <Video className="w-5 h-5 text-limefront" />
+                    <span className="font-display font-bold text-sm">3.ª Persona</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => update({ cameraMode: 'first-person' })}
+                    className={`py-3.5 px-3 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                      settings.cameraMode === 'first-person'
+                        ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                    }`}
+                  >
+                    <Eye className="w-5 h-5 text-cyan-300" />
+                    <span className="font-display font-bold text-sm">1.ª Persona</span>
                   </button>
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* Vista de cámara */}
-          <div>
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Vista de cámara (tecla V en partido)
-            </span>
-            <div className="grid grid-cols-2 gap-2.5 mt-2">
-              <button
-                type="button"
-                onClick={() => update({ cameraMode: 'third-person' })}
-                className={`p-3 rounded-xl border text-left transition flex items-start gap-2.5 ${
-                  settings.cameraMode === 'third-person'
-                    ? 'border-limefront bg-limefront/15 text-white'
-                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Video className="w-4 h-4 shrink-0 mt-0.5 text-limefront" />
-                <div>
-                  <div className="font-bold text-xs">Tercera persona (3P)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">Órbita libre 360° (Q/E/F/Rueda)</div>
+              {/* Cancha temática */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Cancha
+                  </span>
+                  {matchActive && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300/90">
+                      <Lock className="w-3 h-3" />
+                      Bloqueado en partida
+                    </span>
+                  )}
                 </div>
-              </button>
+                <CourtThemePicker
+                  value={settings.courtTheme}
+                  disabled={matchActive}
+                  onChange={(courtTheme) => {
+                    if (!matchActive) update({ courtTheme });
+                  }}
+                />
+              </div>
 
-              <button
-                type="button"
-                onClick={() => update({ cameraMode: 'first-person' })}
-                className={`p-3 rounded-xl border text-left transition flex items-start gap-2.5 ${
-                  settings.cameraMode === 'first-person'
-                    ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                    : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                }`}
-              >
-                <Eye className="w-4 h-4 shrink-0 mt-0.5 text-cyan-300" />
-                <div>
-                  <div className="font-bold text-xs">Primera persona (1P)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">Ojos 1.53 m · Libre 360° (F/Q/E/R/C)</div>
+              {/* Momento del día */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Momento del día
+                  </span>
+                  {matchActive && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300/90">
+                      <Lock className="w-3 h-3" />
+                      Bloqueado en partida
+                    </span>
+                  )}
                 </div>
-              </button>
-            </div>
-          </div>
-
-          {settings.controlScheme === 'mouse-keyboard' && (
-            <div>
-              <div className="flex items-center justify-between text-xs text-slate-300 mb-1">
-                <span className="font-semibold uppercase tracking-wider">Sensibilidad mira</span>
-                <span className="font-mono text-white">{settings.mouseSensitivity.toFixed(1)}×</span>
+                <div className={`grid grid-cols-3 gap-2 mt-1.5 ${matchActive ? 'opacity-55' : ''}`}>
+                  {(
+                    [
+                      {
+                        id: 'morning',
+                        label: 'Mañana',
+                        icon: Sun,
+                        activeClass: 'border-sky-300 bg-sky-400/20 text-white',
+                        iconClass: 'text-sky-300',
+                      },
+                      {
+                        id: 'golden',
+                        label: 'Tarde',
+                        icon: Sunset,
+                        activeClass: 'border-amber-300 bg-amber-400/20 text-white',
+                        iconClass: 'text-amber-300',
+                      },
+                      {
+                        id: 'night',
+                        label: 'Noche',
+                        icon: Moon,
+                        activeClass: 'border-indigo-300 bg-indigo-500/25 text-white',
+                        iconClass: 'text-indigo-300',
+                      },
+                    ] as const
+                  ).map(({ id, label, icon: Icon, activeClass, iconClass }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      disabled={matchActive}
+                      onClick={() => {
+                        if (!matchActive) update({ lightingPreset: id });
+                      }}
+                      title={matchActive ? 'Bloqueado durante la partida' : label}
+                      className={`py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                        matchActive ? 'cursor-not-allowed' : ''
+                      } ${
+                        settings.lightingPreset === id
+                          ? activeClass
+                          : `border-white/10 bg-slate-900/60 text-slate-300 ${
+                              matchActive ? '' : 'hover:border-white/25'
+                            }`
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 ${iconClass}`} />
+                      <span className="font-bold text-xs">{label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <input
-                type="range"
-                min={0.6}
-                max={1.6}
-                step={0.1}
-                value={settings.mouseSensitivity}
-                onChange={(e) => update({ mouseSensitivity: Number(e.target.value) })}
-                className="w-full accent-[#d9ff3f]"
-              />
-            </div>
-          )}
 
-          {/* Sección de Audio: Música + SFX */}
-          <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3.5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                <Music className="w-4 h-4 text-limefront" />
-                Música adaptativa por puntaje (7 pistas)
-              </div>
-              <button
-                type="button"
-                onClick={() => update({ musicEnabled: !settings.musicEnabled })}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                  settings.musicEnabled
-                    ? 'bg-limefront text-slate-950'
-                    : 'bg-slate-700 text-slate-300'
-                }`}
-              >
-                {settings.musicEnabled ? 'Activa' : 'Apagada'}
-              </button>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
-                <span>Volumen música</span>
-                <span className="font-mono text-white">{Math.round(settings.musicVolume * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.musicVolume}
-                disabled={!settings.musicEnabled || settings.muted}
-                onChange={(e) =>
-                  onChange({ ...settings, musicVolume: Number(e.target.value) })
-                }
-                className="w-full accent-[#d9ff3f] disabled:opacity-40"
-              />
-            </div>
-
-            <div className="pt-2 border-t border-white/10">
-              <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
-                <span className="flex items-center gap-1.5 text-white font-semibold text-xs">
-                  <Volume2 className="w-3.5 h-3.5 text-cyan-300" />
-                  Volumen efectos (SFX)
+              {/* Calidad gráfica sin jerga interna */}
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Gráficos
                 </span>
-                <span className="font-mono text-white">{Math.round(settings.sfxVolume * 100)}%</span>
+                <div className="grid grid-cols-3 gap-2 mt-1.5">
+                  {(
+                    [
+                      { id: 'ultra', label: 'Ultra', stars: 3 },
+                      { id: 'high', label: 'Alto', stars: 2 },
+                      { id: 'medium', label: 'Fluido', stars: 1 },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => update({ graphicsQuality: opt.id })}
+                      className={`py-3 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                        settings.graphicsQuality === opt.id
+                          ? 'border-amber-300 bg-amber-400/15 text-white'
+                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <div className="flex items-center gap-0.5 text-amber-300">
+                        {Array.from({ length: opt.stars }).map((_, i) => (
+                          <Sparkles key={i} className="w-3.5 h-3.5" />
+                        ))}
+                      </div>
+                      <span className="font-bold text-xs">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.sfxVolume}
-                disabled={settings.muted}
-                onChange={(e) =>
-                  onChange({ ...settings, sfxVolume: Number(e.target.value) })
-                }
-                className="w-full accent-cyan-400 disabled:opacity-40"
-              />
-              <button
-                type="button"
-                onClick={handleTestSfx}
-                disabled={settings.muted}
-                className="mt-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 text-[11px] font-semibold text-slate-100 transition"
-              >
-                Probar sonido de golpe
-              </button>
-            </div>
+            </>
+          )}
 
-            <div className="pt-2 border-t border-white/10 flex items-center justify-between">
-              <span className="flex items-center gap-2 text-sm font-medium text-white">
-                {settings.muted ? (
-                  <VolumeX className="w-4 h-4 text-rose-300" />
-                ) : (
-                  <Volume2 className="w-4 h-4 text-slate-300" />
-                )}
-                Silenciar todo
-              </span>
-              <button
-                type="button"
-                onClick={() => update({ muted: !settings.muted })}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                  settings.muted
-                    ? 'bg-rose-500/80 text-white'
-                    : 'bg-white/10 text-slate-200 hover:bg-white/20'
-                }`}
-              >
-                {settings.muted ? 'Silenciado' : 'Activo'}
-              </button>
-            </div>
-          </div>
+          {tab === 'audio' && (
+            <div className="space-y-3">
+              {/* Silenciar todo */}
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/60 border border-white/10">
+                <span className="flex items-center gap-2 text-xs font-bold text-white">
+                  {settings.muted ? (
+                    <VolumeX className="w-4 h-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-limefront" />
+                  )}
+                  Silenciar todo
+                </span>
+                <ToggleSwitch
+                  checked={settings.muted}
+                  onChange={(v) => update({ muted: v })}
+                  accent="rose"
+                  ariaLabel="Silenciar todo"
+                />
+              </div>
 
-          <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/60 border border-white/10">
-            <span className="text-sm font-medium text-white">Mostrar guía de teclas en partido</span>
-            <button
-              type="button"
-              onClick={() => update({ showControlsHint: !settings.showControlsHint })}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                settings.showControlsHint
-                  ? 'bg-cyan-400 text-slate-950'
-                  : 'bg-slate-700 text-slate-300'
-              }`}
-            >
-              {settings.showControlsHint ? 'Sí' : 'Ocultar'}
-            </button>
-          </div>
+              {/* Música */}
+              <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-bold text-white">
+                    <Music className="w-4 h-4 text-limefront" />
+                    Música
+                  </span>
+                  <ToggleSwitch
+                    checked={settings.musicEnabled}
+                    onChange={(v) => update({ musicEnabled: v })}
+                    ariaLabel="Música"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.musicVolume}
+                    disabled={!settings.musicEnabled || settings.muted}
+                    onChange={(e) =>
+                      onChange({ ...settings, musicVolume: Number(e.target.value) })
+                    }
+                    className="flex-1 accent-[#d9ff3f] disabled:opacity-40"
+                  />
+                  <span className="w-9 text-right font-mono text-xs font-bold text-slate-200 tabular-nums">
+                    {Math.round(settings.musicVolume * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              {/* Efectos SFX */}
+              <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-2 text-xs font-bold text-white">
+                    <Volume2 className="w-4 h-4 text-cyan-300" />
+                    Efectos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleTestSfx}
+                    disabled={settings.muted}
+                    className="h-7 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 disabled:opacity-40 text-[11px] font-bold text-slate-100 flex items-center gap-1 transition"
+                    title="Probar sonido"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    Test
+                  </button>
+                </div>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.sfxVolume}
+                    disabled={settings.muted}
+                    onChange={(e) =>
+                      onChange({ ...settings, sfxVolume: Number(e.target.value) })
+                    }
+                    className="flex-1 accent-cyan-400 disabled:opacity-40"
+                  />
+                  <span className="w-9 text-right font-mono text-xs font-bold text-slate-200 tabular-nums">
+                    {Math.round(settings.sfxVolume * 100)}%
+                  </span>
+                </div>
+              </div>
+
+              {onOpenSoundtrack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenSoundtrack();
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/10 text-xs font-bold text-white flex items-center justify-center gap-2 transition"
+                >
+                  <ListMusic className="w-4 h-4 text-limefront" />
+                  Banda sonora y créditos
+                </button>
+              )}
+            </div>
+          )}
         </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-5 w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-sm transition"
-        >
-          Listo
-        </button>
       </div>
     </div>
   );

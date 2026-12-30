@@ -1,14 +1,42 @@
-import type { CameraMode, ControlScheme, PlayerProfile } from '@frontenis/shared';
+import { resolveCharacterId, resolveRacketId, type CameraMode, type ControlScheme, type PlayerProfile } from '@frontenis/shared';
 
 const PROFILE_KEY = 'frontenis_temp_profile_v1';
 const SETTINGS_KEY = 'frontenis_settings_v1';
 
+export type GraphicsQuality = 'ultra' | 'high' | 'medium';
+export type LightingPreset = 'morning' | 'golden' | 'night';
+export type CourtTheme = 'clasica' | 'pelotari' | 'alba' | 'kai' | 'bruno';
+export const COURT_THEME_IDS: readonly CourtTheme[] = ['clasica', 'pelotari', 'alba', 'kai', 'bruno'];
+
+/**
+ * Estima una calidad inicial apropiada para el hardware del usuario (ej. 4 GB RAM / iGPU).
+ * Solo se usa cuando el usuario aún no ha guardado una preferencia explícita.
+ */
+export function detectDefaultGraphicsQuality(): GraphicsQuality {
+  try {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
+    const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
+    if (mem <= 4 || cores <= 4) return 'medium';
+    if (mem <= 8 || cores <= 6) return 'high';
+    return 'ultra';
+  } catch {
+    return 'high';
+  }
+}
+
 export interface GameSettings {
   controlScheme: ControlScheme;
   cameraMode: CameraMode;
+  graphicsQuality: GraphicsQuality;
+  lightingPreset: LightingPreset;
+  courtTheme: CourtTheme;
   muted: boolean;
   musicEnabled: boolean;
   musicVolume: number;
+  musicShuffle: boolean;
+  musicAdaptive: boolean;
+  preferredTrackId: string | null;
   sfxVolume: number;
   mouseSensitivity: number;
   gamepadVibration: boolean;
@@ -36,6 +64,8 @@ export function loadTempProfile(): PlayerProfile {
           nickname: parsed.nickname.slice(0, 18),
           avatarId: parsed.avatarId,
           kitColor: parsed.kitColor || 'dark',
+          characterId: resolveCharacterId(parsed.characterId),
+          racketId: resolveRacketId(parsed.racketId),
         };
         sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
         return profile;
@@ -49,6 +79,8 @@ export function loadTempProfile(): PlayerProfile {
     nickname: defaultNickname(),
     avatarId: Math.floor(Math.random() * 6),
     kitColor: 'dark',
+    characterId: 'pelotari',
+    racketId: 'clasica',
   };
   saveTempProfile(fresh);
   return fresh;
@@ -61,6 +93,8 @@ export function saveTempProfile(profile: PlayerProfile): void {
       nickname: profile.nickname.trim().slice(0, 18) || defaultNickname(),
       avatarId: profile.avatarId,
       kitColor: profile.kitColor || 'dark',
+      characterId: resolveCharacterId(profile.characterId),
+      racketId: resolveRacketId(profile.racketId),
     };
     sessionStorage.setItem(PROFILE_KEY, JSON.stringify(clean));
     localStorage.setItem(PROFILE_KEY, JSON.stringify(clean));
@@ -80,12 +114,29 @@ export function loadSettings(): GameSettings {
             ? parsed.controlScheme
             : 'mouse-keyboard',
         cameraMode: parsed.cameraMode === 'first-person' ? 'first-person' : 'third-person',
+        graphicsQuality:
+          parsed.graphicsQuality === 'ultra' ||
+          parsed.graphicsQuality === 'high' ||
+          parsed.graphicsQuality === 'medium'
+            ? parsed.graphicsQuality
+            : detectDefaultGraphicsQuality(),
+        lightingPreset:
+          parsed.lightingPreset === 'morning' || parsed.lightingPreset === 'night'
+            ? parsed.lightingPreset
+            : 'golden',
+        courtTheme: COURT_THEME_IDS.includes(parsed.courtTheme as CourtTheme)
+          ? (parsed.courtTheme as CourtTheme)
+          : 'clasica',
         muted: Boolean(parsed.muted),
         musicEnabled: parsed.musicEnabled !== false,
         musicVolume:
           typeof parsed.musicVolume === 'number'
             ? Math.min(1, Math.max(0, parsed.musicVolume))
             : 0.45,
+        musicShuffle: parsed.musicShuffle !== false,
+        musicAdaptive: parsed.musicAdaptive === true,
+        preferredTrackId:
+          typeof parsed.preferredTrackId === 'string' ? parsed.preferredTrackId : null,
         sfxVolume:
           typeof parsed.sfxVolume === 'number'
             ? Math.min(1, Math.max(0, parsed.sfxVolume))
@@ -106,9 +157,15 @@ export function loadSettings(): GameSettings {
   return {
     controlScheme: 'mouse-keyboard',
     cameraMode: 'third-person',
+    graphicsQuality: detectDefaultGraphicsQuality(),
+    lightingPreset: 'golden',
+    courtTheme: 'clasica',
     muted: false,
     musicEnabled: true,
     musicVolume: 0.45,
+    musicShuffle: true,
+    musicAdaptive: false,
+    preferredTrackId: null,
     sfxVolume: 0.85,
     mouseSensitivity: 1.0,
     gamepadVibration: true,

@@ -1,6 +1,6 @@
 import {
   POINT_REASON_LABELS,
-  SHOT_QUALITY_META,
+  getRacketDef,
   getRequiredSwingSide,
   type CameraMode,
   type ControlScheme,
@@ -8,10 +8,40 @@ import {
   type SwingSide,
   type Team,
 } from '@frontenis/shared';
-import { Compass, Eye, Flame, Lock, Music, Settings, Unlock, Video, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  CornerUpLeft,
+  Eye,
+  Flame,
+  Gauge,
+  HelpCircle,
+  ListMusic,
+  Lock,
+  Music,
+  Pause,
+  RotateCcw,
+  Shield,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Trophy,
+  Unlock,
+  Video,
+  Zap,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
 import type { MusicIntensity } from '../lib/soundEngine';
+import type { SoundtrackTrack } from '../lib/soundtrack';
 import { AvatarBadge } from './AvatarBadge';
+import { ActionGlyph, KeyCap } from './InputGlyph';
 
 interface GameHUDProps {
   state: MatchState;
@@ -28,26 +58,30 @@ interface GameHUDProps {
   localAimX: number;
   localAimWall: 'frontis' | 'left_wall';
   currentTrackName: string;
+  currentTrackArtist: string;
+  currentTrackAccent: string;
+  currentTrackLicense: string;
+  trackToast: SoundtrackTrack | null;
   musicIntensity: MusicIntensity;
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
   onToggleCamera: () => void;
   onTogglePointerLock: () => void;
-  onToggleMusic: () => void;
-  onToggleMute: () => void;
-  onOpenSettings: () => void;
-  onExit: () => void;
+  onPrevTrack: () => void;
+  onNextTrack: () => void;
+  onOpenSoundtrack: () => void;
+  onOpenControls: () => void;
+  onOpenPause: () => void;
   onQuickShot?: (type: 'rasante' | 'alta', side?: SwingSide) => void;
 }
 
-function headingLabelFromYaw(yaw: number): string {
+function shortHeadingFromYaw(yaw: number): string {
   const deg = (yaw * 180) / Math.PI;
   const norm = ((deg % 360) + 360) % 360;
-  // yaw 0 = frontis (-Z), +90 = izquierda (-X), 180 = rebote (+Z), 270 = derecha (+X)
   if (norm < 45 || norm >= 315) return 'FRONTIS';
-  if (norm >= 45 && norm < 135) return 'PARED IZQ';
-  if (norm >= 135 && norm < 225) return 'REBOTE · ATRÁS';
-  return 'CONTRACANCHA';
+  if (norm >= 45 && norm < 135) return 'IZQ';
+  if (norm >= 135 && norm < 225) return 'ATRÁS';
+  return 'DER';
 }
 
 export function GameHUD({
@@ -65,35 +99,92 @@ export function GameHUD({
   localAimX,
   localAimWall,
   currentTrackName,
+  currentTrackArtist,
+  currentTrackAccent,
+  currentTrackLicense,
+  trackToast,
   musicIntensity,
   serveChargeState,
   fpLook,
   onToggleCamera,
   onTogglePointerLock,
-  onToggleMusic,
-  onToggleMute,
-  onOpenSettings,
-  onExit,
+  onPrevTrack,
+  onNextTrack,
+  onOpenSoundtrack,
+  onOpenControls,
+  onOpenPause,
   onQuickShot,
 }: GameHUDProps) {
+  // Toast fugaz de música (solo 3.8 s al cambiar de pista o subir a clutch)
+  const [showTrackToast, setShowTrackToast] = useState(false);
+  useEffect(() => {
+    if (!musicEnabled || muted || (!currentTrackName && !trackToast)) {
+      setShowTrackToast(false);
+      return;
+    }
+    setShowTrackToast(true);
+    const id = window.setTimeout(() => setShowTrackToast(false), 3800);
+    return () => window.clearTimeout(id);
+  }, [currentTrackName, trackToast?.id, musicIntensity, musicEnabled, muted]);
+
+  // Aviso visible para TODOS los jugadores cuando alguien ejecuta un Remate o una Salvada (propio, COM o rival)
+  const [smashCallout, setSmashCallout] = useState<{
+    shotId: number;
+    hitterName: string;
+    isAlly: boolean;
+    speedKmh: number;
+    label: string;
+    kind: 'remate' | 'salvada';
+  } | null>(null);
+
+  useEffect(() => {
+    const isRemate = state.ball.lastShotQuality === 'remate';
+    const isSalvada = state.ball.lastShotLabel.startsWith('¡Salvada!');
+    if (
+      state.phase !== 'rally' ||
+      state.ball.lastShotId <= 0 ||
+      (!isRemate && !isSalvada)
+    ) {
+      return;
+    }
+    const hitter = state.players.find((p) => p.id === state.ball.lastHitterId);
+    const hitterName = hitter?.nickname ?? (state.ball.lastHitterTeam === 'A' ? 'Equipo A' : 'Equipo B');
+    const isAlly = state.ball.lastHitterTeam === localTeam;
+    setSmashCallout({
+      shotId: state.ball.lastShotId,
+      hitterName,
+      isAlly,
+      speedKmh: state.lastShotSpeedKmh || state.ball.speedKmh,
+      label: state.ball.lastShotLabel || (isSalvada ? '¡SALVADA!' : '¡REMATE!'),
+      kind: isSalvada ? 'salvada' : 'remate',
+    });
+    const timer = window.setTimeout(() => {
+      setSmashCallout((cur) => (cur?.shotId === state.ball.lastShotId ? null : cur));
+    }, 1450);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.ball.lastShotId, state.ball.lastShotQuality, state.ball.lastShotLabel]);
+
   const teamAPlayers = state.players.filter((p) => p.team === 'A');
   const teamBPlayers = state.players.filter((p) => p.team === 'B');
   const teamALabel =
     teamAPlayers.length > 1
-      ? `${teamAPlayers[0].nickname.slice(0, 7)} / ${teamAPlayers[1].nickname.slice(0, 7)}`
-      : teamAPlayers[0]?.nickname ?? 'Equipo A';
+      ? `${teamAPlayers[0].nickname.slice(0, 6)} / ${teamAPlayers[1].nickname.slice(0, 6)}`
+      : teamAPlayers[0]?.nickname ?? 'A';
   const teamBLabel =
     teamBPlayers.length > 1
-      ? `${teamBPlayers[0].nickname.slice(0, 7)} / ${teamBPlayers[1].nickname.slice(0, 7)}`
-      : teamBPlayers[0]?.nickname ?? 'Equipo B';
+      ? `${teamBPlayers[0].nickname.slice(0, 6)} / ${teamBPlayers[1].nickname.slice(0, 6)}`
+      : teamBPlayers[0]?.nickname ?? 'B';
 
   const isMyServe = state.phase === 'serve_ready' && state.serverPlayerId === localPlayerId;
   const isMyTurn = isMyServe || (state.phase === 'rally' && state.activeTeam === localTeam);
+  const isChargingRally = serveChargeState.charging && serveChargeState.mode === 'rally';
 
   const reasonMeta = state.lastPointReason ? POINT_REASON_LABELS[state.lastPointReason] : null;
   const didIWinPoint = state.lastPointWinner === localTeam;
 
   const localPlayer = state.players.find((p) => p.id === localPlayerId);
+  const localRacket = getRacketDef(localPlayer?.racketId);
   const ballBehindInFP =
     cameraMode === 'first-person' &&
     state.phase === 'rally' &&
@@ -109,277 +200,348 @@ export function GameHUD({
     ? getRequiredSwingSide(state.ball.x, localPlayer.x)
     : 'either';
 
-  const modeLabel = state.config.mode === '2v2' ? '2 VS 2' : '1 VS 1';
-  const netLabel = isOnline
-    ? `WSS · ${pingMs !== null ? `${pingMs} MS` : '-- MS'}`
-    : `LOCAL · ${state.config.botDifficulty.toUpperCase()}`;
-
-  const qualityMeta = SHOT_QUALITY_META[state.ball.lastShotQuality ?? 'bueno'];
-  const sideLabel = state.ball.lastShotSide === 'backhand' ? 'Revés' : 'Derecha';
+  const wrongSideActive = Boolean(localPlayer && localPlayer.wrongSideTimer > 0 && localPlayer.expectedSide);
+  const wrongSideExpected = localPlayer?.expectedSide ?? null;
 
   const servePowerPct = Math.round(
     (serveChargeState.charging ? serveChargeState.power : 0.15) * 100,
   );
-  const serveDirLabel =
-    localAimX < -0.25 ? '← Pared' : localAimX > 0.25 ? '→ Derecha' : '↑ Centro';
-  const headingLabel = headingLabelFromYaw(fpLook.yaw);
-
-  const rallyPowerPct = Math.round(
-    (serveChargeState.charging && serveChargeState.mode === 'rally' ? serveChargeState.power : 0) *
-      100,
-  );
-  const rallyPowerLabel =
-    rallyPowerPct === 0
-      ? 'Mantén clic / gatillo para cargar fuerza'
-      : rallyPowerPct < 30
-        ? 'SUAVE · Dejada'
-        : rallyPowerPct < 68
-          ? 'MEDIO · Control'
-          : rallyPowerPct < 88
-            ? 'FUERTE · Drive'
-            : '¡MÁXIMA POTENCIA!';
+  const rallyPowerPct = Math.round((isChargingRally ? serveChargeState.power : 0) * 100);
 
   const staminaPct = Math.round(localPlayer?.stamina ?? 100);
   const isSprinting = Boolean(localPlayer?.sprinting);
   const isExhausted = Boolean(localPlayer?.staminaExhausted);
+  const isJumping = Boolean(localPlayer?.isJumping);
+  const isDiving = Boolean(localPlayer?.isDiving);
+  const diveRecoveryRatio =
+    localPlayer && localPlayer.diveRecoveryTimer > 0 && localPlayer.diveRecoveryDuration > 0
+      ? Math.min(1, Math.max(0, localPlayer.diveRecoveryTimer / localPlayer.diveRecoveryDuration))
+      : 0;
+  const recoveryRatio =
+    localPlayer && localPlayer.landingRecoveryTimer > 0 && localPlayer.landingRecoveryDuration > 0
+      ? Math.min(1, Math.max(0, localPlayer.landingRecoveryTimer / localPlayer.landingRecoveryDuration))
+      : 0;
+  const isRecovering = recoveryRatio > 0.01 || diveRecoveryRatio > 0.01;
+  const activeRecoveryRatio = Math.max(recoveryRatio, diveRecoveryRatio);
+  const jumpDenied = Boolean(localPlayer && localPlayer.jumpDeniedTimer > 0);
+  const showStaminaBar =
+    isSprinting ||
+    isExhausted ||
+    isJumping ||
+    isDiving ||
+    isRecovering ||
+    jumpDenied ||
+    staminaPct < 99;
+
   const sprintSpeedRatio = localPlayer
     ? Math.min(1, Math.max(0, (Math.hypot(localPlayer.vx, localPlayer.vz) - 7.5) / 4.7))
     : 0;
   const sprintBlurOpacity = isSprinting ? Math.max(0.55, sprintSpeedRatio) : 0;
 
   const chargeVignetteOpacity = serveChargeState.charging
-    ? Math.min(0.62, 0.18 + serveChargeState.power * 0.44)
+    ? Math.min(0.58, 0.16 + serveChargeState.power * 0.42)
     : 0;
   const chargeVignetteColor =
     serveChargeState.power >= 0.88
-      ? 'rgba(249, 115, 22, 0.55)'
+      ? 'rgba(249, 115, 22, 0.52)'
       : serveChargeState.side === 'backhand'
-        ? 'rgba(14, 165, 233, 0.48)'
-        : 'rgba(132, 204, 22, 0.46)';
+        ? 'rgba(14, 165, 233, 0.45)'
+        : 'rgba(132, 204, 22, 0.44)';
+
+  const showCompass =
+    cameraMode === 'first-person' || fpLook.pointerLocked || Math.abs(fpLook.yaw) > 0.25;
+  const isBestOf3 = state.config.format === 'official_bo3';
+  const showSpeedChip = state.phase === 'rally' && state.lastShotSpeedKmh > 0;
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
-      {/* Motion blur radial periférico + líneas de velocidad al hacer sprint */}
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3.5 md:p-5">
+      {/* Meta UI: Sprint motion blur + líneas de velocidad */}
       <div
         className="fixed inset-0 pointer-events-none sprint-motion-blur transition-opacity duration-150"
-        style={{ opacity: sprintBlurOpacity }}
+        style={{ opacity: sprintBlurOpacity * 0.25 }}
       />
       <div
         className="fixed inset-0 pointer-events-none sprint-speed-lines transition-opacity duration-150"
         style={{ opacity: sprintBlurOpacity * 0.85 }}
       />
 
-      {/* Viñeta cinematográfica de enfoque al cargar un golpe */}
+      {/* Meta UI: Viñeta de enfoque al cargar golpe */}
       <div
         className="fixed inset-0 pointer-events-none transition-opacity duration-150"
         style={{
           opacity: chargeVignetteOpacity,
-          background: `radial-gradient(circle at center, rgba(0,0,0,0) 44%, ${chargeVignetteColor} 82%, rgba(5, 10, 22, 0.85) 100%)`,
+          background: `radial-gradient(circle at center, rgba(0,0,0,0) 46%, ${chargeVignetteColor} 84%, rgba(5, 10, 22, 0.82) 100%)`,
         }}
       />
 
-      {/* Barra de estamina centrada un poco abajo del centro de la pantalla con alta opacidad */}
-      <div className="fixed left-1/2 -translate-x-1/2 top-[62%] z-20 pointer-events-none">
-        <div
-          className={`w-56 px-3.5 py-2 rounded-xl bg-slate-950/95 backdrop-blur-md border-2 shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform duration-150 ${
-            isExhausted
-              ? 'border-rose-400/95 shadow-[0_0_22px_rgba(244,63,94,0.55)]'
-              : isSprinting
-                ? 'border-cyan-300/95 scale-105 shadow-[0_0_24px_rgba(34,211,238,0.55)]'
-                : 'border-white/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-extrabold mb-1.5">
-            <span
-              className={`flex items-center gap-1 uppercase tracking-wider ${
-                isExhausted
-                  ? 'text-rose-300 animate-pulse'
-                  : isSprinting
-                    ? 'text-cyan-200'
-                    : 'text-white'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              {isExhausted ? 'Sin estamina' : isSprinting ? 'Sprint' : 'Estamina'}
-            </span>
-            <span className="font-mono text-white tabular-nums">{staminaPct}%</span>
-          </div>
-          <div className="h-3 rounded-full bg-slate-900 overflow-hidden border border-white/25">
-            <div
-              className="h-full transition-all duration-75"
-              style={{
-                width: `${staminaPct}%`,
-                background: isExhausted
-                  ? 'linear-gradient(90deg, #ef4444, #fb7185)'
-                  : staminaPct < 35
-                    ? 'linear-gradient(90deg, #f59e0b, #fde047)'
-                    : isSprinting
-                      ? 'linear-gradient(90deg, #0ea5e9, #67e8f9)'
-                      : 'linear-gradient(90deg, #84cc16, #d9ff3f)',
-              }}
-            />
-          </div>
-        </div>
-      </div>
-      {/* Crosshair sutil al centro cuando la mira libre 360° está activa */}
+      {/* Crosshair mínimo en cámara 360° bloqueada */}
       {fpLook.pointerLocked && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
-          <div className="w-2.5 h-2.5 rounded-full border-2 border-limefront bg-white/70 shadow-[0_0_8px_rgba(217,255,63,0.9)]" />
+          <div className="w-2 h-2 rounded-full border border-limefront bg-white/80 shadow-[0_0_8px_rgba(217,255,63,0.9)]" />
         </div>
       )}
 
       {/* FILA SUPERIOR */}
-      <div className="flex items-start justify-between gap-3">
-        {/* Sup. izquierda: Logo + Velocímetro + Brújula 1P */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 drop-shadow-md">
-            <svg viewBox="0 0 32 32" className="w-7 h-7">
-              <circle cx="16" cy="16" r="12" fill="#d9ff3f" />
-              <path
-                d="M7 10 C15 12, 17 20, 25 22"
-                stroke="#0f172a"
-                strokeWidth="2.8"
-                fill="none"
-                strokeLinecap="round"
-              />
-              <path
-                d="M25 10 C17 12, 15 20, 7 22"
-                stroke="#0f172a"
-                strokeWidth="2.8"
-                fill="none"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span className="font-display text-xl font-bold italic tracking-tight text-white">
-              FRONTENIS
-            </span>
-          </div>
-
-          <div className="inline-flex items-center px-4 py-2 rounded-full hud-glass text-sm font-bold text-white shadow-hud w-fit whitespace-nowrap">
-            <span>{state.lastShotSpeedKmh} km/h</span>
-            <span className="mx-2 text-slate-400">·</span>
-            <span className="text-limefront">
-              {state.rallyCount} {state.rallyCount === 1 ? 'golpe' : 'golpes'}
-            </span>
-          </div>
-
-          {musicEnabled && !muted && (
-            <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-semibold w-fit whitespace-nowrap border ${
-                musicIntensity === 'clutch'
-                  ? 'text-rose-200 border-rose-400/60 shadow-[0_0_16px_rgba(244,63,94,0.35)]'
-                  : musicIntensity === 'intense'
-                    ? 'text-amber-200 border-amber-400/45'
-                    : 'text-slate-200 border-white/15'
-              }`}
-            >
-              {musicIntensity === 'clutch' ? (
-                <Flame className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
-              ) : (
-                <Music className="w-3 h-3 text-limefront" />
-              )}
-              <span>{currentTrackName}</span>
-              {musicIntensity !== 'normal' && (
-                <span
-                  className={`px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase tracking-wider ${
-                    musicIntensity === 'clutch'
-                      ? 'bg-rose-500/35 text-rose-200'
-                      : 'bg-amber-400/25 text-amber-200'
-                  }`}
-                >
-                  {musicIntensity === 'clutch' ? 'CLUTCH' : 'TENSO'}
-                </span>
-              )}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
+        {/* Izquierda: SOLO contextual (Brújula 1P/360° o toast fugaz de música) */}
+        <div className="flex flex-col items-start gap-1.5">
+          {showCompass && (
+            <div className="flex items-center gap-1.5 pointer-events-auto">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
+                <Compass className="w-3.5 h-3.5" />
+                <span>{shortHeadingFromYaw(fpLook.yaw)}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onTogglePointerLock}
+                title={fpLook.pointerLocked ? 'Liberar cámara (Esc)' : 'Cámara libre 360° (F)'}
+                aria-label="Cámara libre 360"
+                className={`h-7 px-2 rounded-full hud-glass inline-flex items-center gap-1 text-[10px] font-bold transition ${
+                  fpLook.pointerLocked
+                    ? 'text-limefront border-limefront/55'
+                    : 'text-slate-200 hover:border-cyan-400/50'
+                }`}
+              >
+                {fpLook.pointerLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                <span>360°</span>
+              </button>
             </div>
           )}
 
-          <div className="flex items-center gap-2 pointer-events-auto">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
-              <Compass className="w-3.5 h-3.5" />
-              <span>{headingLabel}</span>
-            </div>
-            <button
-              type="button"
-              onClick={onTogglePointerLock}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold transition ${
-                fpLook.pointerLocked
-                  ? 'text-limefront border-limefront/50'
-                  : 'text-white hover:border-cyan-400/50'
+          {showTrackToast && (
+            <div
+              className={`pointer-events-auto inline-flex items-center gap-2 pl-2.5 pr-1.5 py-1.5 rounded-xl hud-glass text-[11px] font-semibold animate-toast-in border shadow-hud max-w-[270px] ${
+                musicIntensity === 'clutch'
+                  ? 'text-rose-200 border-rose-400/55'
+                  : 'text-slate-200 border-white/15'
               }`}
-              title="Alternar cámara libre 360° con mouse (tecla F)"
+              style={
+                musicIntensity !== 'clutch'
+                  ? { borderColor: `${currentTrackAccent}66` }
+                  : undefined
+              }
             >
-              {fpLook.pointerLocked ? (
-                <>
-                  <Lock className="w-3 h-3" />
-                  <span>360° Activo · Esc</span>
-                </>
+              {musicIntensity === 'clutch' ? (
+                <Flame className="w-3.5 h-3.5 text-rose-400 shrink-0 animate-pulse" />
               ) : (
-                <>
-                  <Unlock className="w-3 h-3" />
-                  <span>Cámara 360° (F)</span>
-                </>
+                <div className="flex items-end gap-[2px] h-3 shrink-0">
+                  <span
+                    className="w-[2px] h-3 rounded-full eq-bar-1"
+                    style={{ backgroundColor: currentTrackAccent }}
+                  />
+                  <span
+                    className="w-[2px] h-3 rounded-full eq-bar-2"
+                    style={{ backgroundColor: currentTrackAccent }}
+                  />
+                  <span
+                    className="w-[2px] h-3 rounded-full eq-bar-3"
+                    style={{ backgroundColor: currentTrackAccent }}
+                  />
+                </div>
               )}
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={onOpenSoundtrack}
+                className="text-left min-w-0 flex-1 hover:text-limefront transition"
+                title="Abrir banda sonora y créditos (M)"
+              >
+                <div className="text-[11px] font-bold leading-tight truncate text-white">
+                  {trackToast?.title ?? currentTrackName}
+                </div>
+                <div className="text-[9px] text-slate-300 truncate leading-tight">
+                  {trackToast?.artist ?? currentTrackArtist} · {trackToast?.license ?? currentTrackLicense}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={onPrevTrack}
+                className="p-0.5 rounded-md text-slate-300 hover:text-white hover:bg-white/15 transition shrink-0"
+                title="Anterior (B)"
+                aria-label="Pista anterior"
+              >
+                <SkipBack className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={onNextTrack}
+                className="p-0.5 rounded-md text-slate-300 hover:text-white hover:bg-white/15 transition shrink-0"
+                title="Siguiente (N)"
+                aria-label="Siguiente pista"
+              >
+                <SkipForward className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSoundtrack}
+                className="p-0.5 rounded-md text-slate-300 hover:text-limefront hover:bg-white/15 transition shrink-0"
+                title="Pistas y créditos (M)"
+                aria-label="Abrir banda sonora"
+              >
+                <ListMusic className="w-3 h-3" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Sup. centro: Marcador principal + subcápsula SETS/MODO/PING */}
+        {/* Centro: Scorebug compacto estilo TV Broadcast */}
         <div className="flex flex-col items-center">
-          <div className="flex items-center gap-3 md:gap-5 px-4 md:px-6 py-2 rounded-full hud-glass shadow-hud">
-            <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 md:gap-4 px-3 md:px-4 py-1.5 rounded-full hud-glass shadow-hud">
+            {/* Equipo A */}
+            <div className="flex items-center gap-2">
               <AvatarBadge
                 avatarId={teamAPlayers[0]?.avatarId ?? 0}
-                size="md"
+                size="sm"
                 ringColor="#d9ff3f"
               />
-              <span className="hidden sm:inline font-display font-bold text-sm text-white max-w-[130px] truncate">
+              <span className="hidden sm:inline font-display font-bold text-xs text-white max-w-[96px] truncate">
                 {teamALabel}
               </span>
+              {/* Bolita de saque */}
+              <span
+                className={`w-2 h-2 rounded-full transition-opacity ${
+                  state.servingTeam === 'A'
+                    ? 'bg-limefront shadow-[0_0_8px_#d9ff3f] opacity-100'
+                    : 'opacity-0'
+                }`}
+                title="Saque Equipo A"
+              />
             </div>
 
-            <div className="flex items-center gap-2 font-display text-3xl md:text-4xl font-bold leading-none text-white tabular-nums">
-              <span>{state.scores.A}</span>
-              <span className="text-slate-400 text-xl">-</span>
-              <span>{state.scores.B}</span>
+            {/* Marcador + Sets */}
+            <div className="flex flex-col items-center">
+              <div className="flex items-center gap-2 font-display text-2xl md:text-3xl font-extrabold leading-none text-white tabular-nums">
+                <span className={localTeam === 'A' ? 'text-limefront' : 'text-white'}>
+                  {state.scores.A}
+                </span>
+                <span className="text-slate-500 text-base">–</span>
+                <span className={localTeam === 'B' ? 'text-limefront' : 'text-white'}>
+                  {state.scores.B}
+                </span>
+              </div>
+
+              {/* Pips de sets + ping online */}
+              <div className="flex items-center gap-2 mt-0.5 text-[9px] font-bold text-slate-400">
+                {isBestOf3 ? (
+                  <div className="flex items-center gap-1" title={`Sets ${state.setsWon.A}–${state.setsWon.B}`}>
+                    <span className="flex gap-0.5">
+                      {[0, 1].map((i) => (
+                        <span
+                          key={i}
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            i < state.setsWon.A ? 'bg-limefront' : 'bg-white/20'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                    <span className="text-slate-500">·</span>
+                    <span className="flex gap-0.5">
+                      {[0, 1].map((i) => (
+                        <span
+                          key={i}
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            i < state.setsWon.B ? 'bg-orange-400' : 'bg-white/20'
+                          }`}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="uppercase tracking-wider">
+                    {state.config.mode} · {state.setTarget}
+                  </span>
+                )}
+
+                {isOnline && (
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-mono">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {pingMs ?? '--'}ms
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <span className="hidden sm:inline font-display font-bold text-sm text-white max-w-[130px] truncate">
+            {/* Equipo B */}
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-2 h-2 rounded-full transition-opacity ${
+                  state.servingTeam === 'B'
+                    ? 'bg-orange-400 shadow-[0_0_8px_#fb923c] opacity-100'
+                    : 'opacity-0'
+                }`}
+                title="Saque Equipo B"
+              />
+              <span className="hidden sm:inline font-display font-bold text-xs text-white max-w-[96px] truncate">
                 {teamBLabel}
               </span>
               <AvatarBadge
                 avatarId={teamBPlayers[0]?.avatarId ?? 1}
-                size="md"
+                size="sm"
                 ringColor="#f97316"
               />
             </div>
           </div>
 
-          <div className="mt-1.5 px-4 py-1 rounded-full hud-glass text-[11px] font-bold tracking-wider text-slate-200 uppercase">
-            SETS {state.setsWon.A}–{state.setsWon.B} · {modeLabel} · {netLabel}
-          </div>
+          {/* Telemetría mínima de rally (aparece solo en intercambio activo) */}
+          {showSpeedChip && (
+            <div className="mt-1.5 inline-flex items-center gap-2 px-3 py-0.5 rounded-full hud-glass text-[11px] font-bold text-white tabular-nums animate-pop-in">
+              <span className="inline-flex items-center gap-1">
+                <Gauge className="w-3 h-3 text-cyan-300" />
+                {state.lastShotSpeedKmh}
+                <span className="text-[9px] font-medium text-slate-400">km/h</span>
+              </span>
+              {state.rallyCount >= 2 && (
+                <>
+                  <span className="text-slate-600">|</span>
+                  <span className="inline-flex items-center gap-0.5 text-limefront">
+                    <Flame className="w-3 h-3" />×{state.rallyCount}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Aviso breve de Remate o Salvada visible para todos los jugadores (incluyendo COM y rivales) */}
+          {smashCallout && state.phase === 'rally' && (
+            <div
+              key={smashCallout.shotId}
+              className={`mt-1.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass border text-[11px] font-extrabold uppercase tracking-wider shadow-hud animate-pop-in ${
+                smashCallout.kind === 'salvada'
+                  ? 'border-cyan-300/80 text-cyan-200 shadow-[0_0_18px_rgba(34,211,238,0.4)]'
+                  : smashCallout.isAlly
+                    ? 'border-amber-300/80 text-amber-200 shadow-[0_0_18px_rgba(250,204,21,0.4)]'
+                    : 'border-rose-400/85 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.45)]'
+              }`}
+            >
+              {smashCallout.kind === 'salvada' ? (
+                <Shield className="w-3.5 h-3.5 shrink-0 text-cyan-300" />
+              ) : (
+                <Flame
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    smashCallout.isAlly ? 'text-amber-300' : 'text-rose-400'
+                  }`}
+                />
+              )}
+              <span>{smashCallout.kind === 'salvada' ? '¡SALVADA!' : '¡REMATE!'}</span>
+              <span className="text-white/75 font-semibold normal-case tracking-normal">
+                {smashCallout.hitterName}
+              </span>
+              <span className="font-mono text-white tabular-nums">{smashCallout.speedKmh} km/h</span>
+            </div>
+          )}
         </div>
 
-        {/* Sup. derecha: Vista 1P/3P / Música / Audio / Controles / Salir */}
-        <div className="flex items-center gap-2 pointer-events-auto">
+        {/* Derecha: Solo 3 botones icónicos (Cámara, Controles, Pausa) */}
+        <div className="flex items-center justify-end gap-1.5 pointer-events-auto">
           <button
             type="button"
             onClick={onToggleCamera}
-            className={`h-10 px-2.5 rounded-xl hud-glass flex items-center justify-center gap-1 text-[11px] font-bold transition ${
+            className={`h-9 px-2.5 rounded-xl hud-glass flex items-center gap-1 text-[11px] font-extrabold transition ${
               cameraMode === 'first-person'
-                ? 'text-cyan-200 border-cyan-400/55 hover:border-cyan-300'
+                ? 'text-cyan-200 border-cyan-400/55'
                 : 'text-white hover:border-limefront/50'
             }`}
-            title={
-              cameraMode === 'first-person'
-                ? 'Cambiar a tercera persona (V)'
-                : 'Cambiar a primera persona (V)'
-            }
-            aria-label={
-              cameraMode === 'first-person'
-                ? 'Cambiar a tercera persona'
-                : 'Cambiar a primera persona'
-            }
+            title={cameraMode === 'first-person' ? 'Tercera persona (V)' : 'Primera persona (V)'}
+            aria-label="Alternar vista de cámara"
           >
             {cameraMode === 'first-person' ? (
               <Eye className="w-4 h-4" />
@@ -388,249 +550,171 @@ export function GameHUD({
             )}
             <span>{cameraMode === 'first-person' ? '1P' : '3P'}</span>
           </button>
+
           <button
             type="button"
-            onClick={onToggleMusic}
-            className={`w-10 h-10 rounded-xl hud-glass flex items-center justify-center transition ${
-              musicEnabled && !muted
-                ? 'text-limefront border-limefront/40 hover:border-limefront'
-                : 'text-slate-400 hover:border-white/40'
-            }`}
-            title={musicEnabled && !muted ? 'Apagar música' : 'Activar música'}
-            aria-label={musicEnabled && !muted ? 'Apagar música' : 'Activar música'}
+            onClick={onOpenControls}
+            className="w-9 h-9 rounded-xl hud-glass flex items-center justify-center text-slate-200 hover:text-white hover:border-white/35 transition"
+            title="Controles (H)"
+            aria-label="Ver controles"
           >
-            <Music className="w-4 h-4" />
+            <HelpCircle className="w-4 h-4" />
           </button>
+
           <button
             type="button"
-            onClick={onToggleMute}
-            className="w-10 h-10 rounded-xl hud-glass flex items-center justify-center text-white hover:border-limefront/50 transition"
-            title={muted ? 'Activar sonido' : 'Silenciar'}
+            onClick={onOpenPause}
+            className="w-9 h-9 rounded-xl hud-glass flex items-center justify-center text-white hover:border-limefront/50 transition"
+            title="Pausa (Esc)"
+            aria-label="Pausa"
           >
-            {muted ? <VolumeX className="w-4 h-4 text-slate-300" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="w-10 h-10 rounded-xl hud-glass flex items-center justify-center text-white hover:border-cyan-400/50 transition"
-            title="Controles y ajustes"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onExit}
-            className="w-10 h-10 rounded-xl hud-glass flex items-center justify-center text-white hover:border-rose-400/60 hover:bg-rose-500/20 transition"
-            title="Salir al menú"
-          >
-            <X className="w-4 h-4" />
+            <Pause className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* BANNER CENTRAL DE PUNTO / PASA */}
+      {/* BANNER CENTRAL BREVE DE PUNTO / PASA */}
       {state.phase === 'point_over' && reasonMeta && (
-        <div className="my-auto mx-auto px-8 py-5 rounded-2xl hud-glass text-center shadow-hud animate-pop-in">
-          <div
-            className={`font-display text-3xl md:text-4xl font-extrabold italic tracking-tight ${
-              didIWinPoint ? 'text-limefront' : 'text-rose-400'
-            }`}
-          >
-            {didIWinPoint ? '¡PUNTO PARA TI!' : '¡PUNTO RIVAL!'}
+        <div className="my-auto mx-auto px-7 py-4 rounded-2xl hud-glass text-center shadow-hud animate-pop-in">
+          <div className="flex items-center justify-center gap-2.5">
+            {didIWinPoint ? (
+              <Trophy className="w-6 h-6 text-limefront shrink-0" />
+            ) : (
+              <AlertTriangle className="w-6 h-6 text-rose-400 shrink-0" />
+            )}
+            <span
+              className={`font-display text-3xl md:text-4xl font-extrabold italic tracking-tight ${
+                didIWinPoint ? 'text-limefront' : 'text-rose-400'
+              }`}
+            >
+              {didIWinPoint ? '¡PUNTO!' : 'RIVAL'}
+            </span>
           </div>
-          <div className="text-sm font-semibold text-white mt-1">
-            {reasonMeta.title} · {state.servingTeam === localTeam ? 'Tu saque' : 'Saca rival'}
+          <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-xs font-semibold text-slate-100">
+            {reasonMeta.title}
           </div>
         </div>
       )}
 
       {state.phase === 'pasa_notice' && (
-        <div className="my-auto mx-auto px-8 py-4 rounded-2xl hud-glass text-center shadow-hud animate-pop-in border border-amber-400/50">
-          <div className="font-display text-3xl font-extrabold italic text-amber-300">
-            ¡PASA! (1 / 2)
-          </div>
-          <div className="text-xs font-semibold text-slate-200 mt-1">
-            El saque rebasó el Cuadro 5 · Se repite el saque
+        <div className="my-auto mx-auto px-7 py-3.5 rounded-2xl hud-glass text-center shadow-hud animate-pop-in border border-amber-400/55">
+          <div className="flex items-center justify-center gap-2 text-amber-300 font-display text-2xl md:text-3xl font-extrabold italic">
+            <RotateCcw className="w-6 h-6" />
+            <span>PASA · 1 / 2</span>
           </div>
         </div>
       )}
 
-      {/* FILA INFERIOR: Barra de potencia de saque, indicador de lado, calidad de golpe y controles */}
-      <div className="flex flex-col items-center gap-2">
-        {/* Aviso de golpe fallado por lado incorrecto */}
-        {localPlayer && localPlayer.wrongSideTimer > 0 && localPlayer.expectedSide && (
-          <div className="px-4 py-1.5 rounded-full bg-rose-600/85 border border-rose-300/80 backdrop-blur-md text-xs font-extrabold text-white shadow-lg animate-pop-in">
-            {localPlayer.expectedSide === 'forehand'
-              ? '¡LADO INCORRECTO! Pelota a tu DERECHA → Clic Der / RT'
-              : '¡LADO INCORRECTO! Pelota a tu IZQUIERDA ← Clic Izq / LT'}
+      {/* FILA INFERIOR: Señales contextuales mínimas (cero muros de texto) */}
+      <div className="relative flex flex-col items-center gap-2">
+        {/* Aviso 1P pelota atrás: solo icono + tecla */}
+        {ballBehindInFP && !fpLook.lookingBack && (
+          <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
+            <RotateCcw className="w-3.5 h-3.5" />
+            <ActionGlyph action="lookBack" scheme={controlScheme} size="xs" />
           </div>
         )}
 
-        {/* Barra de carga de fuerza de golpe durante el rally */}
-        {state.phase === 'rally' && state.activeTeam === localTeam && (
-          <div
-            className={`w-[320px] max-w-[90vw] px-3.5 py-2 rounded-2xl hud-glass border transition-all ${
-              serveChargeState.charging && serveChargeState.mode === 'rally'
-                ? 'border-amber-300/65 shadow-[0_0_20px_rgba(250,204,21,0.3)]'
-                : 'border-white/15 opacity-90'
-            }`}
-          >
-            <div className="flex items-center justify-between text-[10px] font-bold mb-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-200 uppercase tracking-wider">Fuerza de golpe</span>
-                {serveChargeState.charging && serveChargeState.mode === 'rally' && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
-                      serveChargeState.side === 'backhand'
-                        ? 'bg-cyan-400/25 text-cyan-200'
-                        : 'bg-limefront/25 text-limefront'
-                    }`}
-                  >
-                    {serveChargeState.side === 'backhand' ? '← Revés' : 'Derecha →'}
-                  </span>
+        {/* Medidor de potencia en RALLY: visible ÚNICAMENTE al mantener pulsado */}
+        {isChargingRally && (
+          <div className="w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
+            <div className="flex items-center justify-between mb-1.5">
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] font-extrabold ${
+                  serveChargeState.side === 'backhand' ? 'text-cyan-300' : 'text-limefront'
+                }`}
+              >
+                {serveChargeState.side === 'backhand' ? (
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
                 )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={localAimWall === 'left_wall' ? 'text-cyan-300 font-extrabold' : 'text-slate-300'}>
-                  {localAimWall === 'left_wall' ? '🧱 2 Paredes (Izq)' : serveDirLabel}
+                <ActionGlyph
+                  action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
+                  scheme={controlScheme}
+                  size="xs"
+                />
+              </span>
+
+              {localAimWall === 'left_wall' && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-extrabold text-cyan-300">
+                  <CornerUpLeft className="w-3 h-3" />
+                  2P
                 </span>
-                <span className="font-mono text-white tabular-nums">{rallyPowerPct}%</span>
-              </div>
+              )}
+
+              <span className="font-mono text-[11px] font-extrabold text-white tabular-nums">
+                {rallyPowerPct}%
+              </span>
             </div>
 
-            <div className="relative h-3 rounded-full overflow-hidden bg-slate-950/90 border border-white/15">
+            <div className="relative h-2.5 rounded-full overflow-hidden bg-slate-950/90 border border-white/15">
               <div className="absolute inset-0 flex opacity-25">
                 <div className="w-[30%] bg-sky-400" />
                 <div className="w-[38%] bg-lime-400" />
                 <div className="w-[20%] bg-amber-400" />
                 <div className="w-[12%] bg-rose-500" />
               </div>
-              {serveChargeState.charging && serveChargeState.mode === 'rally' && (
-                <div
-                  className="absolute inset-y-0 left-0 transition-none"
-                  style={{
-                    width: `${rallyPowerPct}%`,
-                    background:
-                      rallyPowerPct < 30
-                        ? 'linear-gradient(90deg, #38bdf8, #67e8f9)'
-                        : rallyPowerPct < 68
-                          ? 'linear-gradient(90deg, #84cc16, #d9ff3f)'
-                          : rallyPowerPct < 88
-                            ? 'linear-gradient(90deg, #facc15, #fb923c)'
-                            : 'linear-gradient(90deg, #f97316, #f43f5e)',
-                  }}
-                />
-              )}
-              {serveChargeState.charging && serveChargeState.mode === 'rally' && (
-                <div
-                  className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_#fff]"
-                  style={{ left: `calc(${rallyPowerPct}% - 2px)` }}
-                />
-              )}
-            </div>
-
-            <div className="flex justify-between items-center text-[9px] font-bold mt-1">
-              <span className="text-sky-300">Dejada</span>
-              <span className="text-slate-200">{rallyPowerLabel}</span>
-              <span className="text-rose-300">Máx</span>
+              <div
+                className="absolute inset-y-0 left-0"
+                style={{
+                  width: `${rallyPowerPct}%`,
+                  background:
+                    rallyPowerPct < 30
+                      ? 'linear-gradient(90deg, #38bdf8, #67e8f9)'
+                      : rallyPowerPct < 68
+                        ? 'linear-gradient(90deg, #84cc16, #d9ff3f)'
+                        : rallyPowerPct < 88
+                          ? 'linear-gradient(90deg, #facc15, #fb923c)'
+                          : 'linear-gradient(90deg, #f97316, #f43f5e)',
+                }}
+              />
+              <div
+                className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_#fff]"
+                style={{ left: `calc(${rallyPowerPct}% - 2px)` }}
+              />
             </div>
           </div>
         )}
 
-        {/* Indicador principal Derecha / Revés según dónde esté la pelota */}
-        {showSideCue && (
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold tracking-wide border transition-all ${
-                requiredSide === 'backhand'
-                  ? 'bg-cyan-400/90 text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
-                  : requiredSide === 'either'
-                    ? 'hud-glass text-cyan-200 border-cyan-400/45'
-                    : 'bg-slate-950/55 text-slate-400 border-white/10 opacity-60'
-              }`}
-            >
-              ← REVÉS ({controlScheme === 'gamepad' ? 'LT / X' : controlScheme === 'keyboard-only' ? 'J / 1' : 'Clic Izq'})
-            </div>
-            <div
-              className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold tracking-wide border transition-all ${
-                requiredSide === 'forehand'
-                  ? 'bg-limefront text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(217,255,63,0.65)]'
-                  : requiredSide === 'either'
-                    ? 'hud-glass text-limefront border-limefront/45'
-                    : 'bg-slate-950/55 text-slate-400 border-white/10 opacity-60'
-              }`}
-            >
-              DERECHA ({controlScheme === 'gamepad' ? 'RT / A' : controlScheme === 'keyboard-only' ? 'K / 2' : 'Clic Der'}) →
-            </div>
-          </div>
-        )}
-
-        {/* Aviso compacto en primera persona cuando la pelota pasa atrás */}
-        {ballBehindInFP && !fpLook.lookingBack && (
-          <div className="px-4 py-1.5 rounded-full bg-amber-500/25 border border-amber-300/60 backdrop-blur-md text-xs font-bold text-amber-100 shadow-md animate-pulse">
-            ↩ Pelota atrás · Mantén R o gira con Q / E / Mouse
-          </div>
-        )}
-
-        {/* Toast estilo Nintendo Sports de calidad de golpe durante el rally */}
-        {state.phase === 'rally' && state.ball.lastShotId > 0 && (
-          <div
-            key={state.ball.lastShotId}
-            className="px-4 py-1.5 rounded-full hud-glass flex items-center gap-2.5 shadow-md animate-pop-in"
-            style={{
-              borderColor: `${qualityMeta.color}88`,
-              boxShadow:
-                state.ball.lastShotQuality === 'remate'
-                  ? `0 0 22px ${qualityMeta.glowColor}55`
-                  : state.ball.lastShotQuality === 'perfecto'
-                    ? `0 0 16px ${qualityMeta.glowColor}44`
-                    : undefined,
-            }}
-          >
-            <span
-              className="font-display font-black italic text-sm tracking-wide"
-              style={{ color: qualityMeta.color }}
-            >
-              {qualityMeta.label}
-            </span>
-            <span className="text-slate-400 text-xs">·</span>
-            <span className="text-xs font-bold text-white">{sideLabel}</span>
-            <span className="text-slate-400 text-xs">·</span>
-            <span className="text-xs font-mono font-bold text-slate-200">
-              {state.lastShotSpeedKmh} km/h
-            </span>
-          </div>
-        )}
-
-        {/* Barra de potencia de saque (solo visible para el sacador) */}
+        {/* Medidor de SAQUE (compacto, iconos de zonas en lugar de textos largos) */}
         {isMyServe && (
-          <div className="w-[340px] max-w-[92vw] px-4 py-3 rounded-2xl hud-glass border border-white/20 shadow-hud">
-            <div className="flex items-center justify-between text-[11px] font-bold mb-1.5">
-              <div className="flex items-center gap-2">
-                <span className="text-limefront uppercase tracking-wider">Potencia de saque</span>
-                <span className="px-2 py-0.5 rounded-full bg-white/10 text-white text-[10px]">
-                  {serveChargeState.side === 'backhand' ? 'Revés' : 'Derecha'}
+          <div className="w-64 max-w-[90vw] px-3.5 py-2.5 rounded-2xl hud-glass border border-limefront/40 shadow-hud">
+            <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center gap-1.5">
+                <ActionGlyph
+                  action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
+                  scheme={controlScheme}
+                  size="xs"
+                />
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-limefront">
+                  Saque
                 </span>
               </div>
-              <div className="flex items-center gap-2 text-slate-200">
-                <span>{serveDirLabel}</span>
-                <span className="font-mono text-white tabular-nums">{servePowerPct}%</span>
+              <div className="flex items-center gap-1.5 text-slate-200">
+                {localAimX < -0.25 ? (
+                  <ArrowLeft className="w-3.5 h-3.5 text-cyan-300" />
+                ) : localAimX > 0.25 ? (
+                  <ArrowRight className="w-3.5 h-3.5 text-limefront" />
+                ) : (
+                  <ArrowUp className="w-3.5 h-3.5 text-white" />
+                )}
+                <span className="font-mono text-[11px] font-bold text-white tabular-nums">
+                  {servePowerPct}%
+                </span>
               </div>
             </div>
 
-            <div className="relative h-4 rounded-full overflow-hidden bg-slate-950/90 border border-white/20">
-              {/* Zonas coloreadas: FALTA | SEGURO | PERFECTO | PASA/MÁX */}
-              <div className="absolute inset-0 flex opacity-45">
+            <div className="relative h-3 rounded-full overflow-hidden bg-slate-950/90 border border-white/20">
+              <div className="absolute inset-0 flex opacity-50">
                 <div className="w-[25%] bg-rose-500" />
                 <div className="w-[47%] bg-lime-400" />
                 <div className="w-[18%] bg-cyan-400" />
                 <div className="w-[10%] bg-orange-500" />
               </div>
-
-              {/* Relleno activo */}
               {serveChargeState.charging && (
                 <div
-                  className="absolute inset-y-0 left-0 transition-none"
+                  className="absolute inset-y-0 left-0"
                   style={{
                     width: `${servePowerPct}%`,
                     background:
@@ -644,95 +728,237 @@ export function GameHUD({
                   }}
                 />
               )}
-
-              {/* Aguja marcadora */}
               <div
                 className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_#fff]"
                 style={{ left: `calc(${servePowerPct}% - 2px)` }}
               />
             </div>
 
-            <div className="flex justify-between text-[9px] font-bold tracking-wider uppercase mt-1 px-0.5">
-              <span className="text-rose-300">Falta</span>
-              <span className="text-lime-300">Seguro</span>
-              <span className="text-cyan-300">Perfecto</span>
-              <span className="text-orange-300">
-                {state.config.ruleSet === 'olimpico' ? 'Pasa' : 'Máx'}
+            <div className="flex justify-between text-[10px] font-extrabold mt-1 px-1">
+              <span className="text-rose-400" title="Falta">✕</span>
+              <span className="text-lime-300" title="Seguro">✓</span>
+              <span className="text-cyan-300" title="Perfecto">★</span>
+              <span className="text-orange-400" title={state.config.ruleSet === 'olimpico' ? 'Pasa' : 'Máximo'}>
+                ⚡
               </span>
-            </div>
-
-            <div className="text-center text-[10px] text-slate-300 mt-1">
-              {controlScheme === 'gamepad'
-                ? 'Mantén LT (Revés) / RT (Derecha) y suelta para sacar'
-                : 'Mantén Clic Izq (Revés) / Clic Der (Derecha) y suelta para sacar'}
             </div>
           </div>
         )}
 
-        {/* Cápsula principal de turno */}
-        <div
-          className={`px-5 py-2 rounded-full text-sm font-bold flex items-center gap-2 transition ${
-            effectActive && isMyTurn
-              ? 'hud-glass-bright text-cyan-200'
-              : isMyTurn
-                ? 'hud-glass text-limefront border-limefront/40'
-                : 'hud-glass text-slate-200'
-          }`}
-        >
-          <span>
-            {state.phase === 'serve_ready'
-              ? isMyServe
-                ? 'Tu saque · Apunta y carga potencia'
-                : `Saque de ${state.players.find((p) => p.id === state.serverPlayerId)?.nickname ?? 'rival'}`
-              : isMyTurn
-                ? 'Tu turno · Derecha / Revés'
-                : 'Turno del rival'}
-          </span>
-          {effectActive && isMyTurn && (
-            <span className="px-2 py-0.5 rounded-full bg-cyan-400/25 text-cyan-200 text-xs">
-              ↙ Efecto +
-            </span>
-          )}
-        </div>
-
-        {/* Guía compacta + botones rápidos */}
-        {showControlsHint && (
-          <div className="flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
-            <div className="px-3 py-1 rounded-full bg-slate-950/70 border border-white/10 text-[11px] text-slate-300">
-              {'Q/E Cámara 360° · R Atrás · C Centrar · '}
-              {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · LB Correr · RB Efecto+ · Stick Der Mira (2 Paredes) · Mantén LT/RT Cargar Revés/Derecha'
-                : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Shift Correr · Espacio Efecto+ · Mouse Mira (Frontis/Pared Izq) · Mantén Clic Izq/Der Cargar golpe · V 1P/3P'
-                  : 'WASD Mover · Shift Correr · Espacio/L Efecto+ · Mantén J/1 (Revés) / K/2 (Derecha) cargar · U/3 Globo · V 1P/3P'}
+        {/* Señales direccionales Revés ◀ / Efecto ↙ / Derecha ▶ (iconos + glifos, 0 texto) */}
+        {(showSideCue || wrongSideActive || (effectActive && isMyTurn)) && !isMyServe && (
+          <div className="flex items-center gap-2">
+            {/* Revés (Izquierda) */}
+            <div
+              className={`px-2.5 py-1.5 rounded-full border flex items-center gap-1.5 transition-all duration-150 ${
+                wrongSideActive && wrongSideExpected === 'backhand'
+                  ? 'bg-rose-500/90 text-white border-white scale-110 animate-shake-x shadow-[0_0_20px_rgba(244,63,94,0.85)]'
+                  : requiredSide === 'backhand'
+                    ? 'bg-cyan-400/90 text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
+                    : requiredSide === 'either'
+                      ? 'hud-glass text-cyan-200 border-cyan-400/40'
+                      : 'bg-slate-950/45 text-slate-500 border-white/10 opacity-45'
+              }`}
+              title="Revés"
+            >
+              <ChevronLeft className="w-4 h-4 stroke-[3]" />
+              <ActionGlyph action="backhand" scheme={controlScheme} size="xs" />
             </div>
 
-            {onQuickShot && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onQuickShot('rasante', 'backhand')}
-                  className="px-3 py-1 rounded-full bg-cyan-300 text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
-                >
-                  Revés
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onQuickShot('rasante', 'forehand')}
-                  className="px-3 py-1 rounded-full bg-limefront text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
-                >
-                  Derecha
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onQuickShot('alta', 'forehand')}
-                  className="px-3 py-1 rounded-full bg-white text-slate-950 text-[11px] font-extrabold hover:brightness-95 transition"
-                >
-                  Globo
-                </button>
+            {/* Indicador de Efecto + activo */}
+            {effectActive && isMyTurn && (
+              <div
+                className="w-8 h-8 rounded-full bg-cyan-400/25 border border-cyan-300/80 text-cyan-200 flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.55)] animate-pop-in"
+                title="Efecto +"
+              >
+                <ArrowDownLeft className="w-4 h-4 stroke-[2.6]" />
               </div>
             )}
+
+            {/* Derecha */}
+            <div
+              className={`px-2.5 py-1.5 rounded-full border flex items-center gap-1.5 transition-all duration-150 ${
+                wrongSideActive && wrongSideExpected === 'forehand'
+                  ? 'bg-rose-500/90 text-white border-white scale-110 animate-shake-x shadow-[0_0_20px_rgba(244,63,94,0.85)]'
+                  : requiredSide === 'forehand'
+                    ? 'bg-limefront text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(217,255,63,0.65)]'
+                    : requiredSide === 'either'
+                      ? 'hud-glass text-limefront border-limefront/40'
+                      : 'bg-slate-950/45 text-slate-500 border-white/10 opacity-45'
+              }`}
+              title="Derecha"
+            >
+              <ActionGlyph action="forehand" scheme={controlScheme} size="xs" />
+              <ChevronRight className="w-4 h-4 stroke-[3]" />
+            </div>
           </div>
+        )}
+
+        {/* Estado contextual de Salto / Remate aéreo, Plancha o Recuperación vulnerable */}
+        {isDiving && (
+          <div className="px-3 py-1 rounded-full hud-glass border border-rose-400/80 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.35)] flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider animate-pop-in">
+            <Shield className="w-3.5 h-3.5 text-rose-300 stroke-[2.6]" />
+            <span>Salvada en suelo</span>
+          </div>
+        )}
+
+        {isJumping && !isDiving && (
+          <div className="px-3 py-1 rounded-full hud-glass border border-amber-300/75 text-amber-200 shadow-[0_0_18px_rgba(251,191,36,0.35)] flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider animate-pop-in">
+            <ArrowUp className="w-3.5 h-3.5 text-amber-300 stroke-[2.8]" />
+            <span>Remate Aéreo</span>
+          </div>
+        )}
+
+        {isRecovering && !isJumping && !isDiving && (
+          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full hud-glass border border-orange-400/70 shadow-[0_0_14px_rgba(249,115,22,0.3)] animate-pop-in">
+            <span className="text-[9px] font-extrabold uppercase tracking-wider text-orange-300">
+              {diveRecoveryRatio > 0.01 ? 'Levantándose' : 'Recuperando'}
+            </span>
+            <div className="w-16 h-1.5 rounded-full bg-slate-950/90 overflow-hidden border border-white/15">
+              <div
+                className={`h-full transition-all duration-75 ${
+                  diveRecoveryRatio > 0.01
+                    ? 'bg-gradient-to-r from-rose-500 to-orange-300'
+                    : 'bg-gradient-to-r from-orange-500 to-amber-300'
+                }`}
+                style={{ width: `${Math.round(activeRecoveryRatio * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Barra de estamina CONTEXTUAL (invisible al 100%, marca central de 50% para salto) */}
+        <div
+          className={`flex items-center gap-2 px-2.5 py-1 rounded-full hud-glass transition-all duration-200 ${
+            showStaminaBar
+              ? 'opacity-100 translate-y-0'
+              : 'opacity-0 translate-y-2 pointer-events-none'
+          } ${
+            jumpDenied
+              ? 'border-amber-400/95 animate-shake-x shadow-[0_0_18px_rgba(251,191,36,0.55)]'
+              : isExhausted
+                ? 'border-rose-400/90 shadow-[0_0_16px_rgba(244,63,94,0.5)]'
+                : isJumping
+                  ? 'border-amber-300/80 shadow-[0_0_16px_rgba(250,204,21,0.4)]'
+                  : isSprinting
+                    ? 'border-cyan-300/80 shadow-[0_0_16px_rgba(34,211,238,0.4)]'
+                    : 'border-white/20'
+          }`}
+        >
+          <Zap
+            className={`w-3.5 h-3.5 shrink-0 ${
+              jumpDenied || isExhausted
+                ? 'text-rose-400 animate-pulse'
+                : isJumping
+                  ? 'text-amber-300'
+                  : isSprinting
+                    ? 'text-cyan-300'
+                    : 'text-limefront'
+            }`}
+          />
+          <div className="relative w-32 h-2 rounded-full bg-slate-950/90 overflow-hidden border border-white/15">
+            <div
+              className="h-full transition-all duration-75"
+              style={{
+                width: `${staminaPct}%`,
+                background: isExhausted
+                  ? 'linear-gradient(90deg, #ef4444, #fb7185)'
+                  : staminaPct < 50
+                    ? 'linear-gradient(90deg, #f59e0b, #fde047)'
+                    : isSprinting
+                      ? 'linear-gradient(90deg, #0ea5e9, #67e8f9)'
+                      : 'linear-gradient(90deg, #84cc16, #d9ff3f)',
+              }}
+            />
+            {/* Marca del 50%: umbral mínimo de estamina para saltar */}
+            <div
+              className="absolute top-0 bottom-0 left-1/2 w-[1.5px] bg-white/55 pointer-events-none"
+              title="50% mínimo para saltar"
+            />
+          </div>
+        </div>
+
+        {/* Botones táctiles únicamente en pantallas táctiles (pointer: coarse) */}
+        {onQuickShot && (
+          <div className="hidden [@media(pointer:coarse)]:flex items-center gap-2 pointer-events-auto pt-1">
+            <button
+              type="button"
+              onClick={() => onQuickShot('rasante', 'backhand')}
+              className="w-11 h-11 rounded-full bg-cyan-400/90 text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
+              aria-label="Revés"
+            >
+              <ChevronLeft className="w-6 h-6 stroke-[3]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickShot('alta', 'forehand')}
+              className="w-11 h-11 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
+              aria-label="Globo"
+            >
+              <Sparkles className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickShot('rasante', 'forehand')}
+              className="w-11 h-11 rounded-full bg-limefront text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
+              aria-label="Derecha"
+            >
+              <ChevronRight className="w-6 h-6 stroke-[3]" />
+            </button>
+          </div>
+        )}
+
+        {/* Indicador de raqueta equipada y stats en partida */}
+        {localPlayer && (
+          <div className="hidden sm:flex items-center gap-2 fixed bottom-4 left-5 px-2.5 py-1.5 rounded-xl hud-glass border border-white/15 pointer-events-none">
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: localRacket.visual.accentCss }}
+            />
+            <div className="flex flex-col leading-none">
+              <span className="text-[10px] font-extrabold text-white tracking-wide uppercase">
+                {localRacket.name}{' '}
+                <span className="text-slate-400 font-semibold">· {localRacket.style}</span>
+              </span>
+              <div className="flex items-center gap-1.5 mt-1 text-[8.5px] font-mono font-bold">
+                {(
+                  [
+                    ['VEL', localRacket.deltas.speed],
+                    ['POT', localRacket.deltas.power],
+                    ['EST', localRacket.deltas.stamina],
+                    ['CON', localRacket.deltas.control],
+                  ] as const
+                ).map(([lbl, d]) => (
+                  <span
+                    key={lbl}
+                    className={
+                      d > 0
+                        ? 'text-emerald-300'
+                        : d < 0
+                          ? 'text-rose-300'
+                          : 'text-slate-400'
+                    }
+                  >
+                    {lbl}
+                    {d > 0 ? `+${d}` : d}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Micro-pista discreta en esquina inferior derecha (solo si showControlsHint está activo) */}
+        {showControlsHint && (
+          <button
+            type="button"
+            onClick={onOpenControls}
+            className="hidden md:inline-flex items-center gap-1.5 fixed bottom-4 right-5 px-2.5 py-1.5 rounded-full hud-glass text-[11px] text-slate-300 hover:text-white hover:border-white/35 transition pointer-events-auto"
+            title="Abrir mapa de controles"
+          >
+            <KeyCap label="H" size="xs" />
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
         )}
       </div>
     </div>

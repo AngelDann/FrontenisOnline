@@ -11,6 +11,8 @@ export function getSocket(): TypedSocket {
     // En producción el mismo servidor Express entrega el frontend y Socket.IO.
     socketInstance = io({
       transports: ['websocket', 'polling'],
+      upgrade: true,
+      rememberUpgrade: true,
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: 12,
