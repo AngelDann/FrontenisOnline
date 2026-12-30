@@ -142,6 +142,10 @@ export function GameHUD({
   const staminaPct = Math.round(localPlayer?.stamina ?? 100);
   const isSprinting = Boolean(localPlayer?.sprinting);
   const isExhausted = Boolean(localPlayer?.staminaExhausted);
+  const sprintSpeedRatio = localPlayer
+    ? Math.min(1, Math.max(0, (Math.hypot(localPlayer.vx, localPlayer.vz) - 7.5) / 4.7))
+    : 0;
+  const sprintBlurOpacity = isSprinting ? Math.max(0.55, sprintSpeedRatio) : 0;
 
   const chargeVignetteOpacity = serveChargeState.charging
     ? Math.min(0.62, 0.18 + serveChargeState.power * 0.44)
@@ -155,6 +159,16 @@ export function GameHUD({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
+      {/* Motion blur radial periférico + líneas de velocidad al hacer sprint */}
+      <div
+        className="fixed inset-0 pointer-events-none sprint-motion-blur transition-opacity duration-150"
+        style={{ opacity: sprintBlurOpacity }}
+      />
+      <div
+        className="fixed inset-0 pointer-events-none sprint-speed-lines transition-opacity duration-150"
+        style={{ opacity: sprintBlurOpacity * 0.85 }}
+      />
+
       {/* Viñeta cinematográfica de enfoque al cargar un golpe */}
       <div
         className="fixed inset-0 pointer-events-none transition-opacity duration-150"
@@ -163,6 +177,50 @@ export function GameHUD({
           background: `radial-gradient(circle at center, rgba(0,0,0,0) 44%, ${chargeVignetteColor} 82%, rgba(5, 10, 22, 0.85) 100%)`,
         }}
       />
+
+      {/* Barra de estamina centrada un poco abajo del centro de la pantalla con alta opacidad */}
+      <div className="fixed left-1/2 -translate-x-1/2 top-[62%] z-20 pointer-events-none">
+        <div
+          className={`w-56 px-3.5 py-2 rounded-xl bg-slate-950/95 backdrop-blur-md border-2 shadow-[0_8px_28px_rgba(0,0,0,0.65)] transition-transform duration-150 ${
+            isExhausted
+              ? 'border-rose-400/95 shadow-[0_0_22px_rgba(244,63,94,0.55)]'
+              : isSprinting
+                ? 'border-cyan-300/95 scale-105 shadow-[0_0_24px_rgba(34,211,238,0.55)]'
+                : 'border-white/40'
+          }`}
+        >
+          <div className="flex items-center justify-between text-[11px] font-extrabold mb-1.5">
+            <span
+              className={`flex items-center gap-1 uppercase tracking-wider ${
+                isExhausted
+                  ? 'text-rose-300 animate-pulse'
+                  : isSprinting
+                    ? 'text-cyan-200'
+                    : 'text-white'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              {isExhausted ? 'Sin estamina' : isSprinting ? 'Sprint' : 'Estamina'}
+            </span>
+            <span className="font-mono text-white tabular-nums">{staminaPct}%</span>
+          </div>
+          <div className="h-3 rounded-full bg-slate-900 overflow-hidden border border-white/25">
+            <div
+              className="h-full transition-all duration-75"
+              style={{
+                width: `${staminaPct}%`,
+                background: isExhausted
+                  ? 'linear-gradient(90deg, #ef4444, #fb7185)'
+                  : staminaPct < 35
+                    ? 'linear-gradient(90deg, #f59e0b, #fde047)'
+                    : isSprinting
+                      ? 'linear-gradient(90deg, #0ea5e9, #67e8f9)'
+                      : 'linear-gradient(90deg, #84cc16, #d9ff3f)',
+              }}
+            />
+          </div>
+        </div>
+      </div>
       {/* Crosshair sutil al centro cuando la mira libre 360° está activa */}
       {fpLook.pointerLocked && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
@@ -234,40 +292,6 @@ export function GameHUD({
               )}
             </div>
           )}
-
-          {/* Barra de estamina para correr (Sprint) */}
-          <div className="w-44 px-3 py-1.5 rounded-xl hud-glass border border-white/15">
-            <div className="flex items-center justify-between text-[10px] font-bold mb-1">
-              <span
-                className={`flex items-center gap-1 uppercase tracking-wider ${
-                  isExhausted
-                    ? 'text-rose-400 animate-pulse'
-                    : isSprinting
-                      ? 'text-cyan-300'
-                      : 'text-slate-200'
-                }`}
-              >
-                <Zap className="w-3 h-3" />
-                {isExhausted ? 'Agotado' : isSprinting ? 'Corriendo' : 'Estamina'}
-              </span>
-              <span className="font-mono text-white tabular-nums">{staminaPct}%</span>
-            </div>
-            <div className="h-2 rounded-full bg-slate-950/85 overflow-hidden border border-white/10">
-              <div
-                className="h-full transition-all duration-75"
-                style={{
-                  width: `${staminaPct}%`,
-                  background: isExhausted
-                    ? 'linear-gradient(90deg, #ef4444, #f87171)'
-                    : staminaPct < 30
-                      ? 'linear-gradient(90deg, #f59e0b, #facc15)'
-                      : isSprinting
-                        ? 'linear-gradient(90deg, #38bdf8, #22d3ee)'
-                        : 'linear-gradient(90deg, #84cc16, #d9ff3f)',
-                }}
-              />
-            </div>
-          </div>
 
           <div className="flex items-center gap-2 pointer-events-auto">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">

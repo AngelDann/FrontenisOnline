@@ -51,6 +51,9 @@ export class FrontenisScene {
   private chargeFocusBlend = 0;
   private sprintCameraBlend = 0;
   private releaseFovKick = 0;
+  private sprintWindLines: THREE.LineSegments;
+  private sprintWindMat: THREE.LineBasicMaterial;
+  private sprintWindSeeds: Array<{ x: number; y: number; z: number; speed: number; len: number }> = [];
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -68,6 +71,38 @@ export class FrontenisScene {
     // Viewmodel de raqueta en primera persona acoplado a la cámara
     this.fpRacket = new FirstPersonRacket();
     this.camera.add(this.fpRacket.root);
+
+    // Estelas 3D de viento/motion blur acopladas a la cámara durante el sprint
+    const streakCount = 26;
+    const positions = new Float32Array(streakCount * 6);
+    for (let i = 0; i < streakCount; i++) {
+      const angle = (i / streakCount) * Math.PI * 2 + (i % 3) * 0.21;
+      const radius = 0.72 + (i % 5) * 0.22;
+      const x = Math.cos(angle) * radius * 1.45;
+      const y = Math.sin(angle) * radius * 0.9;
+      const z = -1.2 - (i / streakCount) * 4.5;
+      const len = 0.55 + (i % 4) * 0.25;
+      this.sprintWindSeeds.push({ x, y, z, speed: 12 + (i % 5) * 3.5, len });
+      positions[i * 6 + 0] = x;
+      positions[i * 6 + 1] = y;
+      positions[i * 6 + 2] = z;
+      positions[i * 6 + 3] = x;
+      positions[i * 6 + 4] = y;
+      positions[i * 6 + 5] = z + len;
+    }
+    const windGeo = new THREE.BufferGeometry();
+    windGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.sprintWindMat = new THREE.LineBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sprintWindLines = new THREE.LineSegments(windGeo, this.sprintWindMat);
+    this.sprintWindLines.visible = false;
+    this.camera.add(this.sprintWindLines);
+
     this.scene.add(this.camera);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -358,13 +393,36 @@ export class FrontenisScene {
 
     const baseFov = isFP ? 72 : 50;
     const chargeFovDelta = isFP ? -11.0 * this.chargeFocusBlend : -9.0 * this.chargeFocusBlend;
-    const sprintFovDelta = isFP ? 3.6 * this.sprintCameraBlend : 2.6 * this.sprintCameraBlend;
-    const targetFov = clamp(baseFov + chargeFovDelta + sprintFovDelta + this.releaseFovKick, 38, 82);
+    const sprintFovDelta = isFP ? 6.8 * this.sprintCameraBlend : 5.6 * this.sprintCameraBlend;
+    const targetFov = clamp(baseFov + chargeFovDelta + sprintFovDelta + this.releaseFovKick, 38, 84);
     const desiredNear = isFP ? 0.08 : 0.25;
     if (Math.abs(this.camera.fov - targetFov) > 0.04 || this.camera.near !== desiredNear) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 16);
       this.camera.near = desiredNear;
       this.camera.updateProjectionMatrix();
+    }
+
+    // Actualizar estelas 3D de motion blur al correr
+    if (this.sprintCameraBlend > 0.04) {
+      this.sprintWindLines.visible = true;
+      this.sprintWindMat.opacity = clamp(this.sprintCameraBlend * 0.52, 0, 0.52);
+      const posAttr = this.sprintWindLines.geometry.getAttribute(
+        'position',
+      ) as THREE.BufferAttribute;
+      for (let i = 0; i < this.sprintWindSeeds.length; i++) {
+        const s = this.sprintWindSeeds[i];
+        s.z += s.speed * (0.65 + this.sprintCameraBlend * 0.9) * dt;
+        if (s.z > -0.35) {
+          s.z = -5.6;
+        }
+        const streakLen = s.len * (0.8 + this.sprintCameraBlend * 1.15);
+        posAttr.setXYZ(i * 2, s.x, s.y, s.z);
+        posAttr.setXYZ(i * 2 + 1, s.x, s.y, s.z - streakLen);
+      }
+      posAttr.needsUpdate = true;
+    } else {
+      this.sprintWindLines.visible = false;
+      this.sprintWindMat.opacity = 0;
     }
 
     if (isFP && localPlayer) {

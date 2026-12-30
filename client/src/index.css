@@ -58,3 +58,35 @@
 .animate-pulse-lime {
   animation: pulse-ring 2s ease-in-out infinite;
 }
+
+@keyframes sprint-lines-pulse {
+  0% {
+    transform: scale(1.0) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.06) rotate(2.5deg);
+  }
+  100% {
+    transform: scale(1.0) rotate(0deg);
+  }
+}
+
+.sprint-motion-blur {
+  backdrop-filter: blur(5.5px) saturate(1.18);
+  -webkit-backdrop-filter: blur(5.5px) saturate(1.18);
+  mask-image: radial-gradient(circle at center, transparent 36%, rgba(0, 0, 0, 0.55) 66%, black 100%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 36%, rgba(0, 0, 0, 0.55) 66%, black 100%);
+}
+
+.sprint-speed-lines {
+  background: repeating-conic-gradient(
+    from 0deg at 50% 50%,
+    rgba(224, 242, 254, 0.28) 0deg 1.1deg,
+    transparent 1.1deg 8.5deg,
+    rgba(217, 255, 63, 0.16) 8.5deg 9.4deg,
+    transparent 9.4deg 18deg
+  );
+  mask-image: radial-gradient(circle at center, transparent 44%, rgba(0, 0, 0, 0.55) 72%, black 100%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 44%, rgba(0, 0, 0, 0.55) 72%, black 100%);
+  animation: sprint-lines-pulse 0.18s linear infinite;
+}

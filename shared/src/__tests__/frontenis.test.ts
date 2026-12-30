@@ -556,10 +556,10 @@ test('Sprint con estamina: acelera sobre PLAYER_SPEED, agota estamina y luego se
   }
   assert.ok(p1.sprinting, 'Debe estar en estado sprinting');
   assert.ok(Math.hypot(p1.vx, p1.vz) > PLAYER_SPEED + 2.0, `Sprint debería superar PLAYER_SPEED (fue ${Math.hypot(p1.vx, p1.vz).toFixed(2)})`);
-  assert.ok(p1.stamina < STAMINA_MAX - 10, 'La estamina debe consumirse al correr');
+  assert.ok(p1.stamina < 75, `La estamina corta debería bajar de 75% en 0.5 s (fue ${p1.stamina.toFixed(1)})`);
 
-  // Agotar por completo la estamina (~2.5 s adicionales)
-  for (let i = 0; i < 160; i++) {
+  // Agotar por completo la estamina (~1.1 s adicionales)
+  for (let i = 0; i < 120; i++) {
     p1.x = 2.0;
     engine.state.ball.y = 5.0;
     engine.state.ball.vy = 0;
