@@ -552,10 +552,11 @@ export class FrontenisMatchEngine {
       }
       if (state.phaseTimer <= 0) {
         if (state.phase === 'point_over' && this.replayEnabled) {
-          const rawClipSec = clamp(this.rallyElapsed + this.pointFollowThrough, 2.0, 5.5);
-          // Últimos ~1.5 s del clip en cámara lenta (0.5× = 3.0 s reales) + breve pausa final
-          const slowTail = Math.min(1.5, rawClipSec * 0.5);
-          const playbackSec = clamp(rawClipSec + slowTail + 0.85, 4.0, 8.0);
+          const preImpactSec = Math.min(this.rallyElapsed, 4.25);
+          const rawClipSec = clamp(preImpactSec + this.pointFollowThrough, 2.0, 5.5);
+          // La cámara lenta (0.5×) arranca justo en el detonante del fallo / salida de la pelota
+          const slowClipSec = Math.min(rawClipSec, this.pointFollowThrough + 0.25);
+          const playbackSec = clamp(rawClipSec + slowClipSec + 0.85, 4.0, 8.0);
           state.phase = 'replay';
           state.replayDuration = playbackSec;
           state.phaseTimer = playbackSec;
