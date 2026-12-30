@@ -49,7 +49,7 @@ export class FrontenisScene {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#6ca8e6');
-    this.scene.fog = new THREE.Fog('#b5d5ef', 48, 128);
+    this.scene.fog = new THREE.Fog('#b5d5ef', 56, 155);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -81,11 +81,11 @@ export class FrontenisScene {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 75;
-    sun.shadow.camera.left = -22;
-    sun.shadow.camera.right = 24;
-    sun.shadow.camera.top = 24;
-    sun.shadow.camera.bottom = -20;
+    sun.shadow.camera.far = 95;
+    sun.shadow.camera.left = -24;
+    sun.shadow.camera.right = 26;
+    sun.shadow.camera.top = 34;
+    sun.shadow.camera.bottom = -28;
     sun.shadow.bias = -0.0005;
     this.scene.add(sun);
 
@@ -306,8 +306,8 @@ export class FrontenisScene {
       const shakeY = shakeAmp > 0 ? Math.cos(performance.now() * 0.11) * shakeAmp : 0;
 
       const focusX = localPlayer ? localPlayer.x * 0.34 + state.ball.x * 0.14 + 3.2 : 5.6;
-      const focusZ = localPlayer ? Math.max(21.5, Math.min(32.5, localPlayer.z + 10.2)) : 28.0;
-      const focusY = localPlayer ? 5.2 + Math.max(0, (localPlayer.z - 14) * 0.07) : 5.8;
+      const focusZ = localPlayer ? Math.max(21.5, Math.min(44.0, localPlayer.z + 10.5)) : 31.0;
+      const focusY = localPlayer ? 5.2 + Math.max(0, (localPlayer.z - 14) * 0.065) : 5.8;
 
       this.camTargetPos.set(focusX + shakeX, focusY + shakeY, focusZ);
       this.camLookTarget.set(

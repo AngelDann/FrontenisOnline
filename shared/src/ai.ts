@@ -83,7 +83,7 @@ export function computeBotInput(
   const defaultHomeX =
     bot.role === 'delantero' ? 3.5 : bot.role === 'zaguero' ? 6.2 : 5.0;
   const defaultHomeZ =
-    bot.role === 'delantero' ? 11.5 : bot.role === 'zaguero' ? 20.5 : 16.5;
+    bot.role === 'delantero' ? 12.5 : bot.role === 'zaguero' ? 24.5 : 19.0;
 
   // Caso 1: Saque del propio bot
   if (state.phase === 'serve_ready') {
@@ -212,6 +212,12 @@ export function computeBotInput(
         ? 'backhand'
         : 'forehand'
       : naturalSide;
+  const botShotPower =
+    difficulty === 'facil'
+      ? 0.48 + r2 * 0.17
+      : difficulty === 'medio'
+        ? 0.58 + r2 * 0.22
+        : 0.72 + r2 * 0.22;
   return {
     moveX: clamp((dx / dist) * speedScale, -1, 1),
     moveZ: clamp((dz / dist) * speedScale, -1, 1),
@@ -220,5 +226,6 @@ export function computeBotInput(
     effectHeld,
     shotRequest,
     swingSide: shotRequest ? botSide : undefined,
+    shotPower: shotRequest ? botShotPower : undefined,
   };
 }

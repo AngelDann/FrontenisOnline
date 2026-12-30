@@ -110,6 +110,7 @@ export default function App() {
     charging: false,
     power: 0.15,
     side: 'forehand',
+    mode: 'serve',
   });
   const [fpLookUI, setFpLookUI] = useState<FirstPersonLookState>({
     yaw: 0,
@@ -394,7 +395,12 @@ export default function App() {
           activeState.phase === 'serve_ready' &&
           activeState.serverPlayerId === pid,
       );
-      inputCtrl.setServeContext(canChargeServe);
+      const canChargeRally = Boolean(
+        activeState &&
+          activeState.phase === 'rally' &&
+          activeState.activeTeam === localTeamRef.current,
+      );
+      inputCtrl.setChargeContext(canChargeServe, canChargeRally);
 
       const sampled = inputCtrl.sample(dt);
       const fpLook = inputCtrl.getFirstPersonLook();

@@ -59,7 +59,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Teclado + Mouse</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Mouse apunta 1:1 en el frontis · Clic Izq (Revés / bola izq) · Clic Der (Derecha / bola der) · Apuntar arriba (Globo) · Shift/Espacio (Efecto +) · Mantén al sacar para barra de potencia
+                    WASD/Flechas moverte · Mouse apunta 1:1 en el frontis · Mantén Clic Izq (Revés) o Clic Der (Derecha) para cargar fuerza y suelta para golpear · Apuntar arriba (Globo) · Shift/Espacio (Efecto +)
                   </div>
                 </div>
               </button>
@@ -97,7 +97,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                     <span className="font-bold text-sm">Mando / Gamepad (Xbox · PlayStation · PC)</span>
                   </div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    Stick Izq/D-Pad moverte · Stick Der apunta o gira 360° en 1P · LT/L2 o X (Revés / bola izq) · RT/R2 o A (Derecha / bola der) · B/Y (Globo) · LB/RB (Efecto +) · L3 (Ver atrás) · R3 (Centrar 1P) · View (1P/3P)
+                    Stick Izq/D-Pad moverte · Stick Der apunta o gira 360° en 1P · Mantén LT/L2 (Revés) o RT/R2 (Derecha) para cargar fuerza y suelta para golpear · B/Y (Globo) · LB/RB (Efecto +) · L3 (Ver atrás) · R3 (Centrar 1P)
                   </div>
                   <div
                     className={`inline-flex items-center gap-1.5 mt-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${

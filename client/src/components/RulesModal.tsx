@@ -14,8 +14,8 @@ export function RulesModal({ onClose }: RulesModalProps) {
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-display text-xl font-bold text-white">Reglamento Oficial Frontenis 30 m</h2>
-              <p className="text-xs text-slate-300">Resumen FIPV implementado en el juego</p>
+              <h2 className="font-display text-xl font-bold text-white">Reglamento Frontenis · 11 Cuadros</h2>
+              <p className="text-xs text-slate-300">Frontón largo de 11 cuadros (40 m) con física realista</p>
             </div>
           </div>
           <button
@@ -34,40 +34,44 @@ export function RulesModal({ onClose }: RulesModalProps) {
             <rect x="40" y="128" width="540" height="42" fill="#173d7a" />
             {/* Cancha */}
             <rect x="40" y="28" width="540" height="100" fill="#1d56a8" stroke="#e2e8f0" strokeWidth="2" />
-            {/* Zona de saque válido */}
-            <rect x="229" y="28" width="126" height="100" fill="rgba(217,255,63,0.18)" />
+            {/* Zona de saque válido (C3..C5 sobre 40m) */}
+            <rect x="182" y="28" width="95" height="100" fill="rgba(217,255,63,0.18)" />
             {/* Frontis */}
             <rect x="30" y="28" width="10" height="100" fill="#eab308" />
             {/* Línea roja contracancha */}
             <line x1="40" y1="128" x2="580" y2="128" stroke="#ef4444" strokeWidth="3.5" />
-            {/* Cuadros 3, 5 y 7 */}
-            <line x1="229" y1="28" x2="229" y2="128" stroke="#f8fafc" strokeWidth="2.5" />
-            <line x1="355" y1="28" x2="355" y2="128" stroke="#f8fafc" strokeWidth="2.5" />
-            <line x1="481" y1="28" x2="481" y2="128" stroke="#cbd5e1" strokeWidth="1.5" strokeDasharray="5 4" />
+            {/* Cuadros 3, 5, 7 y 11 */}
+            <line x1="182" y1="28" x2="182" y2="128" stroke="#f8fafc" strokeWidth="2.5" />
+            <line x1="277" y1="28" x2="277" y2="128" stroke="#f8fafc" strokeWidth="2.5" />
+            <line x1="371" y1="28" x2="371" y2="128" stroke="#cbd5e1" strokeWidth="1.5" strokeDasharray="5 4" />
+            <line x1="560" y1="28" x2="560" y2="128" stroke="#facc15" strokeWidth="2" />
             {/* Pared izq label */}
             <line x1="40" y1="28" x2="580" y2="28" stroke="#1f7a5b" strokeWidth="6" />
             <text x="310" y="19" textAnchor="middle" fill="#86efac" fontSize="11" fontWeight="700">
-              PARED IZQUIERDA (30 m · Válido rebote / dos paredes)
+              PARED IZQUIERDA (11 Cuadros · 40 m · Válido rebote / dos paredes)
             </text>
             <text x="16" y="78" textAnchor="middle" fill="#fde047" fontSize="10" fontWeight="700" transform="rotate(-90 16 78)">
               FRONTIS
             </text>
-            <text x="229" y="144" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="700">
-              C3 · 10.5m (Falta)
+            <text x="182" y="144" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="700">
+              C3 (Falta)
             </text>
-            <text x="355" y="144" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="700">
-              C5 · 17.5m (Pasa)
+            <text x="277" y="144" textAnchor="middle" fill="#f8fafc" fontSize="10" fontWeight="700">
+              C5 (Pasa)
             </text>
-            <text x="481" y="144" textAnchor="middle" fill="#cbd5e1" fontSize="10">
-              C7 · 24.5m
+            <text x="371" y="144" textAnchor="middle" fill="#cbd5e1" fontSize="10">
+              C7
             </text>
-            <text x="292" y="82" textAnchor="middle" fill="#d9ff3f" fontSize="12" fontWeight="700">
-              ZONA VÁLIDA SAQUE
+            <text x="556" y="144" textAnchor="middle" fill="#facc15" fontSize="10" fontWeight="700">
+              C11 · 38.5m
             </text>
-            <text x="135" y="82" textAnchor="middle" fill="#fca5a5" fontSize="11" fontWeight="700">
+            <text x="229" y="82" textAnchor="middle" fill="#d9ff3f" fontSize="11" fontWeight="700">
+              SAQUE VÁLIDO
+            </text>
+            <text x="111" y="82" textAnchor="middle" fill="#fca5a5" fontSize="11" fontWeight="700">
               FALTA
             </text>
-            <text x="440" y="82" textAnchor="middle" fill="#fde68a" fontSize="11" fontWeight="700">
+            <text x="415" y="82" textAnchor="middle" fill="#fde68a" fontSize="11" fontWeight="700">
               PASA (Olímpico)
             </text>
             <text x="310" y="160" textAnchor="middle" fill="#fca5a5" fontSize="10" fontWeight="600">
@@ -80,7 +84,7 @@ export function RulesModal({ onClose }: RulesModalProps) {
           <div className="rounded-xl bg-white/5 border border-white/10 p-3.5">
             <h3 className="font-display font-bold text-limefront text-sm mb-1.5">Medidas y Chapa</h3>
             <p>
-              Cancha de <strong>30 m</strong> de largo × <strong>10 m</strong> de ancho × <strong>10 m</strong> de alto.
+              Cancha larga de <strong>11 cuadros (40 m)</strong> × <strong>10 m</strong> de ancho × <strong>10 m</strong> de alto.
               La <strong>chapa amarilla</strong> inferior está a <strong>1.0 m</strong>: golpear debajo o a la derecha de la línea roja del frontis da el punto al rival.
             </p>
           </div>

@@ -1,9 +1,22 @@
-import { RACKET_LENGTH, clamp, type PlayerState, type SwingSide } from '@frontenis/shared';
+import {
+  RACKET_LENGTH,
+  SWING_ANIM_DURATION,
+  clamp,
+  type PlayerState,
+  type SwingSide,
+} from '@frontenis/shared';
 import * as THREE from 'three';
 
+function lerpVal(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
 /**
- * Viewmodel en primera persona: antebrazo + muñequera + raqueta oficial (0.68 m)
- * montado directamente en la cámara para vista desde 1.53 m (persona de 1.65 m).
+ * Viewmodel en primera persona con barrido completo de pantalla:
+ * - Revés: la raqueta se traslada completamente al extremo izquierdo (-0.64), cae bajo la bola,
+ *   impacta al frente y termina arriba-derecha (+0.58).
+ * - Derecha: arma completamente al extremo derecho (+0.64), impulsa al frente y envuelve
+ *   sobre el hombro izquierdo (-0.44).
  */
 export class FirstPersonRacket {
   public readonly root = new THREE.Group();
@@ -48,19 +61,16 @@ export class FirstPersonRacket {
       side: THREE.DoubleSide,
     });
 
-    // Antebrazo derecho entrando desde esquina inferior derecha
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.36, 0.085), skinMat);
-    arm.position.set(0.04, -0.24, 0.14);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.38, 0.085), skinMat);
+    arm.position.set(0.04, -0.25, 0.14);
     arm.rotation.set(0.65, -0.1, 0.18);
     this.pivot.add(arm);
 
-    // Muñequera deportiva
     const wristband = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.065, 0.095), bandMat);
     wristband.position.set(0.015, -0.09, 0.04);
     wristband.rotation.set(0.65, -0.1, 0.18);
     this.pivot.add(wristband);
 
-    // Raqueta oficial 0.68 m (escala real)
     const handleLen = RACKET_LENGTH * 0.41;
     const headRadiusY = RACKET_LENGTH * 0.25;
     const headRadiusX = 0.13;
@@ -125,7 +135,7 @@ export class FirstPersonRacket {
     const gridGeo = new THREE.BufferGeometry().setFromPoints(gridPoints);
     this.pivot.add(new THREE.LineSegments(gridGeo, lineMat));
 
-    // Arco de estela luminoso en 1P para Derecha / Revés / Remate / Fallo
+    // Arco de estela luminoso en 1P
     this.swooshMat = new THREE.MeshBasicMaterial({
       color: '#d9ff3f',
       side: THREE.DoubleSide,
@@ -135,7 +145,7 @@ export class FirstPersonRacket {
       depthWrite: false,
     });
     this.swooshArc = new THREE.Mesh(
-      new THREE.RingGeometry(0.24, 0.36, 20, 1, 0, Math.PI * 0.78),
+      new THREE.RingGeometry(0.24, 0.38, 22, 1, 0, Math.PI * 0.85),
       this.swooshMat,
     );
     this.swooshArc.position.set(0, 0.28, -0.08);
@@ -173,15 +183,22 @@ export class FirstPersonRacket {
     } else if (player.swingTimer > 0 && player.lastSwingQuality === 'remate') {
       this.frameMat.color.set('#fb7185');
       this.stringsMat.color.set('#facc15');
-      this.stringsMat.opacity = 0.7;
+      this.stringsMat.opacity = 0.72;
+    } else if (player.chargeActive && player.chargeLevel >= 0.85) {
+      this.frameMat.color.set('#facc15');
+      this.stringsMat.color.set('#fde047');
+      this.stringsMat.opacity = 0.65;
     } else if (effectActive) {
       this.frameMat.color.set('#67e8f9');
       this.stringsMat.color.set('#67e8f9');
       this.stringsMat.opacity = 0.56;
-    } else if (player.swingTimer > 0 && player.swingSide === 'backhand') {
+    } else if (
+      (player.swingTimer > 0 && player.swingSide === 'backhand') ||
+      (player.chargeActive && player.swingSide === 'backhand')
+    ) {
       this.frameMat.color.set('#38bdf8');
       this.stringsMat.color.set('#bae6fd');
-      this.stringsMat.opacity = 0.5;
+      this.stringsMat.opacity = 0.52;
     } else {
       this.frameMat.color.set('#d9ff3f');
       this.stringsMat.color.set('#ecfccb');
@@ -189,7 +206,7 @@ export class FirstPersonRacket {
     }
 
     if (player.swingTimer > 0) {
-      const p = clamp(1 - player.swingTimer / 0.28, 0, 1);
+      const p = clamp(1 - player.swingTimer / SWING_ANIM_DURATION, 0, 1);
       const arc = Math.sin(p * Math.PI);
       const isBackhand = player.swingSide === 'backhand';
       const isAlta = player.swingType === 'alta';
@@ -199,118 +216,159 @@ export class FirstPersonRacket {
       this.swooshArc.visible = true;
 
       if (isSmash) {
-        this.root.position.set(
-          this.restPos.x - (isBackhand ? 0.36 : 0.08) * arc + bobX,
-          this.restPos.y + 0.36 - p * 0.36 + bobY,
-          this.restPos.z - arc * 0.22,
-        );
-        this.pivot.rotation.set(
-          this.restRot.x - 1.38 + p * 1.95,
-          this.restRot.y + (isBackhand ? -0.95 : 0.95) * arc,
-          this.restRot.z + (isBackhand ? -0.55 : 0.55) * arc,
-        );
+        if (p < 0.28) {
+          const w = p / 0.28;
+          this.root.position.set(
+            lerpVal(this.restPos.x, isBackhand ? -0.22 : 0.28, w) + bobX,
+            lerpVal(this.restPos.y, 0.24, w) + bobY,
+            lerpVal(this.restPos.z, -0.72, w),
+          );
+          this.pivot.rotation.set(lerpVal(this.restRot.x, -1.25, w), this.restRot.y, this.restRot.z);
+        } else {
+          const k = (p - 0.28) / 0.72;
+          this.root.position.set(
+            lerpVal(isBackhand ? -0.22 : 0.28, isBackhand ? 0.34 : -0.3, k) + bobX,
+            lerpVal(0.24, -0.58, k) + bobY,
+            lerpVal(-0.72, -1.04, Math.sin(k * Math.PI)),
+          );
+          this.pivot.rotation.set(
+            lerpVal(-1.25, 0.95, k),
+            lerpVal(this.restRot.y, isBackhand ? -0.9 : 0.9, k),
+            lerpVal(this.restRot.z, isBackhand ? 0.65 : -0.65, k),
+          );
+        }
         this.swooshMat.color.set('#facc15');
-        this.swooshMat.opacity = 0.72 * arc;
-        this.swooshArc.scale.set(isBackhand ? -1.2 : 1.2, 1.2, 1);
-        this.swooshArc.rotation.z = (isBackhand ? 0.6 : -0.6) - p * 1.1;
+        this.swooshMat.opacity = 0.75 * arc;
+        this.swooshArc.scale.set(isBackhand ? -1.25 : 1.25, 1.25, 1);
+        this.swooshArc.rotation.z = (isBackhand ? 0.7 : -0.7) - p * 1.2;
       } else if (isBackhand) {
-        // Revés en 2 fases: cruza suavemente a la izquierda y barre hacia la derecha
+        // REVÉS 1P COMPLETO: extremo izquierdo (-0.64) -> drop -> contacto centro-izq -> terminación alta derecha (+0.58)
         let tx: number;
         let ty: number;
         let tz: number;
         let rx: number;
         let ry: number;
         let rz: number;
-        if (p < 0.28) {
-          const w = p / 0.28;
-          tx = this.restPos.x + (-0.34 - this.restPos.x) * w + bobX;
-          ty = this.restPos.y + w * 0.05 + bobY;
-          tz = this.restPos.z - w * 0.04;
-          rx = this.restRot.x - w * 0.16;
-          ry = this.restRot.y + (1.35 - this.restRot.y) * w;
-          rz = this.restRot.z + (-0.95 - this.restRot.z) * w;
+        if (p < 0.22) {
+          const w = p / 0.22;
+          tx = lerpVal(this.root.position.x, -0.64, w) + bobX;
+          ty = lerpVal(this.restPos.y, -0.44, w) + bobY;
+          tz = lerpVal(this.restPos.z, -0.76, w);
+          rx = lerpVal(this.restRot.x, 0.12, w);
+          ry = lerpVal(this.restRot.y, 1.55, w);
+          rz = lerpVal(this.restRot.z, -1.12, w);
+        } else if (p < 0.54) {
+          const k = (p - 0.22) / 0.32;
+          tx = lerpVal(-0.64, -0.04, k) + bobX;
+          ty = lerpVal(-0.44, isAlta ? -0.1 : -0.26, k) + bobY;
+          tz = lerpVal(-0.76, -1.04, Math.sin(k * Math.PI * 0.5));
+          rx = lerpVal(0.12, isAlta ? -0.82 : -0.48, k);
+          ry = lerpVal(1.55, 0.05, k);
+          rz = lerpVal(-1.12, 0.05, k);
         } else {
-          const k = (p - 0.28) / 0.72;
-          tx = -0.34 + (0.42 - -0.34) * k + bobX;
-          ty = this.restPos.y + 0.05 + Math.sin(k * Math.PI) * (isAlta ? 0.22 : 0.08) + bobY;
-          tz = this.restPos.z - 0.04 - Math.sin(k * Math.PI) * 0.16;
-          rx = this.restRot.x - 0.16 - Math.sin(k * Math.PI) * (isAlta ? 1.05 : 0.62);
-          ry = 1.35 + (-1.05 - 1.35) * k;
-          rz = -0.95 + (0.75 - -0.95) * k;
+          const f = (p - 0.54) / 0.46;
+          tx = lerpVal(-0.04, 0.58, f) + bobX;
+          ty = lerpVal(isAlta ? -0.1 : -0.26, isAlta ? 0.26 : 0.14, f) + bobY;
+          tz = lerpVal(-1.04, -0.78, f);
+          rx = lerpVal(isAlta ? -0.82 : -0.48, isAlta ? -1.18 : -0.82, f);
+          ry = lerpVal(0.05, -1.15, f);
+          rz = lerpVal(0.05, 0.92, f);
         }
         this.root.position.set(tx, ty, tz);
         this.pivot.rotation.set(rx, ry, rz + whiffWobble);
 
         this.swooshMat.color.set(isWhiff ? '#fb7185' : '#38bdf8');
-        this.swooshMat.opacity = (isWhiff ? 0.34 : 0.58) * arc;
-        this.swooshArc.scale.set(-1, 1, 1);
-        this.swooshArc.rotation.z = Math.PI * 0.15 + p * 0.9;
+        this.swooshMat.opacity = (isWhiff ? 0.34 : 0.62) * arc;
+        this.swooshArc.scale.set(-1.15, 1.15, 1);
+        this.swooshArc.rotation.z = Math.PI * 0.18 + p * 1.15;
       } else {
-        // Derecha en 2 fases: abre ancho a la derecha y cruza hacia la izquierda
+        // DERECHA 1P COMPLETA: extremo derecho (+0.64) -> drop -> contacto centro-der -> terminación sobre hombro izq (-0.44)
         let tx: number;
         let ty: number;
         let tz: number;
         let rx: number;
         let ry: number;
         let rz: number;
-        if (p < 0.28) {
-          const w = p / 0.28;
-          tx = this.restPos.x + (0.52 - this.restPos.x) * w + bobX;
-          ty = this.restPos.y + w * 0.06 + bobY;
-          tz = this.restPos.z + w * 0.06;
-          rx = this.restRot.x + w * 0.12;
-          ry = this.restRot.y + (-0.95 - this.restRot.y) * w;
-          rz = this.restRot.z + (0.65 - this.restRot.z) * w;
+        if (p < 0.22) {
+          const w = p / 0.22;
+          tx = lerpVal(this.root.position.x, 0.64, w) + bobX;
+          ty = lerpVal(this.restPos.y, -0.42, w) + bobY;
+          tz = lerpVal(this.restPos.z, -0.66, w);
+          rx = lerpVal(this.restRot.x, 0.48, w);
+          ry = lerpVal(this.restRot.y, -1.15, w);
+          rz = lerpVal(this.restRot.z, 0.82, w);
+        } else if (p < 0.54) {
+          const k = (p - 0.22) / 0.32;
+          tx = lerpVal(0.64, 0.06, k) + bobX;
+          ty = lerpVal(-0.42, isAlta ? -0.1 : -0.26, k) + bobY;
+          tz = lerpVal(-0.66, -1.04, Math.sin(k * Math.PI * 0.5));
+          rx = lerpVal(0.48, isAlta ? -0.82 : -0.48, k);
+          ry = lerpVal(-1.15, 0.05, k);
+          rz = lerpVal(0.82, -0.05, k);
         } else {
-          const k = (p - 0.28) / 0.72;
-          tx = 0.52 + (-0.18 - 0.52) * k + bobX;
-          ty = this.restPos.y + 0.06 + Math.sin(k * Math.PI) * (isAlta ? 0.24 : 0.09) + bobY;
-          tz = this.restPos.z + 0.06 - Math.sin(k * Math.PI) * 0.22;
-          rx = this.restRot.x + 0.12 - Math.sin(k * Math.PI) * (isAlta ? 1.15 : 0.72);
-          ry = -0.95 + (1.15 - -0.95) * k;
-          rz = 0.65 + (-0.85 - 0.65) * k;
+          const f = (p - 0.54) / 0.46;
+          tx = lerpVal(0.06, -0.44, f) + bobX;
+          ty = lerpVal(isAlta ? -0.1 : -0.26, isAlta ? 0.26 : 0.16, f) + bobY;
+          tz = lerpVal(-1.04, -0.74, f);
+          rx = lerpVal(isAlta ? -0.82 : -0.48, isAlta ? -1.15 : -0.78, f);
+          ry = lerpVal(0.05, 1.25, f);
+          rz = lerpVal(-0.05, -0.95, f);
         }
         this.root.position.set(tx, ty, tz);
         this.pivot.rotation.set(rx, ry, rz + whiffWobble);
 
         this.swooshMat.color.set(isWhiff ? '#fb7185' : '#d9ff3f');
-        this.swooshMat.opacity = (isWhiff ? 0.34 : 0.58) * arc;
-        this.swooshArc.scale.set(1, 1, 1);
-        this.swooshArc.rotation.z = -Math.PI * 0.15 - p * 0.9;
+        this.swooshMat.opacity = (isWhiff ? 0.34 : 0.62) * arc;
+        this.swooshArc.scale.set(1.15, 1.15, 1);
+        this.swooshArc.rotation.z = -Math.PI * 0.18 - p * 1.15;
       }
-    } else if (player.serveCharging) {
+    } else if (player.chargeActive || player.serveCharging) {
+      // Carga progresiva del golpe (mueve la raqueta hasta el extremo izquierdo en Revés o extremo derecho en Derecha)
       this.swooshArc.visible = false;
       this.swooshMat.opacity = 0;
-      const chargeSide = player.swingSide === 'backhand' ? -1 : 1;
-      const lerp = Math.min(1, dt * 12);
-      const targetX = this.restPos.x + chargeSide * 0.14 + (chargeSide < 0 ? -0.28 : 0);
-      const targetY = this.restPos.y + 0.1;
-      const targetZ = this.restPos.z + 0.16;
-      this.root.position.x += (targetX - this.root.position.x) * lerp;
-      this.root.position.y += (targetY - this.root.position.y) * lerp;
-      this.root.position.z += (targetZ - this.root.position.z) * lerp;
-      this.pivot.rotation.x += (this.restRot.x + 0.45 - this.pivot.rotation.x) * lerp;
-      this.pivot.rotation.y += (this.restRot.y - chargeSide * 0.85 - this.pivot.rotation.y) * lerp;
-      this.pivot.rotation.z += (this.restRot.z + chargeSide * 0.4 - this.pivot.rotation.z) * lerp;
+      const isBackhand = player.swingSide === 'backhand';
+      const c = clamp(player.chargeLevel || 0.45, 0.2, 1);
+      const tremor = c >= 0.88 ? Math.sin(performance.now() * 0.055) * 0.012 : 0;
+      const lerp = Math.min(1, dt * 13);
+
+      const targetX = isBackhand
+        ? lerpVal(this.restPos.x, -0.62, c) + tremor
+        : lerpVal(this.restPos.x, 0.64, c) + tremor;
+      const targetY = lerpVal(this.restPos.y, -0.34, c) + bobY;
+      const targetZ = isBackhand
+        ? lerpVal(this.restPos.z, -0.74, c)
+        : lerpVal(this.restPos.z, -0.64, c);
+
+      this.root.position.x = lerpVal(this.root.position.x, targetX, lerp);
+      this.root.position.y = lerpVal(this.root.position.y, targetY, lerp);
+      this.root.position.z = lerpVal(this.root.position.z, targetZ, lerp);
+
+      const targetRx = isBackhand ? lerpVal(this.restRot.x, 0.18, c) : lerpVal(this.restRot.x, 0.52, c);
+      const targetRy = isBackhand ? lerpVal(this.restRot.y, 1.48, c) : lerpVal(this.restRot.y, -1.12, c);
+      const targetRz = isBackhand ? lerpVal(this.restRot.z, -1.06, c) : lerpVal(this.restRot.z, 0.78, c);
+
+      this.pivot.rotation.x = lerpVal(this.pivot.rotation.x, targetRx, lerp);
+      this.pivot.rotation.y = lerpVal(this.pivot.rotation.y, targetRy, lerp);
+      this.pivot.rotation.z = lerpVal(this.pivot.rotation.z, targetRz, lerp);
     } else {
       this.swooshArc.visible = false;
       this.swooshMat.opacity = 0;
       const readyBackhand = expectedReadySide === 'backhand';
       const readyForehand = expectedReadySide === 'forehand';
       const targetX =
-        this.restPos.x + bobX + (readyBackhand ? -0.34 : readyForehand ? 0.08 : 0);
+        this.restPos.x + bobX + (readyBackhand ? -0.66 : readyForehand ? 0.14 : 0);
       const targetY = this.restPos.y + bobY + (effectActive ? 0.03 : 0);
       const targetZ = this.restPos.z - (effectActive ? 0.04 : 0);
-      const lerp = Math.min(1, dt * 12);
-      this.root.position.x += (targetX - this.root.position.x) * lerp;
-      this.root.position.y += (targetY - this.root.position.y) * lerp;
-      this.root.position.z += (targetZ - this.root.position.z) * lerp;
+      const lerp = Math.min(1, dt * 11);
+      this.root.position.x = lerpVal(this.root.position.x, targetX, lerp);
+      this.root.position.y = lerpVal(this.root.position.y, targetY, lerp);
+      this.root.position.z = lerpVal(this.root.position.z, targetZ, lerp);
 
-      const tilt = effectActive ? -0.35 : readyBackhand ? 0.55 : readyForehand ? -0.2 : 0;
-      const rollTilt = effectActive ? 0.18 : readyBackhand ? 0.25 : 0;
-      this.pivot.rotation.x += (this.restRot.x - this.pivot.rotation.x) * lerp;
-      this.pivot.rotation.y += (this.restRot.y + tilt - this.pivot.rotation.y) * lerp;
-      this.pivot.rotation.z += (this.restRot.z - rollTilt - this.pivot.rotation.z) * lerp;
+      const tiltY = effectActive ? -0.35 : readyBackhand ? 1.15 : readyForehand ? -0.32 : 0;
+      const tiltZ = effectActive ? -0.18 : readyBackhand ? -0.62 : readyForehand ? 0.25 : 0;
+      this.pivot.rotation.x = lerpVal(this.pivot.rotation.x, this.restRot.x, lerp);
+      this.pivot.rotation.y = lerpVal(this.pivot.rotation.y, this.restRot.y + tiltY, lerp);
+      this.pivot.rotation.z = lerpVal(this.pivot.rotation.z, this.restRot.z + tiltZ, lerp);
     }
   }
 }

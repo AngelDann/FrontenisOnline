@@ -119,6 +119,21 @@ export function GameHUD({
     localAimX < -0.25 ? '← Pared' : localAimX > 0.25 ? '→ Derecha' : '↑ Centro';
   const headingLabel = headingLabelFromYaw(fpLook.yaw);
 
+  const rallyPowerPct = Math.round(
+    (serveChargeState.charging && serveChargeState.mode === 'rally' ? serveChargeState.power : 0) *
+      100,
+  );
+  const rallyPowerLabel =
+    rallyPowerPct === 0
+      ? 'Mantén clic / gatillo para cargar fuerza'
+      : rallyPowerPct < 30
+        ? 'SUAVE · Dejada'
+        : rallyPowerPct < 68
+          ? 'MEDIO · Control'
+          : rallyPowerPct < 88
+            ? 'FUERTE · Drive'
+            : '¡MÁXIMA POTENCIA!';
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
       {/* Crosshair sutil al centro cuando la mira libre 360° está activa en 1P */}
@@ -345,6 +360,75 @@ export function GameHUD({
           </div>
         )}
 
+        {/* Barra de carga de fuerza de golpe durante el rally */}
+        {state.phase === 'rally' && state.activeTeam === localTeam && (
+          <div
+            className={`w-[320px] max-w-[90vw] px-3.5 py-2 rounded-2xl hud-glass border transition-all ${
+              serveChargeState.charging && serveChargeState.mode === 'rally'
+                ? 'border-amber-300/65 shadow-[0_0_20px_rgba(250,204,21,0.3)]'
+                : 'border-white/15 opacity-90'
+            }`}
+          >
+            <div className="flex items-center justify-between text-[10px] font-bold mb-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-200 uppercase tracking-wider">Fuerza de golpe</span>
+                {serveChargeState.charging && serveChargeState.mode === 'rally' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-extrabold ${
+                      serveChargeState.side === 'backhand'
+                        ? 'bg-cyan-400/25 text-cyan-200'
+                        : 'bg-limefront/25 text-limefront'
+                    }`}
+                  >
+                    {serveChargeState.side === 'backhand' ? '← Revés' : 'Derecha →'}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-slate-300">{serveDirLabel}</span>
+                <span className="font-mono text-white tabular-nums">{rallyPowerPct}%</span>
+              </div>
+            </div>
+
+            <div className="relative h-3 rounded-full overflow-hidden bg-slate-950/90 border border-white/15">
+              <div className="absolute inset-0 flex opacity-25">
+                <div className="w-[30%] bg-sky-400" />
+                <div className="w-[38%] bg-lime-400" />
+                <div className="w-[20%] bg-amber-400" />
+                <div className="w-[12%] bg-rose-500" />
+              </div>
+              {serveChargeState.charging && serveChargeState.mode === 'rally' && (
+                <div
+                  className="absolute inset-y-0 left-0 transition-none"
+                  style={{
+                    width: `${rallyPowerPct}%`,
+                    background:
+                      rallyPowerPct < 30
+                        ? 'linear-gradient(90deg, #38bdf8, #67e8f9)'
+                        : rallyPowerPct < 68
+                          ? 'linear-gradient(90deg, #84cc16, #d9ff3f)'
+                          : rallyPowerPct < 88
+                            ? 'linear-gradient(90deg, #facc15, #fb923c)'
+                            : 'linear-gradient(90deg, #f97316, #f43f5e)',
+                  }}
+                />
+              )}
+              {serveChargeState.charging && serveChargeState.mode === 'rally' && (
+                <div
+                  className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_8px_#fff]"
+                  style={{ left: `calc(${rallyPowerPct}% - 2px)` }}
+                />
+              )}
+            </div>
+
+            <div className="flex justify-between items-center text-[9px] font-bold mt-1">
+              <span className="text-sky-300">Dejada</span>
+              <span className="text-slate-200">{rallyPowerLabel}</span>
+              <span className="text-rose-300">Máx</span>
+            </div>
+          </div>
+        )}
+
         {/* Indicador principal Derecha / Revés según dónde esté la pelota */}
         {showSideCue && (
           <div className="flex items-center gap-2.5">
@@ -511,10 +595,10 @@ export function GameHUD({
                 ? 'Q/E Girar 360° · R Ver atrás · C Centrar · F Libre 360° · '
                 : ''}
               {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · Stick Der Mira · LT/X Revés (izq) · RT/A Derecha (der) · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
+                ? 'Stick Izq Mover · Stick Der Mira · Mantén LT/RT Cargar Revés/Derecha · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
                 : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Mouse Mira · Clic Izq Revés (izq) · Clic Der Derecha (der) · Apuntar arriba Globo · Shift/Espacio Efecto+ · V 1P/3P'
-                  : 'WASD Mover · J/1 Revés (izq) · K/2 Derecha (der) · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
+                  ? 'WASD Mover · Mouse Mira · Mantén Clic Izq (Revés) / Clic Der (Derecha) para cargar fuerza · Apuntar arriba Globo · Shift Efecto+ · V 1P/3P'
+                  : 'WASD Mover · Mantén J/1 (Revés) / K/2 (Derecha) cargar fuerza · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
             </div>
 
             {onQuickShot && (

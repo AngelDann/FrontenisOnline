@@ -3,9 +3,11 @@ import {
   CONTRACANCHA_MAX_X,
   COURT_LENGTH,
   COURT_WIDTH,
+  CUADRO_11_Z,
   CUADRO_3_Z,
   CUADRO_5_Z,
   CUADRO_7_Z,
+  CUADRO_COUNT,
   CUADRO_SPACING,
   WALL_HEIGHT,
 } from '@frontenis/shared';
@@ -57,7 +59,7 @@ function makeStuccoTexture(baseHex: string, darkHex: string, signText?: string):
     ctx.fillStyle = '#fef08a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('CANCHA OFICIAL · 30 METROS', 500, 151);
+    ctx.fillText('CANCHA OFICIAL · 11 CUADROS (40 m)', 500, 151);
 
     ctx.font = '800 84px "Space Grotesk", "Segoe UI", sans-serif';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
@@ -94,7 +96,7 @@ function makeWallSignMesh(): THREE.Mesh {
   ctx.fillStyle = '#fef08a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('CANCHA OFICIAL · 30 METROS', 512, 112);
+  ctx.fillText('CANCHA OFICIAL · 11 CUADROS (40 m)', 512, 112);
 
   ctx.font = '800 132px "Space Grotesk", "Segoe UI", sans-serif';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
@@ -133,7 +135,7 @@ function makeFloorTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 6);
+  tex.repeat.set(3, 8);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -375,11 +377,12 @@ export function buildFrontenisCourt(scene: THREE.Scene): {
   backLine.position.set(COURT_WIDTH / 2, 0.013, COURT_LENGTH);
   scene.add(backLine);
 
-  // Líneas blancas oficiales de Falta (Cuadro 3), Pasa/Saque Olímpico (Cuadro 5) y Cuadro 7
+  // Líneas blancas oficiales de Falta (Cuadro 3), Pasa/Saque Olímpico (Cuadro 5), Cuadro 7 y Cuadro 11
   const linePositions = [
     { z: CUADRO_3_Z, width: 0.11 },
     { z: CUADRO_5_Z, width: 0.11 },
     { z: CUADRO_7_Z, width: 0.08 },
+    { z: CUADRO_11_Z, width: 0.09 },
   ];
   for (const lp of linePositions) {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(COURT_WIDTH, lp.width), whiteLineMat);
@@ -402,9 +405,9 @@ export function buildFrontenisCourt(scene: THREE.Scene): {
   frontisServeZoneMesh.position.set(COURT_WIDTH / 2, 0.008, (CUADRO_3_Z + CUADRO_5_Z) / 2);
   scene.add(frontisServeZoneMesh);
 
-  // Marcas y números amarillos de cuadros (1 a 8) en la pared izquierda
+  // Marcas y números amarillos de cuadros (1 a 11) en la pared izquierda
   const yellowTickMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
-  for (let c = 1; c <= 8; c++) {
+  for (let c = 1; c <= CUADRO_COUNT; c++) {
     const z = c * CUADRO_SPACING;
     const vTick = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.85, 0.08), yellowTickMat);
     vTick.position.set(0.03, 0.425, z);
@@ -444,17 +447,17 @@ export function buildFrontenisCourt(scene: THREE.Scene): {
   topRail.position.set(fenceX, 3.42, COURT_LENGTH / 2 + 0.5);
   scene.add(topRail);
 
-  // Bancas blancas en la contracancha
-  for (const bz of [7.5, 14.2, 21.0, 27.0]) {
+  // Bancas blancas en la contracancha a lo largo de los 11 cuadros
+  for (const bz of [7.5, 15.0, 22.5, 30.0, 36.5]) {
     const bench = makeBench();
     bench.position.set(CONTRACANCHA_MAX_X - 0.68, 0, bz);
     scene.add(bench);
   }
 
-  // Torres de luminarias exteriores (altura real 11.0 m, sobrepasan frontis de 10 m)
+  // Torres de luminarias exteriores (altura real 11.0 m, cubriendo los 40 m)
   const lampHeadMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.6 });
   const lampGlowMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
-  for (const lz of [4.5, 15.0, 25.5]) {
+  for (const lz of [5.5, 16.5, 27.5, 37.0]) {
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.14, 11.0, 8), postMat);
     pole.position.set(fenceX + 0.35, 5.5, lz);
     pole.castShadow = true;
@@ -481,11 +484,14 @@ export function buildFrontenisCourt(scene: THREE.Scene): {
     { x: 18.4, z: 18.5, s: 1.2 },
     { x: 22.0, z: 23.0, s: 1.35 },
     { x: 18.6, z: 27.6, s: 1.1 },
-    { x: 16.4, z: 32.2, s: 1.25 },
+    { x: 21.4, z: 32.8, s: 1.32 },
+    { x: 18.5, z: 37.8, s: 1.18 },
+    { x: 16.4, z: 42.2, s: 1.25 },
     { x: 14.5, z: -3.2, s: 1.2 },
     { x: 22.0, z: -2.0, s: 1.45 },
     { x: 25.8, z: 10.0, s: 1.5 },
     { x: 26.2, z: 19.5, s: 1.45 },
+    { x: 25.6, z: 31.5, s: 1.48 },
   ];
   treeCoords.forEach((t, idx) => {
     const tree = makeLowPolyTree(t.s, idx + 1);
@@ -493,9 +499,9 @@ export function buildFrontenisCourt(scene: THREE.Scene): {
     scene.add(tree);
   });
 
-  // Pequeña línea de gradas/arbustos bajos tras frontis
+  // Pequeña línea de gradas/arbustos bajos tras contracancha
   const hedgeMat = new THREE.MeshStandardMaterial({ color: '#3b6836', roughness: 0.9, flatShading: true });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 8; i++) {
     const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + (i % 2) * 0.35, 0), hedgeMat);
     bush.position.set(16.6, 0.7, 2 + i * 5.2);
     bush.scale.set(1.2, 0.85, 1.8);

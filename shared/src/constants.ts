@@ -1,6 +1,12 @@
-// Medidas oficiales FIPV - Frontón de 30 metros (1 unidad = 1 metro)
+// Medidas oficiales Frontón Largo de 11 Cuadros (1 unidad = 1 metro)
 // Escala real 1:1 tomando como referencia un jugador de 1.65 m de estatura
-export const COURT_LENGTH = 30.0; // z = 0 (frontis) -> z = 30 (rebote)
+export const CUADRO_SPACING = 3.5;
+export const CUADRO_COUNT = 11;
+export const CUADRO_3_Z = CUADRO_SPACING * 3; // 10.5 m (falta / saque preolímpico)
+export const CUADRO_5_Z = CUADRO_SPACING * 5; // 17.5 m (saque olímpico / pasa)
+export const CUADRO_7_Z = CUADRO_SPACING * 7; // 24.5 m
+export const CUADRO_11_Z = CUADRO_SPACING * CUADRO_COUNT; // 38.5 m (marca del cuadro 11)
+export const COURT_LENGTH = 40.0; // z = 0 (frontis) -> z = 40 (rebote detrás del cuadro 11)
 export const COURT_WIDTH = 10.0; // x = 0 (pared izquierda) -> x = 10 (línea roja contracancha)
 export const CONTRACANCHA_WIDTH = 4.5;
 export const CONTRACANCHA_MAX_X = COURT_WIDTH + CONTRACANCHA_WIDTH; // 14.5 m espacio exterior
@@ -12,34 +18,32 @@ export const PLAYER_HEIGHT = 1.65; // Estatura total de suela a coronilla
 export const PLAYER_EYE_HEIGHT = 1.53; // Altura real de ojos (cámara en primera persona)
 export const RACKET_LENGTH = 0.68; // Longitud reglamentaria raqueta frontenis (68 cm)
 
-// Divisiones de cuadros (3.5 m por cuadro en frontón de 30 m)
-export const CUADRO_SPACING = 3.5;
-export const CUADRO_3_Z = CUADRO_SPACING * 3; // 10.5 m (falta / saque preolímpico)
-export const CUADRO_5_Z = CUADRO_SPACING * 5; // 17.5 m (saque olímpico / pasa)
-export const CUADRO_7_Z = CUADRO_SPACING * 7; // 24.5 m
-
 // Límites de movimiento de los jugadores (a escala de 1.65 m)
 export const PLAYER_MIN_X = 0.55;
 export const PLAYER_MAX_X = 13.7;
 export const PLAYER_MIN_Z = 1.9;
-export const PLAYER_MAX_Z = 29.0;
+export const PLAYER_MAX_Z = 39.0;
 export const PLAYER_RADIUS = 0.36;
 export const PLAYER_SPEED = 8.5; // m/s velocidad de carrera
 export const PLAYER_ACCEL = 42.0;
 export const PLAYER_REACH_XZ = 2.3; // Alcance lateral + brazo + raqueta de 0.68 m
 export const PLAYER_REACH_Y = 2.95; // Alcance vertical (1.65 m + brazo + raqueta + salto leve)
 export const SWING_SIDE_CENTER_TOLERANCE = 0.28; // Tolerancia central donde ambos lados conectan
-export const SHOT_BUFFER_SECONDS = 0.2;
+export const SWING_ANIM_DURATION = 0.42; // Duración del swing completo (4 fases)
+export const SHOT_BUFFER_SECONDS = 0.22;
 
-// Física de la pelota
+// Física realista de la pelota (arrastre aerodinámico cuadrático + fricción en paredes y suelo)
 export const GRAVITY = 15.8;
 export const BALL_RADIUS = 0.11;
-export const AIR_DRAG = 0.08;
-export const FLOOR_RESTITUTION = 0.72;
-export const FLOOR_FRICTION = 0.89;
-export const FRONTIS_RESTITUTION = 0.84;
-export const SIDE_WALL_RESTITUTION = 0.83;
-export const BACK_WALL_RESTITUTION = 0.78;
+export const AIR_DRAG_LINEAR = 0.14;
+export const AIR_DRAG_QUADRATIC = 0.0115; // a_drag = -(k_lin + k_quad * |v|) * v (decaída exponencial/no lineal)
+export const AIR_DRAG = AIR_DRAG_LINEAR;
+export const FLOOR_RESTITUTION = 0.68;
+export const FLOOR_FRICTION = 0.80;
+export const FRONTIS_RESTITUTION = 0.78;
+export const FRONTIS_TANGENTIAL_FRICTION = 0.92;
+export const SIDE_WALL_RESTITUTION = 0.78;
+export const BACK_WALL_RESTITUTION = 0.70;
 export const PHYSICS_HZ = 60;
 export const FIXED_DT = 1 / PHYSICS_HZ;
 export const PHYSICS_SUBSTEPS = 4;

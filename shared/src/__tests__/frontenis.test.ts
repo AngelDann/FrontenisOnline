@@ -3,11 +3,14 @@ import test from 'node:test';
 import {
   BALL_RADIUS,
   CHAPA_HEIGHT,
+  COURT_LENGTH,
   COURT_WIDTH,
+  CUADRO_11_Z,
   CUADRO_3_Z,
   CUADRO_5_Z,
   FIXED_DT,
   FrontenisMatchEngine,
+  PLAYER_MAX_Z,
   aimToFrontisPoint,
   applyPasa,
   applyPoint,
@@ -388,4 +391,63 @@ test('Mecánica principal Derecha/Revés: lado incorrecto falla (swing_miss) y l
     engine.step(FIXED_DT);
     assert.ok(engine.state.ball.vz < 0, `En el centro, ${side} debe conectar`);
   }
+});
+
+test('Cancha ampliada hasta Cuadro 11 (40 m)', () => {
+  assert.equal(CUADRO_11_Z, 38.5);
+  assert.ok(COURT_LENGTH >= 38.5, `COURT_LENGTH debe cubrir Cuadro 11, fue ${COURT_LENGTH}`);
+  assert.ok(PLAYER_MAX_Z >= CUADRO_11_Z, `PLAYER_MAX_Z debe permitir llegar al Cuadro 11`);
+});
+
+test('Velocidad no lineal (arrastre cuadrático): frena más fuerte al inicio y pierde velocidad en frontis y piso', () => {
+  const ball = createInitialBall(5.0, 2.2, 26.0);
+  ball.vx = 0;
+  ball.vy = 2.0;
+  ball.vz = -48.0; // ~173 km/h inicial
+  ball.isServeBall = false;
+
+  const v0 = Math.hypot(ball.vx, ball.vy, ball.vz);
+  for (let i = 0; i < 15; i++) stepBallPhysics(ball, FIXED_DT, 'olimpico'); // 0.25 s
+  const v1 = Math.hypot(ball.vx, ball.vy, ball.vz);
+  for (let i = 0; i < 15; i++) stepBallPhysics(ball, FIXED_DT, 'olimpico'); // otros 0.25 s
+  const v2 = Math.hypot(ball.vx, ball.vy, ball.vz);
+
+  const drop1 = v0 - v1;
+  const drop2 = v1 - v2;
+  assert.ok(drop1 > 4.0, `La pelota debería perder velocidad apreciable en 0.25 s (perdió ${drop1.toFixed(2)} m/s)`);
+  assert.ok(drop1 > drop2, `La decaída debe ser exponencial/no lineal: drop1 (${drop1.toFixed(2)}) > drop2 (${drop2.toFixed(2)})`);
+});
+
+test('Barra de carga en rally: golpe cargado al 100% sale mucho más rápido que dejada al 18%', () => {
+  const soft = computeShotVelocity({
+    x: 4.5,
+    y: 1.25,
+    z: 16.0,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: -0.3,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.18,
+  });
+  const full = computeShotVelocity({
+    x: 4.5,
+    y: 1.25,
+    z: 16.0,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: -0.3,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 1.0,
+  });
+  const softKmh = speedToKmh(soft.vx, soft.vy, soft.vz);
+  const fullKmh = speedToKmh(full.vx, full.vy, full.vz);
+  assert.ok(fullKmh > softKmh + 40, `Carga 100% (${fullKmh} km/h) debería superar por >40 km/h a carga 18% (${softKmh} km/h)`);
 });

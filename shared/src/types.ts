@@ -95,7 +95,10 @@ export interface PlayerInput {
   effectHeld: boolean;
   shotRequest: ShotType | null;
   swingSide?: SwingSide;
-  servePower?: number; // 0..1 potencia al soltar saque
+  shotPower?: number; // 0..1 fuerza cargada al soltar (rally o saque)
+  chargeActive?: boolean; // true mientras el jugador mantiene carga de golpe
+  chargeLevel?: number; // 0..1 nivel en vivo de la barra de carga
+  servePower?: number; // alias retrocompatible para saque
   serveCharging?: boolean;
 }
 
@@ -118,6 +121,8 @@ export interface PlayerState {
   swingSide: SwingSide;
   lastSwingQuality: ShotQuality;
   serveCharging: boolean;
+  chargeActive: boolean;
+  chargeLevel: number;
   wrongSideTimer: number; // > 0 tras fallar golpe por lado incorrecto
   expectedSide: SwingSide | null;
   aimX: number;

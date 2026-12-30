@@ -22,6 +22,7 @@ export interface ServeChargeState {
   charging: boolean;
   power: number;
   side: SwingSide;
+  mode: 'serve' | 'rally';
 }
 
 export interface FirstPersonLookState {
@@ -53,22 +54,25 @@ export class InputController {
   private mouseAimY = 0;
 
   // Solicitud de golpe pendiente
-  private pendingShot: { type: ShotType; side?: SwingSide; servePower?: number } | null = null;
+  private pendingShot: { type: ShotType; side?: SwingSide; shotPower?: number } | null = null;
   private element: HTMLElement | null = null;
   private enabled = true;
   private callbacks: InputActionCallbacks = {};
   private aimResolvers: AimResolverCallbacks = {};
 
-  // Estado de barra de potencia de saque
+  // Estado universal de barra de carga de golpe (funciona en SAQUE y en RALLY)
   private canChargeServe = false;
-  private serveCharging = false;
-  private serveCharge = 0.15;
-  private serveChargeDir = 1;
-  private serveChargeHoldSeconds = 0;
-  private serveChargeSide: SwingSide = 'forehand';
-  private serveChargeType: ShotType = 'rasante';
-  private serveChargeSource: 'mouse' | 'key' | 'pad' | null = null;
-  private serveChargeKeyCode: string | null = null;
+  private canChargeRally = false;
+  private charging = false;
+  private chargeMode: 'serve' | 'rally' = 'serve';
+  private chargePower = 0.16;
+  private chargeDir = 1;
+  private chargeHoldSeconds = 0;
+  private chargeSide: SwingSide = 'forehand';
+  private chargeType: ShotType = 'rasante';
+  private chargeSource: 'mouse' | 'key' | 'pad' | null = null;
+  private chargeKeyCode: string | null = null;
+  private chargeMouseButton: number | null = null;
 
   // Cámara libre 360° en primera persona
   private fpYaw = 0;
@@ -91,7 +95,7 @@ export class InputController {
   };
   private onBlurBound = () => {
     this.keys.clear();
-    this.cancelServeCharge();
+    this.cancelCharge();
   };
 
   constructor(scheme: ControlScheme, sensitivity = 1.0, deadzone = 0.16) {
@@ -133,18 +137,28 @@ export class InputController {
     this.aimResolvers = resolvers;
   }
 
-  public setServeContext(canChargeServe: boolean): void {
+  public setChargeContext(canChargeServe: boolean, canChargeRally: boolean): void {
     this.canChargeServe = canChargeServe;
-    if (!canChargeServe && this.serveCharging) {
-      this.cancelServeCharge();
+    this.canChargeRally = canChargeRally;
+    if (this.charging) {
+      if (this.chargeMode === 'serve' && !canChargeServe) {
+        this.cancelCharge();
+      } else if (this.chargeMode === 'rally' && !canChargeRally) {
+        this.cancelCharge();
+      }
     }
+  }
+
+  public setServeContext(canChargeServe: boolean): void {
+    this.setChargeContext(canChargeServe, this.canChargeRally);
   }
 
   public getServeChargeState(): ServeChargeState {
     return {
-      charging: this.serveCharging,
-      power: this.serveCharge,
-      side: this.serveChargeSide,
+      charging: this.charging,
+      power: this.chargePower,
+      side: this.chargeSide,
+      mode: this.chargeMode,
     };
   }
 
@@ -182,7 +196,7 @@ export class InputController {
     if (!enabled) {
       this.keys.clear();
       this.pendingShot = null;
-      this.cancelServeCharge();
+      this.cancelCharge();
       if (this.element && document.pointerLockElement === this.element) {
         try {
           document.exitPointerLock?.();
@@ -218,7 +232,7 @@ export class InputController {
       this.element = null;
     }
     this.keys.clear();
-    this.cancelServeCharge();
+    this.cancelCharge();
   }
 
   public triggerShot(type: ShotType, side?: SwingSide): void {
@@ -226,42 +240,56 @@ export class InputController {
     this.pendingShot = {
       type,
       side,
-      servePower: this.canChargeServe ? 0.68 : undefined,
+      shotPower: this.canChargeServe ? 0.68 : 0.64,
     };
   }
 
-  private startServeCharge(
+  private startCharge(
+    mode: 'serve' | 'rally',
     source: 'mouse' | 'key' | 'pad',
     type: ShotType,
     side: SwingSide,
     keyCode?: string,
+    mouseButton?: number,
   ): void {
-    this.serveCharging = true;
-    this.serveCharge = 0.15;
-    this.serveChargeDir = 1;
-    this.serveChargeHoldSeconds = 0;
-    this.serveChargeSide = side;
-    this.serveChargeType = type;
-    this.serveChargeSource = source;
-    this.serveChargeKeyCode = keyCode ?? null;
+    this.charging = true;
+    this.chargeMode = mode;
+    this.chargePower = mode === 'serve' ? 0.15 : 0.16;
+    this.chargeDir = 1;
+    this.chargeHoldSeconds = 0;
+    this.chargeSide = side;
+    this.chargeType = type;
+    this.chargeSource = source;
+    this.chargeKeyCode = keyCode ?? null;
+    this.chargeMouseButton = mouseButton ?? null;
   }
 
-  private releaseServeCharge(): void {
-    if (!this.serveCharging) return;
-    const power = this.serveChargeHoldSeconds < 0.09 ? 0.58 : this.serveCharge;
+  private releaseCharge(): void {
+    if (!this.charging) return;
+    // Toque rápido (<0.08 s) ejecuta golpe firme estándar (0.56-0.58) para voleas rápidas;
+    // mantener pulsado controla con precisión desde dejada suave (0.16) hasta cañonazo (1.0).
+    const quickTapPower = this.chargeMode === 'serve' ? 0.58 : 0.56;
+    const power = this.chargeHoldSeconds < 0.08 ? quickTapPower : this.chargePower;
+    const resolvedType =
+      this.chargeSource === 'mouse'
+        ? this.mouseAimY > 0.35
+          ? 'alta'
+          : this.chargeType
+        : this.chargeType;
     this.pendingShot = {
-      type: this.serveChargeType,
-      side: this.serveChargeSide,
-      servePower: clamp(power, 0.05, 1.0),
+      type: resolvedType,
+      side: this.chargeSide,
+      shotPower: clamp(power, 0.06, 1.0),
     };
-    this.cancelServeCharge();
+    this.cancelCharge();
   }
 
-  private cancelServeCharge(): void {
-    this.serveCharging = false;
-    this.serveChargeHoldSeconds = 0;
-    this.serveChargeSource = null;
-    this.serveChargeKeyCode = null;
+  private cancelCharge(): void {
+    this.charging = false;
+    this.chargeHoldSeconds = 0;
+    this.chargeSource = null;
+    this.chargeKeyCode = null;
+    this.chargeMouseButton = null;
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
@@ -284,7 +312,6 @@ export class InputController {
 
     if (e.repeat) return;
 
-    // Controles de cámara 1P
     if (code === 'KeyF' && this.cameraMode === 'first-person') {
       this.togglePointerLock();
       return;
@@ -306,8 +333,16 @@ export class InputController {
 
     if (shot) {
       if (this.canChargeServe) {
-        if (!this.serveCharging) {
-          this.startServeCharge('key', shot.type, shot.side, code);
+        if (!this.charging) {
+          this.startCharge('serve', 'key', shot.type, shot.side, code);
+        }
+      } else if (this.canChargeRally) {
+        if (!this.charging) {
+          this.startCharge('rally', 'key', shot.type, shot.side, code);
+        } else if (this.chargeSource === 'key') {
+          this.chargeSide = shot.side;
+          this.chargeType = shot.type;
+          this.chargeKeyCode = code;
         }
       } else {
         this.pendingShot = shot;
@@ -318,11 +353,11 @@ export class InputController {
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
     if (
-      this.serveCharging &&
-      this.serveChargeSource === 'key' &&
-      this.serveChargeKeyCode === e.code
+      this.charging &&
+      this.chargeSource === 'key' &&
+      this.chargeKeyCode === e.code
     ) {
-      this.releaseServeCharge();
+      this.releaseCharge();
     }
   }
 
@@ -342,7 +377,6 @@ export class InputController {
     this.mouseNdcY = 1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2;
     this.hasMousePos = true;
 
-    // Respaldo inmediato si aún no hay resolver 3D
     const projected = this.aimResolvers.screenToAim?.(this.mouseNdcX, this.mouseNdcY);
     if (projected) {
       this.mouseAimX = projected.aimX;
@@ -356,7 +390,6 @@ export class InputController {
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
 
-    // Botón central alterna captura de mira 360° en primera persona
     if (e.button === 1 && this.cameraMode === 'first-person') {
       e.preventDefault();
       this.togglePointerLock();
@@ -378,18 +411,27 @@ export class InputController {
     const shotType: ShotType = this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante';
 
     if (this.canChargeServe) {
-      if (!this.serveCharging) {
-        this.startServeCharge('mouse', shotType, side);
+      if (!this.charging) {
+        this.startCharge('serve', 'mouse', shotType, side, undefined, e.button);
+      }
+    } else if (this.canChargeRally) {
+      if (!this.charging) {
+        this.startCharge('rally', 'mouse', shotType, side, undefined, e.button);
+      } else if (this.chargeSource === 'mouse') {
+        // Permite cambiar rápidamente de Derecha a Revés mientras se carga en rally
+        this.chargeSide = side;
+        this.chargeType = shotType;
+        this.chargeMouseButton = e.button;
       }
     } else {
-      this.pendingShot = { type: shotType, side };
+      this.pendingShot = { type: shotType, side, shotPower: 0.56 };
     }
   }
 
   private handleMouseUp(e: MouseEvent): void {
-    if (this.serveCharging && this.serveChargeSource === 'mouse') {
-      if (e.button === 0 || e.button === 2) {
-        this.releaseServeCharge();
+    if (this.charging && this.chargeSource === 'mouse') {
+      if (this.chargeMouseButton === null || e.button === this.chargeMouseButton) {
+        this.releaseCharge();
       }
     }
   }
@@ -406,6 +448,8 @@ export class InputController {
         effectHeld: false,
         shotRequest: null,
         serveCharging: false,
+        chargeActive: false,
+        chargeLevel: 0,
       };
     }
 
@@ -425,25 +469,21 @@ export class InputController {
       const targetBlend = lookBackActive ? 1 : 0;
       this.fpLookBackBlend += (targetBlend - this.fpLookBackBlend) * Math.min(1, dt * 12);
 
-      // Teclas Q / E giran continuamente 360°
       const turnLeft = this.keys.has('KeyQ') ? 1 : 0;
       const turnRight = this.keys.has('KeyE') ? 1 : 0;
       if (turnLeft !== turnRight) {
         this.fpYaw = wrapAngle(this.fpYaw + (turnLeft - turnRight) * 2.45 * dt);
       }
 
-      // Stick derecho del mando gira libremente 360°
       if (pad.connected && pad.hasRightStickAim) {
         this.fpYaw = wrapAngle(this.fpYaw - pad.rawRightX * 2.8 * dt);
         this.fpPitch = clamp(this.fpPitch + pad.rawRightY * 2.0 * dt, -1.15, 1.15);
       }
 
-      // Si no está bloqueado el mouse y el usuario no está usando Q/E/stick, permitir vistazo suave con cursor
       if (!this.pointerLocked && this.scheme === 'mouse-keyboard' && this.hasMousePos) {
         const glanceLimitYaw = 0.55;
         const targetYaw = -this.mouseNdcX * glanceLimitYaw;
         const targetPitch = clamp(0.06 + this.mouseNdcY * 0.35, -0.45, 0.55);
-        // Solo si no giró manualmente fuera de la zona frontal
         if (Math.abs(this.fpYaw) < 0.72 && turnLeft === turnRight && !pad.hasRightStickAim) {
           this.fpYaw += (targetYaw - this.fpYaw) * Math.min(1, dt * 7.5);
           this.fpPitch += (targetPitch - this.fpPitch) * Math.min(1, dt * 7.5);
@@ -451,7 +491,7 @@ export class InputController {
       }
     }
 
-    // Re-proyectar puntero 3D en cada frame para correspondencia exacta 1:1 aunque la cámara se mueva
+    // Re-proyectar puntero 3D en cada frame para correspondencia exacta 1:1
     if (this.cameraMode === 'first-person' && this.pointerLocked) {
       const centerAim = this.aimResolvers.centerToAim?.();
       if (centerAim) {
@@ -466,27 +506,50 @@ export class InputController {
       }
     }
 
-    // Avanzar barra de potencia de saque si está cargando
-    if (this.canChargeServe) {
-      if (pad.shotRequest && !this.serveCharging) {
-        this.startServeCharge('pad', pad.shotRequest, pad.swingSide ?? 'forehand');
-      } else if (this.serveCharging && this.serveChargeSource === 'pad' && pad.shotJustReleased) {
-        this.releaseServeCharge();
-      }
-
-      if (this.serveCharging) {
-        this.serveChargeHoldSeconds += dt;
-        this.serveCharge += this.serveChargeDir * 0.95 * dt;
-        if (this.serveCharge >= 1.0) {
-          this.serveCharge = 1.0;
-          this.serveChargeDir = -1;
-        } else if (this.serveCharge <= 0.15) {
-          this.serveCharge = 0.15;
-          this.serveChargeDir = 1;
+    // Barra de carga de golpe (Saque o Rally) con Gamepad + avance continuo
+    if (this.canChargeServe || this.canChargeRally) {
+      const activeMode: 'serve' | 'rally' = this.canChargeServe ? 'serve' : 'rally';
+      if (pad.shotRequest && !this.charging) {
+        this.startCharge(activeMode, 'pad', pad.shotRequest, pad.swingSide ?? 'forehand');
+      } else if (this.charging && this.chargeSource === 'pad') {
+        if (pad.shotHeld && pad.shotHeldSide && pad.shotHeldSide !== this.chargeSide && activeMode === 'rally') {
+          this.chargeSide = pad.shotHeldSide;
+        }
+        if (pad.shotJustReleased && !pad.shotHeld) {
+          this.releaseCharge();
         }
       }
-    } else if (this.serveCharging) {
-      this.cancelServeCharge();
+
+      if (this.charging) {
+        this.chargeHoldSeconds += dt;
+        if (this.chargeMode === 'serve') {
+          this.chargePower += this.chargeDir * 0.95 * dt;
+          if (this.chargePower >= 1.0) {
+            this.chargePower = 1.0;
+            this.chargeDir = -1;
+          } else if (this.chargePower <= 0.15) {
+            this.chargePower = 0.15;
+            this.chargeDir = 1;
+          }
+        } else {
+          // En rally: sube rápido a 100% en ~0.55 s y pulsa suavemente en zona alta (0.88..1.0)
+          if (this.chargePower < 1.0 && this.chargeDir > 0) {
+            this.chargePower = Math.min(1.0, this.chargePower + 1.52 * dt);
+            if (this.chargePower >= 1.0) this.chargeDir = -1;
+          } else {
+            this.chargePower += this.chargeDir * 0.45 * dt;
+            if (this.chargePower <= 0.88) {
+              this.chargePower = 0.88;
+              this.chargeDir = 1;
+            } else if (this.chargePower >= 1.0) {
+              this.chargePower = 1.0;
+              this.chargeDir = -1;
+            }
+          }
+        }
+      }
+    } else if (this.charging) {
+      this.cancelCharge();
     }
 
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
@@ -505,7 +568,6 @@ export class InputController {
     const pending = this.pendingShot;
     this.pendingShot = null;
 
-    // Priorizar mando si está seleccionado O si el jugador lo está usando activamente (plug-and-play)
     const usePadMove =
       this.scheme === 'gamepad' ||
       (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01));
@@ -521,7 +583,6 @@ export class InputController {
         ? pad.moveZ
         : keyMoveZ;
 
-    // En primera persona, el movimiento WASD/stick se orienta según la dirección real de la cámara
     if (this.cameraMode === 'first-person') {
       const effYaw = wrapAngle(this.fpYaw + this.fpLookBackBlend * Math.PI);
       const cos = Math.cos(effYaw);
@@ -552,14 +613,14 @@ export class InputController {
     const effectHeld = keyEffectHeld || pad.effectHeld;
 
     let shotRequest: ShotType | null = null;
-    let swingSide: SwingSide | undefined;
-    let servePower: number | undefined;
+    let swingSide: SwingSide | undefined = this.charging ? this.chargeSide : undefined;
+    let shotPower: number | undefined;
 
     if (pending) {
       shotRequest = pending.type;
       swingSide = pending.side;
-      servePower = pending.servePower;
-    } else if (!this.canChargeServe && pad.shotRequest) {
+      shotPower = pending.shotPower;
+    } else if (!this.canChargeServe && !this.canChargeRally && pad.shotRequest) {
       shotRequest = pad.shotRequest;
       swingSide = pad.swingSide;
     }
@@ -572,8 +633,11 @@ export class InputController {
       effectHeld,
       shotRequest,
       swingSide,
-      servePower,
-      serveCharging: this.serveCharging,
+      shotPower,
+      chargeActive: this.charging,
+      chargeLevel: this.charging ? this.chargePower : 0,
+      servePower: this.canChargeServe ? shotPower : undefined,
+      serveCharging: this.charging && this.chargeMode === 'serve',
     };
   }
 }

@@ -1,5 +1,6 @@
 import {
-  AIR_DRAG,
+  AIR_DRAG_LINEAR,
+  AIR_DRAG_QUADRATIC,
   BACK_WALL_RESTITUTION,
   BALL_RADIUS,
   CHAPA_HEIGHT,
@@ -10,6 +11,7 @@ import {
   FLOOR_FRICTION,
   FLOOR_RESTITUTION,
   FRONTIS_RESTITUTION,
+  FRONTIS_TANGENTIAL_FRICTION,
   GRAVITY,
   PHYSICS_SUBSTEPS,
   SIDE_WALL_RESTITUTION,
@@ -33,6 +35,20 @@ export const FRONTIS_AIM_MAX_X = 9.55;
 export const FRONTIS_AIM_MIN_Y = 1.25;
 export const FRONTIS_AIM_CENTER_Y = 2.6;
 export const FRONTIS_AIM_MAX_Y = 8.6;
+
+export interface PhysicsStepResult {
+  fault: PointReason | null;
+  pasa: boolean;
+  events: SfxEvent[];
+}
+
+export function speedToKmh(vx: number, vy: number, vz: number): number {
+  return Math.round(Math.hypot(vx, vy, vz) * 3.6);
+}
+
+export function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
 
 /**
  * Proyección canónica aim (-1..1) <-> coordenadas reales en el plano del frontis (z = 0).
@@ -79,20 +95,6 @@ export function getRequiredSwingSide(ballX: number, playerX: number): SwingSide 
   return 'either';
 }
 
-export interface PhysicsStepResult {
-  fault: PointReason | null;
-  pasa: boolean;
-  events: SfxEvent[];
-}
-
-export function speedToKmh(vx: number, vy: number, vz: number): number {
-  return Math.round(Math.hypot(vx, vy, vz) * 3.6);
-}
-
-export function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
-}
-
 export function createInitialBall(x: number, y: number, z: number): BallState {
   return {
     x,
@@ -120,7 +122,8 @@ export function createInitialBall(x: number, y: number, z: number): BallState {
 }
 
 /**
- * Integra la física de la pelota con sub-pasos para evitar tunneling a alta velocidad.
+ * Integra la física de la pelota con arrastre aerodinámico cuadrático/no lineal
+ * (muy rápido al salir de la raqueta, frenando progresivamente por aire, paredes y suelo).
  */
 export function stepBallPhysics(
   ball: BallState,
@@ -131,21 +134,23 @@ export function stepBallPhysics(
   const subDt = dt / PHYSICS_SUBSTEPS;
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
-    // Gravedad + efecto Magnus ligero + arrastre
+    const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
+    // Arrastre no lineal (lineal + cuadrático proporcional a |v|^2)
+    const dragCoeff = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * speed;
     const magnusX = ball.spinX * Math.abs(ball.vz) * 0.08;
     const magnusY = ball.spinY * Math.abs(ball.vz) * 0.045;
 
-    ball.vx += (magnusX - ball.vx * AIR_DRAG) * subDt;
-    ball.vy += (-GRAVITY + magnusY - ball.vy * AIR_DRAG * 0.5) * subDt;
-    ball.vz += -ball.vz * AIR_DRAG * subDt;
+    ball.vx += (magnusX - ball.vx * dragCoeff) * subDt;
+    ball.vy += (-GRAVITY + magnusY - ball.vy * dragCoeff * 0.85) * subDt;
+    ball.vz += -ball.vz * dragCoeff * subDt;
 
     ball.x += ball.vx * subDt;
     ball.y += ball.vy * subDt;
     ball.z += ball.vz * subDt;
 
-    // Decaimiento gradual del giro
-    ball.spinX *= Math.pow(0.86, subDt);
-    ball.spinY *= Math.pow(0.88, subDt);
+    // Decaimiento gradual del giro por resistencia del aire
+    ball.spinX *= Math.pow(0.84, subDt);
+    ball.spinY *= Math.pow(0.86, subDt);
 
     // Colisión con FRONTIS (z <= r)
     if (ball.z <= BALL_RADIUS && ball.vz < 0) {
@@ -165,14 +170,13 @@ export function stepBallPhysics(
         return { fault: 'chapa', pasa: false, events };
       }
 
-      // Rebote válido en frontis
+      // Rebote válido en frontis con fricción tangencial real
       ball.vz = -ball.vz * FRONTIS_RESTITUTION;
-      ball.vx += ball.spinX * 0.42;
+      ball.vx = ball.vx * FRONTIS_TANGENTIAL_FRICTION + ball.spinX * 0.42;
       if (ball.spinY < 0) {
-        // Efecto cortado / bote bajo
-        ball.vy = ball.vy * 0.84 - Math.abs(ball.spinY) * 0.16;
+        ball.vy = ball.vy * 0.8 - Math.abs(ball.spinY) * 0.16;
       } else {
-        ball.vy *= 0.94;
+        ball.vy *= 0.9;
       }
       ball.hitFrontis = true;
       ball.bouncesAfterFrontis = 0;
@@ -193,7 +197,8 @@ export function stepBallPhysics(
         return { fault: 'fuera_techo', pasa: false, events };
       }
       ball.vx = -ball.vx * SIDE_WALL_RESTITUTION;
-      ball.vz *= 0.96;
+      ball.vz *= 0.91;
+      ball.vy *= 0.94;
       ball.touchedSideWall = true;
       events.push({
         kind: 'wall_side',
@@ -214,7 +219,8 @@ export function stepBallPhysics(
         return { fault: 'no_llego', pasa: false, events };
       }
       ball.vz = -ball.vz * BACK_WALL_RESTITUTION;
-      ball.vx *= 0.95;
+      ball.vx *= 0.9;
+      ball.vy *= 0.92;
       ball.touchedBackWall = true;
       events.push({
         kind: 'wall_back',
@@ -264,14 +270,13 @@ export function stepBallPhysics(
         return { fault: 'doble_bote', pasa: false, events };
       }
 
-      // Rebote en piso influenciado por spinY (slice -> bote bajo!)
-      const bounceMod = ball.spinY < 0 ? 0.62 : ball.spinY > 0 ? 1.06 : 1.0;
+      // Rebote en piso con pérdida realista por fricción y efecto
+      const bounceMod = ball.spinY < 0 ? 0.62 : ball.spinY > 0 ? 1.05 : 1.0;
       ball.vy = Math.abs(ball.vy) * FLOOR_RESTITUTION * bounceMod;
       ball.vx *= FLOOR_FRICTION;
       ball.vz *= FLOOR_FRICTION;
       if (ball.spinY < 0) {
-        // Cortada frena un poco más al botar
-        ball.vz *= 0.88;
+        ball.vz *= 0.86;
       }
       events.push({
         kind: 'bounce',
@@ -287,9 +292,77 @@ export function stepBallPhysics(
   return { fault: null, pasa: false, events };
 }
 
+/**
+ * Resuelve la velocidad inicial (vx, vy, vz) compensando exactamente el arrastre cuadrático
+ * del aire, la gravedad y el efecto Magnus para que la pelota impacte el punto objetivo en el frontis.
+ */
+function solveDragCompensatedVelocity(params: {
+  x: number;
+  y: number;
+  z: number;
+  targetX: number;
+  targetY: number;
+  launchSpeedZ: number;
+  spinX: number;
+  spinY: number;
+}): { vx: number; vy: number; vz: number } {
+  const { x, y, z, targetX, targetY, launchSpeedZ, spinX, spinY } = params;
+  const vz = -launchSpeedZ;
+  const distZ = Math.max(2.0, z - BALL_RADIUS);
+
+  // Estimación analítica inicial con tiempo inflado por el arrastre
+  const avgDrag = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * launchSpeedZ * 0.72;
+  const estT = (distZ / launchSpeedZ) * (1 + 0.5 * avgDrag * (distZ / launchSpeedZ));
+  let vx = (targetX - x) / Math.max(0.08, estT);
+  let vy = (targetY - y + 0.5 * GRAVITY * estT * estT) / Math.max(0.08, estT);
+
+  const subDt = 1 / 120;
+  for (let iter = 0; iter < 4; iter++) {
+    let sx = x;
+    let sy = y;
+    let sz = z;
+    let svx = vx;
+    let svy = vy;
+    let svz = vz;
+    let spX = spinX;
+    let spY = spinY;
+    let t = 0;
+
+    for (let step = 0; step < 260; step++) {
+      const spd = Math.hypot(svx, svy, svz);
+      const drag = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * spd;
+      const mX = spX * Math.abs(svz) * 0.08;
+      const mY = spY * Math.abs(svz) * 0.045;
+      svx += (mX - svx * drag) * subDt;
+      svy += (-GRAVITY + mY - svy * drag * 0.85) * subDt;
+      svz += -svz * drag * subDt;
+      sx += svx * subDt;
+      sy += svy * subDt;
+      sz += svz * subDt;
+      spX *= Math.pow(0.84, subDt);
+      spY *= Math.pow(0.86, subDt);
+      t += subDt;
+      if (sz <= BALL_RADIUS || svz >= -0.4) break;
+    }
+
+    const safeT = Math.max(0.12, t);
+    const errX = targetX - sx;
+    const errY = targetY - sy;
+    vx += (errX / safeT) * 1.05;
+    vy += (errY / safeT) * 1.08;
+    // Mantener ángulos de lanzamiento físicamente realistas
+    vy = clamp(vy, -4.0, 26.0);
+    vx = clamp(vx, -28.0, 28.0);
+    if (Math.abs(errX) < 0.03 && Math.abs(errY) < 0.03) break;
+  }
+
+  return { vx, vy, vz };
+}
+
 export interface EvaluateShotQualityParams {
   isServe: boolean;
   servePower?: number;
+  shotPower?: number;
   distXZ: number;
   ballX: number;
   ballY: number;
@@ -310,6 +383,7 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
   const {
     isServe,
     servePower,
+    shotPower,
     distXZ,
     ballX,
     ballY,
@@ -323,7 +397,7 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
   } = params;
 
   if (isServe) {
-    const p = clamp(servePower ?? 0.62, 0, 1);
+    const p = clamp(shotPower ?? servePower ?? 0.62, 0, 1);
     if (p < 0.25) return 'malo';
     if (p < 0.5) return 'regular';
     if (p < 0.72) return 'bueno';
@@ -331,7 +405,6 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     return 'remate';
   }
 
-  // Distancia ideal respecto a la pelota (zona cómoda de golpe)
   let distScore: number;
   if (distXZ >= 0.42 && distXZ <= 1.42) {
     distScore = 1.0;
@@ -341,7 +414,6 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     distScore = clamp(1.0 - ((distXZ - 1.42) / (2.3 - 1.42)) * 0.76, 0.24, 1.0);
   }
 
-  // Altura óptima (pelota alta con golpe rasante favorece el remate)
   let heightScore: number;
   if (ballY >= 1.65 && shotType === 'rasante') {
     heightScore = 1.0;
@@ -353,19 +425,17 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     heightScore = clamp(1.0 - ((ballY - 1.85) / 1.35) * 0.35, 0.65, 1.0);
   }
 
-  // Timing (golpear por delante del cuerpo + bono de volea + frescura de pulsación)
   let timingScore: number;
   if (ballZ <= playerZ + 0.32) {
     timingScore = 1.0;
   } else {
     timingScore = clamp(1.0 - ((ballZ - (playerZ + 0.32)) / 0.53) * 0.6, 0.4, 1.0);
   }
-  if (bouncesAfterFrontis === 0 && ballZ < 17) {
+  if (bouncesAfterFrontis === 0 && ballZ < 19) {
     timingScore += 0.08;
   }
   timingScore += clamp(bufferFreshness, 0, 1) * 0.08;
 
-  // Coincidencia Derecha (forehand) vs Revés (backhand) con el lado real de la pelota
   const relX = ballX - playerX;
   let sideMod = 0;
   if (swingSide === 'forehand') {
@@ -376,11 +446,28 @@ export function evaluateShotQuality(params: EvaluateShotQualityParams): ShotQual
     else if (relX > 0.35) sideMod = -0.28;
   }
 
-  const score = clamp(distScore * 0.44 + heightScore * 0.28 + timingScore * 0.28 + sideMod, 0, 1.25);
+  // Bono por barra de carga en rally
+  const pwr = shotPower !== undefined ? clamp(shotPower, 0, 1) : 0.62;
+  const powerMod = pwr >= 0.78 ? ((pwr - 0.78) / 0.22) * 0.16 : 0;
+
+  const score = clamp(
+    distScore * 0.44 + heightScore * 0.28 + timingScore * 0.28 + sideMod + powerMod,
+    0,
+    1.3,
+  );
+
+  // Toque muy suave (<30% carga): dejada controlada, nunca remate
+  if (shotPower !== undefined && pwr < 0.3) {
+    if (score >= 0.62) return 'bueno';
+    if (score >= 0.42) return 'regular';
+    return 'malo';
+  }
 
   if (
     shotType === 'rasante' &&
-    ((ballY >= 1.65 && score >= 0.7) || (score >= 0.98 && ballZ <= 16.5 && ballY >= 1.15))
+    ((ballY >= 1.65 && score >= 0.7) ||
+      (score >= 0.98 && ballZ <= 18.5 && ballY >= 1.15) ||
+      (pwr >= 0.92 && score >= 0.88))
   ) {
     return 'remate';
   }
@@ -405,7 +492,7 @@ export interface ComputedShot {
 }
 
 /**
- * Calcula la velocidad balística exacta para impactar un objetivo (targetX, targetY) en el frontis.
+ * Calcula la velocidad balística inicial (compensada por arrastre cuadrático) para impactar el frontis.
  */
 export function computeShotVelocity(params: {
   x: number;
@@ -421,6 +508,7 @@ export function computeShotVelocity(params: {
   swingSide?: SwingSide;
   quality?: ShotQuality;
   servePower?: number;
+  shotPower?: number;
 }): ComputedShot {
   const {
     x,
@@ -436,6 +524,7 @@ export function computeShotVelocity(params: {
     swingSide = 'forehand',
     quality,
     servePower,
+    shotPower,
   } = params;
 
   const clampedAimX = clamp(aimX, -1, 1);
@@ -443,12 +532,14 @@ export function computeShotVelocity(params: {
   const sideLabel = swingSide === 'backhand' ? 'Revés' : 'Derecha';
 
   if (isServe) {
-    const power = clamp(servePower ?? 0.62, 0, 1);
+    const rawPower = shotPower ?? servePower;
+    const power = clamp(rawPower ?? 0.62, 0, 1);
     const resolvedQuality: ShotQuality =
       quality ??
       evaluateShotQuality({
         isServe: true,
         servePower: power,
+        shotPower: power,
         distXZ: 0.6,
         ballX: x,
         ballY: y,
@@ -460,62 +551,54 @@ export function computeShotVelocity(params: {
         bouncesAfterFrontis: 0,
       });
 
-    // Saque con barra de potencia real:
-    // - Baja (<0.25): cae corto antes de Cuadro 3 (falta_saque)
-    // - Media (0.62): calibrada al centro de la zona válida (Cuadro 3..5)
-    // - Óptima (0.72..0.90): potente y profunda cerca de Cuadro 5
-    // - Sobrepotencia (>0.90): en Olímpico se pasa de Cuadro 5 (pasa)
+    // Saque calibrado para el arrastre aerodinámico cuadrático:
+    // - Baja (0.08): falta_saque (<10.5m)
+    // - Media (0.62) y Óptima (0.78): salen rápidos y botan válidos entre Cuadro 3 y Cuadro 5
+    // - Sobrepotencia (0.98): rebasan Cuadro 5 (pasa en Olímpico)
     const targetX = clamp(5.0 + clampedAimX * 3.8, 0.9, 9.1);
     const baseTargetY =
       shotType === 'alta'
-        ? clamp(5.0 + clampedAimY * 0.7, 4.3, 5.9)
-        : clamp(4.15 + clampedAimY * 0.5, 3.6, 4.7);
+        ? clamp(5.2 + clampedAimY * 0.6, 4.5, 6.0)
+        : clamp(4.25 + clampedAimY * 0.45, 3.7, 4.8);
 
     let speedOffset: number;
     let yOffset: number;
     if (power < 0.25) {
-      // Débil -> falta de saque genuina
       const t = power / 0.25;
-      speedOffset = -10.2 + t * 4.5;
-      yOffset = -1.35 + t * 0.7;
+      speedOffset = -14.5 + t * 6.0;
+      yOffset = -1.6 + t * 0.85;
     } else if (power < 0.62) {
       const t = (power - 0.25) / (0.62 - 0.25);
-      speedOffset = -5.7 + t * 5.7;
-      yOffset = -0.65 + t * 0.65;
+      speedOffset = -8.5 + t * 8.5;
+      yOffset = -0.75 + t * 0.75;
     } else if (power <= 0.88) {
       const t = (power - 0.62) / (0.88 - 0.62);
-      speedOffset = t * 3.5;
-      yOffset = -t * 0.52;
+      speedOffset = t * 4.2;
+      yOffset = -t * 0.78;
     } else {
       const t = (power - 0.88) / (1.0 - 0.88);
-      speedOffset = 3.5 + t * 5.4;
-      yOffset = -0.52 + t * 1.18;
+      speedOffset = 4.2 + t * 12.0;
+      yOffset = -0.78 + t * 1.55;
     }
 
-    const targetY = clamp(baseTargetY + yOffset, 2.25, 6.2);
+    const targetY = clamp(baseTargetY + yOffset, 2.15, 6.4);
     const baseSpeedZ =
       ruleSet === 'olimpico'
         ? shotType === 'alta'
-          ? 24.5
-          : 27.0
+          ? 33.5
+          : 36.6
         : shotType === 'alta'
-          ? 26.5
-          : 28.5;
+          ? 37.0
+          : 40.0;
 
-    const sideSpeedMod = swingSide === 'forehand' ? 1.03 : 0.99;
-    const isNeutralCalibrated = servePower === undefined;
-    const desiredSpeedZ =
+    const sideSpeedMod = swingSide === 'forehand' ? 1.02 : 0.99;
+    const isNeutralCalibrated = rawPower === undefined;
+    const launchSpeedZ =
       Math.max(
-        14.0,
-        (baseSpeedZ + speedOffset + (effectActive ? -1.1 : 0)) *
+        18.0,
+        (baseSpeedZ + speedOffset + (effectActive ? -1.4 : 0)) *
           (isNeutralCalibrated ? 1.0 : sideSpeedMod),
       ) * speedScale;
-
-    const vz = -desiredSpeedZ;
-    const distZ = Math.max(2.0, z - BALL_RADIUS);
-    const t = distZ / desiredSpeedZ;
-    const vx = (targetX - x) / t;
-    const vy = (targetY - y + 0.5 * GRAVITY * t * t) / t;
 
     const spinX = effectActive
       ? swingSide === 'backhand'
@@ -531,6 +614,17 @@ export function computeShotVelocity(params: {
       : swingSide === 'forehand' && !isNeutralCalibrated
         ? 0.45
         : -0.25;
+
+    const { vx, vy, vz } = solveDragCompensatedVelocity({
+      x,
+      y,
+      z,
+      targetX,
+      targetY,
+      launchSpeedZ,
+      spinX,
+      spinY,
+    });
 
     let label: string;
     if (power < 0.25) {
@@ -568,19 +662,22 @@ export function computeShotVelocity(params: {
     };
   }
 
-  // Golpes durante el rally: parte exactamente del punto de la mira en el frontis
+  // Golpes durante el rally: combinan dirección exacta + barra de carga + calidad + lado
   const aimPt = aimToFrontisPoint(clampedAimX, clampedAimY);
   const resolvedQuality: ShotQuality = quality ?? 'bueno';
+  const power = clamp(shotPower ?? 0.62, 0, 1);
+  // Multiplicador por barra de carga de golpe (0.70x dejada suave -> 1.28x cañonazo cargado)
+  const powerMod = 0.6 + power * 0.68;
 
   const qualityCfg: Record<
     ShotQuality,
     { qSpeed: number; yBias: number; spinMult: number; drift: number }
   > = {
-    remate: { qSpeed: 1.3, yBias: -0.55, spinMult: 1.35, drift: 0 },
-    perfecto: { qSpeed: 1.16, yBias: 0, spinMult: 1.25, drift: 0 },
+    remate: { qSpeed: 1.26, yBias: -0.55, spinMult: 1.35, drift: 0 },
+    perfecto: { qSpeed: 1.14, yBias: 0, spinMult: 1.25, drift: 0 },
     bueno: { qSpeed: 1.02, yBias: 0, spinMult: 1.0, drift: 0 },
-    regular: { qSpeed: 0.86, yBias: 0.55, spinMult: 0.7, drift: 0.25 },
-    malo: { qSpeed: 0.72, yBias: 1.35, spinMult: 0.4, drift: 0.55 },
+    regular: { qSpeed: 0.87, yBias: 0.55, spinMult: 0.7, drift: 0.25 },
+    malo: { qSpeed: 0.74, yBias: 1.3, spinMult: 0.4, drift: 0.55 },
   };
 
   const qc = qualityCfg[resolvedQuality];
@@ -591,7 +688,7 @@ export function computeShotVelocity(params: {
 
   const targetX = clamp(aimPt.x + driftOffsetX, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
   let targetY: number;
-  let desiredSpeedZ: number;
+  let launchSpeedZ: number;
   let spinX = 0;
   let spinY = 0;
 
@@ -601,24 +698,27 @@ export function computeShotVelocity(params: {
       1.28,
       resolvedQuality === 'remate' ? 2.75 : 8.5,
     );
-    const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.045, 0.8, 1.0) : 1.0;
-    desiredSpeedZ =
-      (27.0 + (z > 18 ? 3.5 : 0) + (effectActive ? -1.8 : 0)) *
+    const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.04, 0.82, 1.0) : 1.0;
+    const depthBoost = clamp((z - 14) * 0.52, 0, 12.5);
+    launchSpeedZ =
+      (31.5 + depthBoost + (effectActive ? -2.0 : 0)) *
       heightSpeedMod *
+      powerMod *
       qc.qSpeed *
       sideSpeed *
       speedScale;
     if (effectActive) {
-      spinY = -5.4 * qc.spinMult; // Bote bajo / cortado
+      spinY = -5.4 * qc.spinMult;
       spinX = (clampedAimX < -0.15 ? -3.6 : clampedAimX > 0.15 ? 2.8 : -2.6) * qc.spinMult;
     } else {
       spinY = (swingSide === 'forehand' ? 1.1 : 0.2) * qc.spinMult;
     }
   } else {
-    // Golpe 2: Alta / Globo defensivo u ofensivo al rebote
     targetY = clamp(Math.max(aimPt.y, 4.7) + qc.yBias * 0.4, 4.5, FRONTIS_AIM_MAX_Y);
-    desiredSpeedZ =
-      (22.5 + (z > 20 ? 3.0 : 0) + (effectActive ? -1.6 : 0)) *
+    const depthBoost = clamp((z - 16) * 0.42, 0, 10.0);
+    launchSpeedZ =
+      (26.5 + depthBoost + (effectActive ? -1.8 : 0)) *
+      powerMod *
       qc.qSpeed *
       sideSpeed *
       speedScale;
@@ -630,21 +730,22 @@ export function computeShotVelocity(params: {
     }
   }
 
-  // Revés añade mayor efecto lateral y ángulo hacia la pared izquierda
   if (swingSide === 'backhand') {
     spinX = spinX * 1.25 - 0.7 * qc.spinMult;
   }
 
-  const vz = -desiredSpeedZ;
-  const distZ = Math.max(2.0, z - BALL_RADIUS);
-  const t = distZ / desiredSpeedZ;
+  launchSpeedZ = clamp(launchSpeedZ, 16.0, 68.0);
 
-  // Compensación leve por Magnus
-  const magnusShiftX = spinX * desiredSpeedZ * 0.08 * 0.5 * t * t;
-  const magnusShiftY = spinY * desiredSpeedZ * 0.045 * 0.5 * t * t;
-
-  const vx = (targetX - x - magnusShiftX) / t;
-  const vy = (targetY - y - magnusShiftY + 0.5 * GRAVITY * t * t) / t;
+  const { vx, vy, vz } = solveDragCompensatedVelocity({
+    x,
+    y,
+    z,
+    targetX,
+    targetY,
+    launchSpeedZ,
+    spinX,
+    spinY,
+  });
 
   let dir: 'left' | 'center' | 'right' | 'down-left' = 'center';
   if (effectActive) {
@@ -655,7 +756,8 @@ export function computeShotVelocity(params: {
     dir = 'right';
   }
 
-  const label = `${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
+  const touchTag = shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+  const label = `${touchTag}${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
 
   return {
     vx,
@@ -673,27 +775,32 @@ export function computeShotVelocity(params: {
 }
 
 /**
- * Predice dónde botará la pelota la próxima vez para el doble aro verde en el piso y la IA.
+ * Predice dónde botará la pelota la próxima vez usando el mismo modelo de arrastre cuadrático.
  */
 export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePrediction | null {
   if (speedToKmh(ball.vx, ball.vy, ball.vz) < 4) return null;
 
   const sim: BallState = { ...ball };
   const dt = 1 / 60;
-  const maxSteps = 210; // hasta 3.5 s
+  const maxSteps = 260; // hasta ~4.3 s para cancha de 11 cuadros (40 m)
 
   for (let step = 1; step <= maxSteps; step++) {
     const subDt = dt / 2;
     for (let s = 0; s < 2; s++) {
+      const speed = Math.hypot(sim.vx, sim.vy, sim.vz);
+      const dragCoeff = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * speed;
       const magnusX = sim.spinX * Math.abs(sim.vz) * 0.08;
       const magnusY = sim.spinY * Math.abs(sim.vz) * 0.045;
-      sim.vx += (magnusX - sim.vx * AIR_DRAG) * subDt;
-      sim.vy += (-GRAVITY + magnusY - sim.vy * AIR_DRAG * 0.5) * subDt;
-      sim.vz += -sim.vz * AIR_DRAG * subDt;
+      sim.vx += (magnusX - sim.vx * dragCoeff) * subDt;
+      sim.vy += (-GRAVITY + magnusY - sim.vy * dragCoeff * 0.85) * subDt;
+      sim.vz += -sim.vz * dragCoeff * subDt;
 
       sim.x += sim.vx * subDt;
       sim.y += sim.vy * subDt;
       sim.z += sim.vz * subDt;
+
+      sim.spinX *= Math.pow(0.84, subDt);
+      sim.spinY *= Math.pow(0.86, subDt);
 
       if (sim.z <= BALL_RADIUS && sim.vz < 0) {
         sim.z = BALL_RADIUS;
@@ -701,8 +808,8 @@ export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePred
           return { x: clamp(sim.x, 0.2, 13), z: 0.4, time: step * dt, valid: false, kind: 'out' };
         }
         sim.vz = -sim.vz * FRONTIS_RESTITUTION;
-        sim.vx += sim.spinX * 0.42;
-        sim.vy = sim.spinY < 0 ? sim.vy * 0.84 - Math.abs(sim.spinY) * 0.16 : sim.vy * 0.94;
+        sim.vx = sim.vx * FRONTIS_TANGENTIAL_FRICTION + sim.spinX * 0.42;
+        sim.vy = sim.spinY < 0 ? sim.vy * 0.8 - Math.abs(sim.spinY) * 0.16 : sim.vy * 0.9;
         sim.hitFrontis = true;
         sim.bouncesAfterFrontis = 0;
       }
@@ -710,11 +817,15 @@ export function predictNextBounce(ball: BallState, ruleSet: RuleSet): BouncePred
       if (sim.x <= BALL_RADIUS && sim.vx < 0) {
         sim.x = BALL_RADIUS;
         sim.vx = -sim.vx * SIDE_WALL_RESTITUTION;
+        sim.vz *= 0.91;
+        sim.vy *= 0.94;
       }
 
       if (sim.z >= COURT_LENGTH - BALL_RADIUS && sim.vz > 0) {
         sim.z = COURT_LENGTH - BALL_RADIUS;
         sim.vz = -sim.vz * BACK_WALL_RESTITUTION;
+        sim.vx *= 0.9;
+        sim.vy *= 0.92;
       }
 
       if (sim.y <= BALL_RADIUS && sim.vy < 0) {
