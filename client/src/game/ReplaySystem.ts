@@ -58,7 +58,7 @@ export const REPLAY_CAMERA_PRESETS: ReplayCameraPresetMeta[] = [
 ];
 
 const MAX_RECORDED_POINTS = 20;
-const MAX_CLIP_DURATION_SEC = 16.0;
+const MAX_CLIP_DURATION_SEC = 5.5;
 const MIN_SAMPLE_INTERVAL = 1 / 32;
 const PRE_SERVE_BUFFER_SEC = 0.55;
 
@@ -335,9 +335,8 @@ export function resolveReplaySpeed(
   speedSetting: ReplaySpeed,
 ): number {
   if (speedSetting !== 'auto') return speedSetting;
-  const distToImpact = clip.impactTime - time;
-  // Desaceleración dramática justo antes y durante el golpe decisivo / bote ganador
-  if (distToImpact <= 1.25 && time <= clip.duration) {
+  // Últimos 1.5 s del clip a 0.5× (= ~3.0 s reales de cámara lenta en el desenlace)
+  if (clip.duration - time <= 1.5 && time <= clip.duration) {
     return 0.5;
   }
   return 1.0;
