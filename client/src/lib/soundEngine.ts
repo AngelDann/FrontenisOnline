@@ -1,4 +1,4 @@
-import type { SfxEvent, SfxKind } from '@frontenis/shared';
+import { getBallPhysics, type SfxEvent, type SfxKind } from '@frontenis/shared';
 import type { MusicPlaybackSnapshot } from '../components/SoundtrackModal';
 import { AudioTrackPlayer } from './audioTrackPlayer';
 import { CrowdAudio } from './crowdAudio';
@@ -591,7 +591,8 @@ class SoundEngine {
     const power = Math.min(1, Math.max(0, ev.power ?? intensity));
     const isBackhand = ev.swingSide === 'backhand';
     const sidePan = isBackhand ? -0.14 : ev.swingSide === 'forehand' ? 0.14 : 0;
-    const sidePitch = isBackhand ? 1.1 : 0.96;
+    const ballPitch = ev.ballType ? getBallPhysics(ev.ballType).audioPitchMult : 1.0;
+    const sidePitch = (isBackhand ? 1.1 : 0.96) * ballPitch;
     const now = ctx.currentTime;
 
     switch (kind) {
@@ -805,13 +806,13 @@ class SoundEngine {
         const bus = this.createEventBus(ctx, ev, reverbAmt, echoAmt, panHint);
 
         const vol = 0.18 + dyn * 0.78;
-        // Golpe hueco en losa de concreto
+        // Golpe hueco en losa de concreto (timbre ajustado al tipo de pelota)
         this.punchBody(
           ctx,
           bus.target,
           now,
-          baseFreq * (0.9 + dyn * 0.32),
-          isFrontis ? 40 : 48,
+          baseFreq * ballPitch * (0.9 + dyn * 0.32),
+          (isFrontis ? 40 : 48) * Math.max(0.85, ballPitch),
           0.075 + dyn * 0.065,
           0.42 * vol,
           'sine',
@@ -887,8 +888,25 @@ class SoundEngine {
         const bus = this.createEventBus(ctx, ev, 0.22 + dyn * 0.28, 0.1 + dyn * 0.22);
         const vol = 0.14 + dyn * 0.42;
 
-        this.punchBody(ctx, bus.target, now, 108 + dyn * 46, 40, 0.055 + dyn * 0.03, vol, 'sine');
-        this.noiseBurst(ctx, bus.target, now, 0.022, 950 + dyn * 900, 0.08 + dyn * 0.14, 1.5);
+        this.punchBody(
+          ctx,
+          bus.target,
+          now,
+          (108 + dyn * 46) * ballPitch,
+          40 * Math.max(0.85, ballPitch),
+          0.055 + dyn * 0.03,
+          vol,
+          'sine',
+        );
+        this.noiseBurst(
+          ctx,
+          bus.target,
+          now,
+          0.022,
+          (950 + dyn * 900) * ballPitch,
+          0.08 + dyn * 0.14,
+          1.5,
+        );
         bus.disposeAt(now + 0.36);
         break;
       }
@@ -931,6 +949,97 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     this.tone(ctx, this.sfxGain, 640, ctx.currentTime, 0.045, 0.065, 'sine');
+  }
+
+  /**
+   * Stinger sonoro estilo transmisión deportiva (EA FC / Need for Speed) sincronizado con el barrido de pantalla.
+   */
+  public playTransition(
+    kind: 'wipe' | 'replay' | 'match' | 'save' | 'victory' | 'defeat' | 'silent',
+    direction: 'ltr' | 'rtl' = 'ltr',
+  ): void {
+    if (kind === 'silent') return;
+    const ctx = this.ensureContext();
+    const out = this.sfxGain;
+    if (!ctx || !out || ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
+    const startPan = direction === 'ltr' ? -0.68 : 0.68;
+    const endPan = -startPan;
+
+    // Bus con paneo dinámico que acompaña el barrido visual de lado a lado
+    let target: AudioNode = out;
+    let panner: StereoPannerNode | null = null;
+    if (typeof ctx.createStereoPanner === 'function') {
+      panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(startPan, now);
+      panner.pan.linearRampToValueAtTime(endPan, now + 0.62);
+      panner.connect(out);
+      target = panner;
+    }
+
+    const cleanupMs = 1350;
+    if (panner) {
+      const p = panner;
+      window.setTimeout(() => {
+        try {
+          p.disconnect();
+        } catch {
+          // ya desconectado
+        }
+      }, cleanupMs);
+    }
+
+    switch (kind) {
+      case 'wipe': {
+        // Barrido aerodinámico limpio y acompasado para menús y cambios de cámara
+        this.noiseSweep(ctx, target, now, 0.38, 1750, 420, 0.14, 1.45);
+        this.punchBody(ctx, target, now + 0.05, 130, 52, 0.16, 0.11, 'sine');
+        break;
+      }
+
+      case 'replay': {
+        // Stinger televisivo tipo EA Sports: swoosh + impacto grave + doble destello digital
+        this.noiseSweep(ctx, target, now, 0.48, 2500, 390, 0.21, 1.5);
+        this.punchBody(ctx, target, now + 0.09, 155, 42, 0.22, 0.22, 'sine');
+        this.tone(ctx, out, 880, now + 0.13, 0.11, 0.06, 'triangle');
+        this.tone(ctx, out, 1318.5, now + 0.21, 0.17, 0.065, 'triangle');
+        break;
+      }
+
+      case 'match': {
+        // Energía de inicio de partido: turbo swoosh + golpe estadio + acorde ascendente
+        this.noiseSweep(ctx, target, now, 0.56, 2200, 340, 0.24, 1.3);
+        this.punchBody(ctx, target, now + 0.08, 145, 36, 0.28, 0.28, 'sine');
+        this.tone(ctx, out, 523.25, now + 0.12, 0.15, 0.065, 'triangle');
+        this.tone(ctx, out, 783.99, now + 0.21, 0.2, 0.075, 'triangle');
+        this.tone(ctx, out, 1046.5, now + 0.31, 0.26, 0.065, 'sine');
+        break;
+      }
+
+      case 'save': {
+        // Confirmación nítida de personalización guardada: swoosh suave + chime brillante
+        this.noiseSweep(ctx, target, now, 0.42, 1850, 520, 0.16, 1.6);
+        this.punchBody(ctx, target, now + 0.06, 140, 56, 0.16, 0.12, 'sine');
+        this.tone(ctx, out, 659.25, now + 0.11, 0.13, 0.085, 'triangle');
+        this.tone(ctx, out, 987.77, now + 0.21, 0.22, 0.09, 'triangle');
+        break;
+      }
+
+      case 'victory': {
+        // Barrido amplio luminoso (acompaña la fanfarria de playMatchOver sin saturarla)
+        this.noiseSweep(ctx, target, now, 0.62, 2400, 480, 0.22, 1.25);
+        this.punchBody(ctx, target, now + 0.1, 130, 38, 0.3, 0.24, 'sine');
+        break;
+      }
+
+      case 'defeat': {
+        // Barrido grave cinematográfico
+        this.noiseSweep(ctx, target, now, 0.62, 1280, 240, 0.22, 1.15);
+        this.punchBody(ctx, target, now + 0.1, 110, 32, 0.32, 0.25, 'triangle');
+        break;
+      }
+    }
   }
 
   private punchBody(

@@ -1,4 +1,5 @@
 export * from './constants.js';
+export * from './balls.js';
 export * from './rackets.js';
 export * from './characters.js';
 export * from './types.js';

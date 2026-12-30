@@ -5,8 +5,11 @@ import {
   aimToFrontisPoint,
   clamp,
   estimateLeftWallBankFrontisX,
+  getBallDef,
+  resolveBallType,
   type AimWall,
   type BallState,
+  type BallType,
   type BouncePrediction,
   type ShotQuality,
 } from '@frontenis/shared';
@@ -83,6 +86,77 @@ function makeReticleTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBallAlbedoTexture(ballType: BallType): THREE.CanvasTexture {
+  const def = getBallDef(ballType);
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  if (def.visual.pattern === 'bicolor') {
+    // Pelota Bicolor: dos hemisferios de alto contraste (mitad rojo-naranja / mitad amarillo-crema)
+    // divididos por una costura ecuatorial curva para hacer hiper-visible el giro en 3D
+    ctx.fillStyle = def.visual.primaryColor;
+    ctx.fillRect(0, 0, 256, 128);
+
+    ctx.fillStyle = def.visual.secondaryColor;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    for (let x = 0; x <= 256; x += 4) {
+      const u = x / 256;
+      const y = (Math.sin(u * Math.PI * 2) * 0.22 + 0.5) * 128;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(256, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Franja/costura de caucho nítida entre ambos colores
+    ctx.strokeStyle = def.visual.seamColor;
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    for (let x = 0; x <= 256; x += 4) {
+      const u = x / 256;
+      const y = (Math.sin(u * Math.PI * 2) * 0.22 + 0.5) * 128;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  } else {
+    // Pelota sólida (Olímpica blanca presurizada / Preolímpica amarilla) con costura deportiva visible
+    ctx.fillStyle = def.visual.primaryColor;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Costura ondulada clásica
+    ctx.strokeStyle = def.visual.seamColor;
+    ctx.globalAlpha = ballType === 'olimpica' ? 0.58 : 0.48;
+    ctx.lineWidth = ballType === 'olimpica' ? 3.8 : 4.2;
+    ctx.beginPath();
+    for (let x = 0; x <= 256; x += 4) {
+      const u = x / 256;
+      const y = (Math.sin(u * Math.PI * 2) * 0.26 + 0.5) * 128;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Dos pequeños sellos opuestos para percibir el giro incluso en pelotas sólidas
+    ctx.globalAlpha = ballType === 'olimpica' ? 0.42 : 0.32;
+    ctx.fillStyle = def.visual.seamColor;
+    ctx.beginPath();
+    ctx.arc(64, 34, 6, 0, Math.PI * 2);
+    ctx.arc(192, 94, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   return tex;
 }
 
@@ -204,6 +278,9 @@ export class BallRenderer {
   public readonly group = new THREE.Group();
   private ballMesh: THREE.Mesh;
   private ballMat: THREE.MeshStandardMaterial;
+  private ballAlbedoTextures: Record<BallType, THREE.CanvasTexture>;
+  private activeBallType: BallType = 'olimpica';
+  private activeBallScale = 1.0;
   private ballHalo: THREE.Mesh;
   private ballHaloMat: THREE.MeshBasicMaterial;
   private velocityStreak: THREE.Mesh;
@@ -258,32 +335,41 @@ export class BallRenderer {
 
   constructor(scene: THREE.Scene) {
     const ballPBR = createBallRubberPBR();
+    this.ballAlbedoTextures = {
+      olimpica: makeBallAlbedoTexture('olimpica'),
+      preolimpica: makeBallAlbedoTexture('preolimpica'),
+      bicolor: makeBallAlbedoTexture('bicolor'),
+    };
+    const initialBallDef = getBallDef('olimpica');
+    this.activeBallScale = initialBallDef.physics.visualScale;
     this.ballMat = applySubsurfaceScattering(
       new THREE.MeshStandardMaterial({
-        color: '#d9ff3f',
+        color: '#ffffff',
+        map: this.ballAlbedoTextures.olimpica,
         normalMap: ballPBR.normalMap,
         normalScale: new THREE.Vector2(0.75, 0.75),
         roughnessMap: ballPBR.roughnessMap,
         roughness: 1.0,
         metalness: 0.04,
-        emissive: '#93c800',
-        emissiveIntensity: 0.58,
+        emissive: initialBallDef.visual.emissiveColor,
+        emissiveIntensity: initialBallDef.visual.emissiveIntensity,
       }),
       {
         cacheKey: 'ball_rubber',
-        color: '#d9ff3f',
+        color: initialBallDef.visual.primaryColor,
         sunDir: DEFAULT_SUN_DIRECTION,
         power: 2.2,
-        scale: 0.75,
+        scale: 0.65,
         distortion: 0.28,
         wrap: 0.3,
         ambient: 0.14,
       },
     );
     this.ballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(BALL_RADIUS * 1.08, 20, 16),
+      new THREE.SphereGeometry(BALL_RADIUS * 1.08, 22, 18),
       this.ballMat,
     );
+    this.ballMesh.scale.setScalar(this.activeBallScale);
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
 
@@ -516,6 +602,20 @@ export class BallRenderer {
     scene.add(this.group);
   }
 
+  public setBallType(ballType?: BallType): void {
+    const resolved = resolveBallType(ballType);
+    if (resolved === this.activeBallType) return;
+    this.activeBallType = resolved;
+    const def = getBallDef(resolved);
+    this.activeBallScale = def.physics.visualScale;
+    this.ballMesh.scale.setScalar(this.activeBallScale);
+    this.ballMat.map = this.ballAlbedoTextures[resolved];
+    this.ballMat.emissive.set(def.visual.emissiveColor);
+    this.ballMat.emissiveIntensity = def.visual.emissiveIntensity;
+    this.ballMat.needsUpdate = true;
+    updateSubsurfaceScattering(this.ballMat, { color: def.visual.primaryColor });
+  }
+
   public sync(
     ball: BallState,
     prediction: BouncePrediction | null,
@@ -527,11 +627,28 @@ export class BallRenderer {
     aimWall: AimWall = 'frontis',
     aimWallZ = 0,
     playerPos?: { x: number; z: number },
+    ballType?: BallType,
   ): void {
+    this.setBallType(ballType);
+    const ballDef = getBallDef(this.activeBallType);
+    const bScale = this.activeBallScale;
+
     const lerp = Math.min(1, dt * 36);
     this.targetBallPos.set(ball.x, ball.y, ball.z);
     this.ballMesh.position.lerp(this.targetBallPos, lerp);
     this.ballHalo.position.copy(this.ballMesh.position);
+
+    // Rotación 3D física según velocidad lineal + efecto (spinX/spinY),
+    // espectacular para leer el giro de la pelota Bicolor en el aire
+    const linearSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
+    if (linearSpeed > 0.35 || Math.abs(ball.spinX) > 0.05 || Math.abs(ball.spinY) > 0.05) {
+      const spinVisualGain = this.activeBallType === 'bicolor' ? 4.4 : 3.2;
+      this.ballMesh.rotation.x += (ball.vz * 0.45 + ball.spinY * spinVisualGain) * dt;
+      this.ballMesh.rotation.y += (ball.spinX * spinVisualGain * 1.15) * dt;
+      this.ballMesh.rotation.z += (-ball.vx * 0.45 - ball.spinX * 0.8) * dt;
+    } else {
+      this.ballMesh.rotation.y += dt * 1.1;
+    }
 
     if (ball.speedKmh > 65) {
       this.velDir.set(ball.vx, ball.vy, ball.vz);
@@ -542,15 +659,15 @@ export class BallRenderer {
         this.velocityStreak.visible = true;
         this.velocityStreak.position
           .copy(this.ballMesh.position)
-          .addScaledVector(this.velDir, -BALL_RADIUS * stretch * 0.55);
+          .addScaledVector(this.velDir, -BALL_RADIUS * bScale * stretch * 0.55);
         this.velocityStreak.quaternion.setFromUnitVectors(this.upAxis, this.velDir);
-        this.velocityStreak.scale.set(0.88, stretch, 0.88);
+        this.velocityStreak.scale.set(0.88 * bScale, stretch * bScale, 0.88 * bScale);
         this.velocityStreakMat.color.set(
           ball.lastShotQuality === 'remate'
             ? '#ff9233'
             : ball.lastShotQuality === 'perfecto'
               ? '#67e8f9'
-              : '#d9ff3f',
+              : ballDef.visual.trailCoreColor,
         );
         this.velocityStreakMat.opacity = clamp((ball.speedKmh - 65) / 95, 0.08, 0.42);
       }
@@ -560,7 +677,7 @@ export class BallRenderer {
     }
 
     this.shadowMesh.position.set(this.ballMesh.position.x, 0.02, this.ballMesh.position.z);
-    const hFactor = clamp(1 - ball.y / 11, 0.35, 1.1);
+    const hFactor = clamp(1 - ball.y / 11, 0.35, 1.1) * bScale;
     this.shadowMesh.scale.set(hFactor, hFactor, 1);
 
     if (ball.lastShotId !== this.lastSeenShotId) {
@@ -628,16 +745,33 @@ export class BallRenderer {
       if (this.trailLen < ringSize) this.trailLen += 1;
 
       this.ballHaloMat.opacity = qStyle.haloOpacity;
-      this.ballHaloMat.color.set(hasSlice && quality !== 'remate' ? '#67e8f9' : qStyle.outer);
-      const haloPulse = 0.95 + Math.sin(performance.now() * 0.025) * 0.15;
+      this.ballHaloMat.color.set(
+        hasSlice && quality !== 'remate'
+          ? '#67e8f9'
+          : quality === 'bueno'
+            ? ballDef.visual.trailOuterColor
+            : qStyle.outer,
+      );
+      const haloPulse = (0.95 + Math.sin(performance.now() * 0.025) * 0.15) * bScale;
       this.ballHalo.scale.setScalar(haloPulse);
-      this.ballMat.emissive.set(quality === 'remate' ? '#ff6a00' : quality === 'perfecto' ? '#0ea5e9' : '#93c800');
-      this.ballMat.emissiveIntensity = quality === 'remate' ? 0.95 : quality === 'perfecto' ? 0.75 : 0.55;
+      this.ballMat.emissive.set(
+        quality === 'remate'
+          ? '#ff6a00'
+          : quality === 'perfecto'
+            ? '#0ea5e9'
+            : ballDef.visual.emissiveColor,
+      );
+      this.ballMat.emissiveIntensity =
+        quality === 'remate'
+          ? 0.9
+          : quality === 'perfecto'
+            ? 0.72
+            : ballDef.visual.emissiveIntensity;
     } else {
       this.trailLen = 0;
       this.ballHaloMat.opacity = 0;
-      this.ballMat.emissive.set('#93c800');
-      this.ballMat.emissiveIntensity = 0.5;
+      this.ballMat.emissive.set(ballDef.visual.emissiveColor);
+      this.ballMat.emissiveIntensity = ballDef.visual.emissiveIntensity;
     }
 
     const activeTrailNodes = Math.min(Math.max(0, this.trailLen - 1), qStyle.nodes);
@@ -645,13 +779,26 @@ export class BallRenderer {
       activeTrailNodes > 0 && (quality === 'remate' || quality === 'perfecto' || quality === 'bueno');
 
     if (activeTrailNodes > 0) {
-      this.tmpCoreCol.set(hasSlice && quality === 'bueno' ? '#67e8f9' : qStyle.core);
-      this.tmpOuterCol.set(hasSlice && quality === 'bueno' ? '#06b6d4' : qStyle.outer);
+      const useBallSignatureTrail = quality === 'bueno' || quality === 'regular';
+      this.tmpCoreCol.set(
+        hasSlice && quality === 'bueno'
+          ? '#67e8f9'
+          : useBallSignatureTrail
+            ? ballDef.visual.trailCoreColor
+            : qStyle.core,
+      );
+      this.tmpOuterCol.set(
+        hasSlice && quality === 'bueno'
+          ? '#06b6d4'
+          : useBallSignatureTrail
+            ? ballDef.visual.trailOuterColor
+            : qStyle.outer,
+      );
 
       for (let i = 0; i < activeTrailNodes; i++) {
         const pt = this.trailRing[(this.trailHead + i + 1) % ringSize];
         const t = 1 - i / qStyle.nodes;
-        const s = Math.max(0.18, t * qStyle.baseScale);
+        const s = Math.max(0.18, t * qStyle.baseScale) * bScale;
 
         this.trailDummy.position.copy(pt);
         this.trailDummy.scale.setScalar(s);
@@ -729,7 +876,12 @@ export class BallRenderer {
         this.reticle.position.z += (wallZ - this.reticle.position.z) * reticleLerp;
 
         if (playerPos) {
-          const projX = estimateLeftWallBankFrontisX(playerPos.x, playerPos.z, wallZ);
+          const projX = estimateLeftWallBankFrontisX(
+            playerPos.x,
+            playerPos.z,
+            wallZ,
+            this.activeBallType,
+          );
           const isValidAngle = projX <= COURT_WIDTH - 0.15;
           const beamColor = isValidAngle ? '#38bdf8' : '#fb7185';
           const endX = clamp(projX, 0.2, COURT_WIDTH + 2.2);
@@ -812,6 +964,7 @@ export class BallRenderer {
   }
 
   public dispose(): void {
+    for (const tex of Object.values(this.ballAlbedoTextures)) tex.dispose();
     for (const tex of Object.values(this.reticleTextures)) tex.dispose();
     for (const tex of Object.values(this.qualityTextures)) tex.dispose();
     this.group.traverse((obj) => {

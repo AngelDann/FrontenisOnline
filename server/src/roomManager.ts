@@ -96,6 +96,7 @@ export class RoomManager {
         ruleSet: 'olimpico',
         format: mode === '2v2' ? 'set15' : 'quick7',
         botDifficulty: 'medio',
+        ballType: 'olimpica',
       },
       true,
     );

@@ -1,7 +1,11 @@
 import {
+  BALL_ROSTER,
+  getBallDef,
   getCharacterDef,
   getRacketDef,
+  resolveBallType,
   resolveCharacterId,
+  type BallType,
   type CharacterId,
   type GameMode,
   type MatchConfig,
@@ -37,6 +41,7 @@ import { getCourtThemeInfo } from '../lib/courtThemes';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
+import { BallIcon, BallTypePicker } from './BallTypePicker';
 import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
 
@@ -85,6 +90,7 @@ export function LobbyScreen({
   const [joinCode, setJoinCode] = useState('');
   const [mode, setMode] = useState<GameMode>('1v1');
   const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
+  const [ballType, setBallType] = useState<BallType>('olimpica');
   const [format, setFormat] = useState<MatchFormat>('quick7');
   const [isPublic, setIsPublic] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -229,6 +235,28 @@ export function LobbyScreen({
                       {f.label}
                     </button>
                   ))}
+                  {BALL_ROSTER.map((b) => {
+                    const active = resolveBallType(room.config.ballType) === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onUpdateConfig({ ballType: b.id });
+                        }}
+                        className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-1 transition ${
+                          active
+                            ? 'bg-white/20 text-white border border-white/35'
+                            : 'bg-white/5 text-slate-400 hover:bg-white/10 border border-transparent'
+                        }`}
+                        title={`Pelota ${b.name} (${b.diameterMm} mm) · ${b.tagline}`}
+                      >
+                        <BallIcon ballType={b.id} size="xs" />
+                        <span>{b.shortName}</span>
+                      </button>
+                    );
+                  })}
                 </>
               ) : (
                 <div className="flex items-center gap-1.5 font-mono font-bold text-slate-200">
@@ -242,6 +270,10 @@ export function LobbyScreen({
                       : room.config.format === 'set15'
                         ? '15'
                         : '7'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white/10 text-white inline-flex items-center gap-1 font-sans">
+                    <BallIcon ballType={resolveBallType(room.config.ballType)} size="xs" />
+                    <span>{getBallDef(room.config.ballType).shortName}</span>
                   </span>
                 </div>
               )}
@@ -597,6 +629,16 @@ export function LobbyScreen({
               ))}
             </div>
 
+            <BallTypePicker
+              value={ballType}
+              onChange={(bt) => {
+                soundEngine.playUiClick();
+                setBallType(bt);
+              }}
+              compact
+              showDetails={false}
+            />
+
             <div className="flex items-center justify-between text-xs text-slate-300 pt-0.5">
               <span className="font-semibold">Sala pública</span>
               <ToggleSwitch
@@ -610,7 +652,7 @@ export function LobbyScreen({
               type="button"
               disabled={!serverOnline}
               onClick={() =>
-                onCreateRoom({ mode, ruleSet, format, botDifficulty: 'medio' }, isPublic)
+                onCreateRoom({ mode, ruleSet, ballType, format, botDifficulty: 'medio' }, isPublic)
               }
               className="w-full py-2.5 rounded-xl bg-limefront disabled:opacity-40 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide hover:brightness-110 transition"
             >
@@ -701,6 +743,10 @@ export function LobbyScreen({
                         <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 font-mono">
                           <span className="uppercase">{r.mode}</span>
                           <span>{r.ruleSet === 'olimpico' ? 'C5' : 'C3'}</span>
+                          <span className="inline-flex items-center gap-1 font-sans text-slate-300">
+                            <BallIcon ballType={resolveBallType(r.ballType)} size="xs" />
+                            {getBallDef(r.ballType).shortName}
+                          </span>
                           <span className="inline-flex items-center gap-0.5 text-cyan-300">
                             <Users className="w-3 h-3" />
                             {r.humanCount}/{r.maxPlayers}

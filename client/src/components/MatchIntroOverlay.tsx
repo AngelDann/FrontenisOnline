@@ -1,12 +1,15 @@
 import {
   MATCH_INTRO_SECONDS,
+  getBallDef,
   getCharacterDef,
   getRacketDef,
+  resolveBallType,
   type MatchState,
 } from '@frontenis/shared';
 import { FastForward, Video } from 'lucide-react';
 import { COURT_THEME_INFO } from '../lib/courtThemes';
 import type { CourtTheme } from '../lib/storage';
+import { BallIcon } from './BallTypePicker';
 
 export const MATCH_INTRO_DURATION = MATCH_INTRO_SECONDS;
 
@@ -66,9 +69,15 @@ export function MatchIntroOverlay({
             <h1 className="mt-2 font-display text-3xl sm:text-4xl font-extrabold italic tracking-tight text-white drop-shadow">
               Cancha {themeInfo.label}
             </h1>
-            <p className="text-xs sm:text-sm font-medium text-slate-300/90">
-              {themeInfo.style} · {state.config.mode.toUpperCase()} ·{' '}
-              {state.config.ruleSet === 'olimpico' ? 'Olímpico' : 'Preolímpico'}
+            <p className="text-xs sm:text-sm font-medium text-slate-300/90 flex items-center gap-1.5 flex-wrap">
+              <span>
+                {themeInfo.style} · {state.config.mode.toUpperCase()} ·{' '}
+                {state.config.ruleSet === 'olimpico' ? 'Olímpico' : 'Preolímpico'} ·
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-white">
+                <BallIcon ballType={resolveBallType(state.config.ballType)} size="xs" />
+                Pelota {getBallDef(state.config.ballType).name}
+              </span>
             </p>
           </div>
         ) : (

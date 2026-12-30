@@ -1,4 +1,4 @@
-import { FrontenisMatchEngine, FIXED_DT } from '@frontenis/shared';
+import { FrontenisMatchEngine, FIXED_DT, resolveBallType } from '@frontenis/shared';
 import type {
   EngineParticipant,
   MatchConfig,
@@ -60,7 +60,7 @@ export class GameRoom {
     this.io = io;
     this.code = code;
     this.hostId = hostProfile.id;
-    this.config = { ...config };
+    this.config = { ...config, ballType: resolveBallType(config.ballType) };
     this.isPublic = isPublic;
     this.rebuildSlots(hostProfile);
   }
@@ -210,7 +210,9 @@ export class GameRoom {
   public updateConfig(requesterId: string, partial: Partial<MatchConfig>): void {
     if (this.status !== 'lobby' || requesterId !== this.hostId) return;
     const modeChanged = partial.mode && partial.mode !== this.config.mode;
-    this.config = { ...this.config, ...partial };
+    const nextConfig = { ...this.config, ...partial };
+    nextConfig.ballType = resolveBallType(nextConfig.ballType);
+    this.config = nextConfig;
     if (modeChanged) {
       this.rebuildSlots();
     }
@@ -390,6 +392,7 @@ export class GameRoom {
       mode: this.config.mode,
       ruleSet: this.config.ruleSet,
       format: this.config.format,
+      ballType: resolveBallType(this.config.ballType),
       humanCount: this.humanCount,
       maxPlayers: this.maxPlayers,
       status: this.status,

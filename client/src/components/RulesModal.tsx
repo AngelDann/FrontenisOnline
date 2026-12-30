@@ -1,12 +1,15 @@
+import { BALL_ROSTER } from '@frontenis/shared';
 import {
   BookOpen,
   Check,
+  CircleDot,
   Maximize2,
   Target,
   Trophy,
   X,
   Zap,
 } from 'lucide-react';
+import { BallIcon } from './BallTypePicker';
 
 interface RulesModalProps {
   onClose: () => void;
@@ -170,6 +173,39 @@ export function RulesModal({ onClose }: RulesModalProps) {
                 <span>Delantero + Zaguero</span>
               </li>
             </ul>
+          </div>
+        </div>
+
+        {/* Tipos de pelota de frontenis */}
+        <div className="mt-3 rounded-xl bg-white/5 border border-white/10 p-3.5 space-y-2.5">
+          <div className="flex items-center gap-2 font-display font-bold text-xs uppercase tracking-wider text-limefront">
+            <CircleDot className="w-4 h-4" />
+            Tipos de pelota
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {BALL_ROSTER.map((ball) => (
+              <div
+                key={ball.id}
+                className="rounded-xl bg-slate-900/75 border border-white/10 p-2.5 flex flex-col gap-1.5"
+              >
+                <div className="flex items-center gap-2">
+                  <BallIcon ballType={ball.id} size="sm" proportional />
+                  <div className="min-w-0 leading-tight">
+                    <div className="text-xs font-bold text-white">{ball.name}</div>
+                    <div className="text-[10px] font-mono text-slate-400">
+                      {ball.diameterMm} mm · {ball.nickname}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  className="text-[10px] font-extrabold uppercase tracking-wide"
+                  style={{ color: ball.visual.accentColor }}
+                >
+                  {ball.tagline}
+                </div>
+                <p className="text-[11px] text-slate-300/90 leading-snug">{ball.description}</p>
+              </div>
+            ))}
           </div>
         </div>
       </div>

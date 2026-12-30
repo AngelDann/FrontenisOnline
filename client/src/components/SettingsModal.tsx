@@ -11,6 +11,7 @@ import {
   Gamepad2,
   HelpCircle,
   Keyboard,
+  Layers,
   ListMusic,
   Lock,
   Monitor,
@@ -44,14 +45,22 @@ import {
 } from '../lib/controls';
 import { soundEngine } from '../lib/soundEngine';
 import type { GameSettings } from '../lib/storage';
+import {
+  TOUCH_FORM_FACTOR_LABELS,
+  getTouchLayoutPreset,
+  touchScaleToLegacySize,
+  type TouchLayoutPresetId,
+} from '../lib/touchLayout';
 import { CourtThemePicker } from './CourtThemePicker';
 import { ActionGlyph, BindingGlyph, ToggleSwitch } from './InputGlyph';
+import { useTouchViewport } from './TouchControls';
 
 interface SettingsModalProps {
   settings: GameSettings;
   gamepadInfo: GamepadInfo;
   matchActive?: boolean;
   onChange: (next: GameSettings) => void;
+  onOpenTouchEditor?: () => void;
   onOpenSoundtrack?: () => void;
   onClose: () => void;
 }
@@ -105,11 +114,13 @@ export function SettingsModal({
   gamepadInfo,
   matchActive = false,
   onChange,
+  onOpenTouchEditor,
   onOpenSoundtrack,
   onClose,
 }: SettingsModalProps) {
   const [tab, setTab] = useState<SettingsTab>('controls');
   const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
+  const { formFactor } = useTouchViewport();
 
   const update = (patch: Partial<GameSettings>) => {
     soundEngine.unlock();
@@ -336,8 +347,11 @@ export function SettingsModal({
               <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-                    <Smartphone className="w-4 h-4 text-limefront" />
-                    Controles táctiles (Móvil)
+                    <Smartphone className="w-4 h-4 text-limefront shrink-0" />
+                    <span>Táctiles</span>
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 border border-cyan-400/35 text-cyan-200 text-[9px] font-extrabold uppercase leading-none">
+                      {TOUCH_FORM_FACTOR_LABELS[formFactor]}
+                    </span>
                   </span>
                   <div className="flex items-center gap-1">
                     {(
@@ -364,32 +378,103 @@ export function SettingsModal({
                 </div>
 
                 {settings.touchControlsMode !== 'off' && (
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
-                    <span className="text-[11px] font-semibold text-slate-300">
-                      Tamaño de botones
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {(
-                        [
-                          { id: 'compact', label: 'S' },
-                          { id: 'normal', label: 'M' },
-                          { id: 'large', label: 'L' },
-                        ] as const
-                      ).map((sz) => (
-                        <button
-                          key={sz.id}
-                          type="button"
-                          onClick={() => update({ touchControlsSize: sz.id })}
-                          className={`w-7 h-7 rounded-lg text-[11px] font-extrabold transition ${
-                            settings.touchControlsSize === sz.id
-                              ? 'bg-cyan-400 text-slate-950'
-                              : 'bg-white/5 text-slate-300 hover:bg-white/10'
-                          }`}
-                        >
-                          {sz.label}
-                        </button>
-                      ))}
+                  <div className="space-y-2.5 pt-2 border-t border-white/10">
+                    {/* Tamaño global */}
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                        <span className="font-semibold">Tamaño de botones</span>
+                        <span className="font-mono font-bold text-white tabular-nums">
+                          {Math.round(settings.touchLayout.globalScale * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.7}
+                        max={1.4}
+                        step={0.05}
+                        value={settings.touchLayout.globalScale}
+                        onChange={(e) => {
+                          const globalScale = Number(e.target.value);
+                          onChange({
+                            ...settings,
+                            touchControlsSize: touchScaleToLegacySize(globalScale),
+                            touchLayout: { ...settings.touchLayout, globalScale },
+                          });
+                        }}
+                        className="w-full accent-cyan-400"
+                      />
                     </div>
+
+                    {/* Opacidad global */}
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-300 mb-1">
+                        <span className="font-semibold">Opacidad</span>
+                        <span className="font-mono font-bold text-white tabular-nums">
+                          {Math.round(settings.touchLayout.globalOpacity * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.25}
+                        max={1.0}
+                        step={0.05}
+                        value={settings.touchLayout.globalOpacity}
+                        onChange={(e) =>
+                          onChange({
+                            ...settings,
+                            touchLayout: {
+                              ...settings.touchLayout,
+                              globalOpacity: Number(e.target.value),
+                            },
+                          })
+                        }
+                        className="w-full accent-[#d9ff3f]"
+                      />
+                    </div>
+
+                    {/* Presets rápidos de posición */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">Distribución</span>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { id: 'default', label: 'Diestro' },
+                            { id: 'lefty', label: 'Zurdo' },
+                            { id: 'compact', label: 'Compacto' },
+                          ] as Array<{ id: TouchLayoutPresetId; label: string }>
+                        ).map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => {
+                              const nextLayout = getTouchLayoutPreset(preset.id);
+                              update({
+                                touchControlsSize: touchScaleToLegacySize(nextLayout.globalScale),
+                                touchLayout: nextLayout,
+                              });
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-bold text-slate-200 hover:text-white transition"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Botón para abrir el Editor Visual arrastrable */}
+                    {onOpenTouchEditor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onOpenTouchEditor();
+                        }}
+                        className="w-full py-2 px-3 rounded-xl bg-limefront/15 hover:bg-limefront/25 border border-limefront/45 text-limefront text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                      >
+                        <Move className="w-3.5 h-3.5" />
+                        <span>Editar posiciones, tamaño y opacidad</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -765,6 +850,19 @@ export function SettingsModal({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Transiciones de pantalla estilo broadcast */}
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-900/60 border border-white/10">
+                <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Layers className="w-4 h-4 text-limefront" />
+                  Transiciones de pantalla
+                </span>
+                <ToggleSwitch
+                  checked={settings.screenTransitions}
+                  onChange={(v) => update({ screenTransitions: v })}
+                  ariaLabel="Transiciones de pantalla"
+                />
               </div>
             </>
           )}

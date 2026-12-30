@@ -56,7 +56,7 @@ interface LoadoutScreenProps {
   onChangeCourtTheme: (theme: CourtTheme) => void;
   onChangeLighting: (preset: LightingPreset) => void;
   onPreviewChange: (preview: LoadoutPreviewState) => void;
-  onBack: () => void;
+  onBack: (saved?: boolean) => void;
 }
 
 const STAT_META = [
@@ -190,7 +190,7 @@ export function LoadoutScreen({
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
-              onBack();
+              onBack(false);
             }}
             className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 sm:gap-2 transition"
           >
@@ -845,7 +845,7 @@ export function LoadoutScreen({
           type="button"
           onClick={() => {
             soundEngine.playUiClick();
-            onBack();
+            onBack(true);
           }}
           className="h-10 px-6 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide flex items-center gap-2 shadow-hud transition"
         >

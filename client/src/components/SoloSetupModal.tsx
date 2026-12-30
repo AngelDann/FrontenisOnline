@@ -1,6 +1,7 @@
 import {
   getCharacterDef,
   getRacketDef,
+  type BallType,
   type BotDifficulty,
   type GameMode,
   type MatchConfig,
@@ -12,6 +13,7 @@ import { Award, Bot, ChevronRight, Moon, Play, Sparkles, Sun, Sunset, Target, Us
 import { useState } from 'react';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
+import { BallTypePicker } from './BallTypePicker';
 import { CourtThemePicker } from './CourtThemePicker';
 import type { LoadoutTab } from './LoadoutScreen';
 
@@ -41,6 +43,7 @@ export function SoloSetupModal({
   const [mode, setMode] = useState<GameMode>('1v1');
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medio');
   const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
+  const [ballType, setBallType] = useState<BallType>('olimpica');
   const [format, setFormat] = useState<MatchFormat>('quick7');
 
   const pick = <T,>(setter: (v: T) => void, val: T) => () => {
@@ -50,7 +53,7 @@ export function SoloSetupModal({
 
   const handleStart = () => {
     soundEngine.playUiClick();
-    onStart({ mode, botDifficulty, ruleSet, format });
+    onStart({ mode, botDifficulty, ruleSet, ballType, format });
   };
 
   return (
@@ -232,6 +235,20 @@ export function SoloSetupModal({
                 </span>
               </button>
             </div>
+          </div>
+
+          {/* Tipo de pelota */}
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Pelota
+            </span>
+            <BallTypePicker
+              value={ballType}
+              onChange={(bt) => {
+                soundEngine.playUiClick();
+                setBallType(bt);
+              }}
+            />
           </div>
 
           {/* Cancha temática */}

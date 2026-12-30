@@ -1,10 +1,7 @@
 import {
-  AIR_DRAG_LINEAR,
-  BALL_RADIUS,
   CHARGE_MOVE_SPEED_MAX,
   CHARGE_MOVE_SPEED_MIN,
   COURT_LENGTH,
-  GRAVITY,
   PLAYER_GRAVITY,
   PLAYER_MAX_X,
   PLAYER_MAX_Z,
@@ -13,6 +10,7 @@ import {
   PLAYER_SPEED,
   PLAYER_SPRINT_SPEED,
   clamp,
+  getBallPhysics,
   getCombinedModifiers,
   predictNextBounce,
   type BouncePrediction,
@@ -178,7 +176,7 @@ export class OnlineStatePredictor {
           this.lastBounceVySign = sy;
           this.lastBounceVzSign = sz;
           this.bounceRefreshAccum = 0;
-          this.clientBouncePred = predictNextBounce(b, state.config.ruleSet);
+          this.clientBouncePred = predictNextBounce(b, state.config.ruleSet, state.config.ballType);
         }
       }
     } else {
@@ -257,18 +255,19 @@ export class OnlineStatePredictor {
     // Acotar extrapolación a 65 ms (~2 intervalos de 30 Hz) para no sobrepasar paredes ni provocar goma elástica
     const extrapSec = clamp((nowMs - this.lastSnapshotTimeMs) / 1000, 0, 0.065);
 
-    // 1) Pelota: dead-reckoning suave durante rally
+    // 1) Pelota: dead-reckoning suave durante rally usando el perfil de la pelota activa
     Object.assign(dst.ball, src.ball);
     if (src.phase === 'rally' && extrapSec > 0.0005) {
       const b = src.ball;
-      const damp = Math.max(0.82, 1 - AIR_DRAG_LINEAR * extrapSec);
+      const bp = getBallPhysics(src.config.ballType);
+      const damp = Math.max(0.8, 1 - bp.airDragLinear * extrapSec);
       const px = b.x + b.vx * damp * extrapSec;
-      const py = b.y + b.vy * extrapSec - 0.5 * GRAVITY * extrapSec * extrapSec;
+      const py = b.y + b.vy * extrapSec - 0.5 * bp.gravity * extrapSec * extrapSec;
       const pz = b.z + b.vz * damp * extrapSec;
 
-      dst.ball.x = Math.max(BALL_RADIUS, px);
-      dst.ball.y = Math.max(BALL_RADIUS, py);
-      dst.ball.z = clamp(pz, BALL_RADIUS, COURT_LENGTH - BALL_RADIUS);
+      dst.ball.x = Math.max(bp.radius, px);
+      dst.ball.y = Math.max(bp.radius, py);
+      dst.ball.z = clamp(pz, bp.radius, COURT_LENGTH - bp.radius);
     }
 
     // 2) Jugadores: predicción local para el jugador propio, extrapolación corta para remotos

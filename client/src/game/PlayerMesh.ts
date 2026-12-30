@@ -1,4 +1,5 @@
 import {
+  PLAYER_SPRINT_SPEED,
   SWING_ANIM_DURATION,
   clamp,
   getRacketDef,
@@ -11,16 +12,40 @@ import {
 } from '@frontenis/shared';
 import * as THREE from 'three';
 import {
+  ActiveRagdollLayer,
+  RigInertializer,
+  SecondarySpringSystem,
+  computeAdditiveLeanAndSurface,
+  computeFootLockBodyOffsetY,
+  solveLeftHandWorldIK,
+  type PoseMap,
+} from './AnimationPhysics';
+import {
+  applyLandingRecoveryOverlay,
   applyRigPose,
+  sampleAnticipationChargePose,
+  sampleDivePose,
+  sampleDiveRecoveryPose,
+  sampleJumpPose,
+  sampleKineticSwingPose,
+  sampleLocomotionPose,
   samplePoseForAction,
   updatePonytail,
   type CharacterAnimId,
+  type Pose,
 } from './CharacterAnimator';
 import { createCharacterRig, type CharacterRig } from './CharacterModels';
 import { DEFAULT_SUN_DIRECTION } from './EnvironmentBuilder';
 import { createContactAoTexture } from './ProceduralTextures';
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+function wrapAngle(a: number): number {
+  let x = a;
+  while (x > Math.PI) x -= Math.PI * 2;
+  while (x < -Math.PI) x += Math.PI * 2;
+  return x;
+}
 
 let sharedContactAoTex: THREE.CanvasTexture | null = null;
 function getContactAoTex(): THREE.CanvasTexture {
@@ -162,7 +187,10 @@ function makeNameBadge(text: string, ringColor: string, racketId: RacketId): THR
 
 /**
  * Renderiza cualquiera de los 4 personajes low-poly articulados (Pelotari, Alba, Kai, Bruno)
- * con las 10 animaciones biomecánicas, física secundaria de coleta (Alba) y expresiones faciales dinámicas.
+ * aplicando los 15 principios de animación procedural:
+ * Gait, Foot Locking, Counter-Rotation, Overlapping Action, Additive Lean, Stride Warping,
+ * Anticipation, Hang Time, Landing Recovery, Motion Warping, Surface Normal, Hand IK,
+ * Inertialization, Kinetic Chain y Active Ragdoll.
  */
 export class PlayerMesh {
   public readonly root = new THREE.Group();
@@ -178,9 +206,32 @@ export class PlayerMesh {
   private readonly swooshArc: THREE.Mesh;
   private readonly swooshMat: THREE.MeshBasicMaterial;
 
+  // Sistemas procedurales de animación
+  private readonly inertializer = new RigInertializer();
+  private readonly secondarySprings = new SecondarySpringSystem();
+  private readonly activeRagdoll = new ActiveRagdollLayer();
+  private readonly inertialPoseOut: PoseMap = {};
+
+  // Estado cinemático y detección de transiciones/impactos
   private animPhase = 0;
   private smoothY = 0;
   private currentYaw = 0;
+  private prevVx = 0;
+  private prevVy = 0;
+  private prevVz = 0;
+  private smoothAx = 0;
+  private smoothAy = 0;
+  private smoothAz = 0;
+  private prevTorsoYaw = 0;
+  private wasAirborne = false;
+  private wasDiving = false;
+  private prevDiveProg = 0;
+  private prevSwingPhase = 0;
+  private prevWrongSideTimer = 0;
+  private landingImpactStrength = 0.85;
+  private localTouchdownTimer = 0;
+  private lastDiveYaw = 0;
+
   private readonly badge: THREE.Sprite | null = null;
   public readonly isLocalPlayer: boolean;
   public readonly characterId: CharacterId;
@@ -389,116 +440,448 @@ export class PlayerMesh {
   public sync(
     player: PlayerState,
     dt: number,
-    _expectedReadySide: SwingSide | 'either' = 'either',
+    expectedReadySide: SwingSide | 'either' = 'either',
+    ballPos?: { x: number; y: number; z: number },
   ): void {
-    const posLerp = Math.min(1, dt * 18);
+    const safeDt = clamp(dt, 1 / 240, 0.08);
+    const prevX = this.root.position.x;
+    const prevZ = this.root.position.z;
+
+    const posLerp = Math.min(1, safeDt * 18);
     this.root.position.x += (player.x - this.root.position.x) * posLerp;
     this.root.position.z += (player.z - this.root.position.z) * posLerp;
-    this.smoothY += ((player.y ?? 0) - this.smoothY) * Math.min(1, dt * 24);
+    this.smoothY += ((player.y ?? 0) - this.smoothY) * Math.min(1, safeDt * 24);
 
     // Sombra de contacto en suelo
     const heightScale = clamp(1 - this.smoothY * 0.28, 0.52, 1.0);
     this.contactAo.scale.set(heightScale, heightScale, 1);
     this.contactAoMat.opacity = clamp(0.72 - this.smoothY * 0.34, 0.22, 0.72);
 
-    // Orientación mirando hacia el frontis (-Z)
-    const targetYaw = Math.atan2(player.facingX, -player.facingZ);
-    this.currentYaw += (targetYaw - this.currentYaw) * Math.min(1, dt * 14);
-    this.modelPivot.rotation.y = this.currentYaw;
+    // 10. MOTION WARPING en orientación: durante la plancha gira hacia la dirección real de lanzamiento
+    const baseFacingYaw = Math.atan2(-player.facingX, -player.facingZ);
+    let targetYaw = baseFacingYaw;
+    if (player.isDiving) {
+      const diveMag = Math.hypot(player.diveDirX, player.diveDirZ);
+      if (diveMag > 0.05) {
+        this.lastDiveYaw = Math.atan2(-player.diveDirX, -player.diveDirZ);
+      } else {
+        this.lastDiveYaw = baseFacingYaw;
+      }
+      targetYaw = this.lastDiveYaw;
+    } else if (player.diveRecoveryTimer > 0 && player.diveRecoveryDuration > 0) {
+      const recProg = clamp(1 - player.diveRecoveryTimer / player.diveRecoveryDuration, 0, 1);
+      // Desenroscar gradualmente de la dirección de la plancha hacia el frontis al levantarse
+      const yawDelta = wrapAngle(baseFacingYaw - this.lastDiveYaw);
+      targetYaw = wrapAngle(this.lastDiveYaw + yawDelta * clamp(recProg * 1.45, 0, 1));
+    }
 
-    // Seleccionar la animación biomecánica según el estado del juego
+    const prevYaw = this.currentYaw;
+    const yawRate = player.isDiving ? 18 : 14;
+    this.currentYaw = wrapAngle(this.currentYaw + wrapAngle(targetYaw - this.currentYaw) * Math.min(1, safeDt * yawRate));
+    this.modelPivot.rotation.y = this.currentYaw;
+    const yawVel = clamp(wrapAngle(this.currentYaw - prevYaw) / safeDt, -10, 10);
+
+    // Proyección de velocidad y aceleración al marco local del rig (fwd = nose, right = derecha real)
+    const fwdX = -Math.sin(this.currentYaw);
+    const fwdZ = -Math.cos(this.currentYaw);
+    const rightX = Math.cos(this.currentYaw);
+    const rightZ = -Math.sin(this.currentYaw);
+
+    const rawAx = clamp((player.vx - this.prevVx) / safeDt, -60, 60);
+    const rawAy = clamp(((player.vy ?? 0) - this.prevVy) / safeDt, -60, 60);
+    const rawAz = clamp((player.vz - this.prevVz) / safeDt, -60, 60);
+    const accAlpha = 1 - Math.exp(-14 * safeDt);
+    this.smoothAx = lerp(this.smoothAx, rawAx, accAlpha);
+    this.smoothAy = lerp(this.smoothAy, rawAy, accAlpha);
+    this.smoothAz = lerp(this.smoothAz, rawAz, accAlpha);
+
+    const localVelFwd = player.vx * fwdX + player.vz * fwdZ;
+    const localVelRight = player.vx * rightX + player.vz * rightZ;
+    const localAccelFwd = this.smoothAx * fwdX + this.smoothAz * fwdZ;
+    const localAccelRight = this.smoothAx * rightX + this.smoothAz * rightZ;
     const speed = Math.hypot(player.vx, player.vz);
+    const speedNorm = clamp(speed / PLAYER_SPRINT_SPEED, 0, 1);
+
+    // Detección de eventos físicos para Active Ragdoll (#15) y Landing Recovery (#9)
+    const isAirborne = player.isJumping || this.smoothY > 0.06;
     const isWhiff = player.wrongSideTimer > 0.55;
     const isSmash =
       player.swingTimer > 0 &&
       (player.lastSwingQuality === 'remate' || player.isJumping) &&
       !isWhiff;
+    const swingPhase = player.swingTimer > 0 ? clamp(1 - player.swingTimer / SWING_ANIM_DURATION, 0, 1) : 0;
 
+    // 15a. Impacto de aterrizaje al tocar el piso
+    if (this.wasAirborne && !isAirborne) {
+      this.landingImpactStrength = clamp(Math.abs(this.prevVy) / 6.2, 0.55, 1.35);
+      this.localTouchdownTimer = 0.28;
+      this.activeRagdoll.applyImpulse({
+        torsoPitch: 2.6 * this.landingImpactStrength,
+        headPitch: 3.1 * this.landingImpactStrength,
+        lArmRoll: 1.4 * this.landingImpactStrength,
+        rArmRoll: -1.0 * this.landingImpactStrength,
+      });
+    }
+    if (this.localTouchdownTimer > 0) {
+      this.localTouchdownTimer = Math.max(0, this.localTouchdownTimer - safeDt);
+    }
+
+    // 15b. Impacto físico en plancha (lanzamiento + golpe al rozar el suelo)
+    const diveProg =
+      player.isDiving && player.diveDuration > 0
+        ? clamp(1 - player.diveTimer / player.diveDuration, 0, 1)
+        : 0;
+    if (player.isDiving && !this.wasDiving) {
+      this.activeRagdoll.applyImpulse({
+        torsoPitch: 2.2,
+        headPitch: -1.8,
+        rArmPitch: -1.6,
+      });
+    } else if (player.isDiving && this.prevDiveProg < 0.42 && diveProg >= 0.42) {
+      // Contacto con el suelo durante el deslizamiento
+      this.activeRagdoll.applyImpulse({
+        torsoPitch: -2.8,
+        headPitch: 2.6,
+        lArmPitch: 2.0,
+      });
+    }
+
+    // 15c. Retroceso físico (Active Ragdoll) en el instante de contacto del swing
+    if (player.swingTimer > 0 && this.prevSwingPhase < 0.47 && swingPhase >= 0.47 && !isWhiff) {
+      const qScale =
+        player.lastSwingQuality === 'remate'
+          ? 1.15
+          : player.lastSwingQuality === 'perfecto'
+            ? 0.85
+            : player.lastSwingQuality === 'bueno'
+              ? 0.55
+              : 0.3;
+      const sideSign = player.swingSide === 'backhand' ? -1 : 1;
+      this.activeRagdoll.applyImpulse({
+        torsoYaw: -sideSign * 2.2 * qScale,
+        torsoPitch: (isSmash ? 2.4 : -1.1) * qScale,
+        headPitch: (isSmash ? 1.8 : -0.8) * qScale,
+        rArmPitch: (isSmash ? -2.2 : 1.9) * qScale,
+        rArmRoll: -sideSign * 1.4 * qScale,
+      });
+    }
+
+    // 15d. Tropiezo/desequilibrio al fallar golpe de lado incorrecto
+    if (player.wrongSideTimer > 0.55 && this.prevWrongSideTimer <= 0.55) {
+      const sideSign = player.swingSide === 'backhand' ? 1 : -1;
+      this.activeRagdoll.applyImpulse({
+        torsoRoll: sideSign * 3.2,
+        torsoYaw: sideSign * 2.8,
+        headRoll: -sideSign * 2.6,
+        rArmRoll: sideSign * 2.4,
+      });
+    }
+
+    // 15e. Frenazo brusco o choque contra pared
+    const rawAccelHoriz = Math.hypot(rawAx, rawAz);
+    if (rawAccelHoriz > 36 && !player.isDiving) {
+      const kick = clamp((rawAccelHoriz - 36) / 38, 0, 1);
+      const rawLocalAx = rawAx * fwdX + rawAz * fwdZ;
+      const rawLocalAr = rawAx * rightX + rawAz * rightZ;
+      this.activeRagdoll.applyImpulse({
+        torsoPitch: clamp(-rawLocalAx * 0.045 * kick, -2.4, 2.4),
+        torsoRoll: clamp(-rawLocalAr * 0.05 * kick, -2.4, 2.4),
+        headPitch: clamp(-rawLocalAx * 0.055 * kick, -2.8, 2.8),
+      });
+    }
+
+    // Selección de estado de animación y muestreo biomecánico
     let anim: CharacterAnimId = 'standby';
-    let phase = 0;
-    let blendAlpha = Math.min(1, dt * 14);
+    let stateTag = 'standby';
+    let transitionDuration = 0.16;
+    let targetPose: Pose;
+    let expr = 'normal' as ReturnType<typeof samplePoseForAction>['expr'];
+    let baseBodyOffsetY = 0;
+    let diveHandIkWeight = 0;
+    let useFootLocking = true;
+
+    const isDiveRecovering = !player.isDiving && player.diveRecoveryTimer > 0 && player.diveRecoveryDuration > 0;
 
     if (player.isDiving) {
       anim = 'save';
-      phase = 0.42;
-      blendAlpha = Math.min(1, dt * 18);
+      stateTag = `save_${player.swingSide}`;
+      transitionDuration = 0.12;
+      const d = sampleDivePose(diveProg, player.swingSide, player.aimY);
+      targetPose = d.pose;
+      expr = d.expr;
+      baseBodyOffsetY = d.bodyOffsetY;
+      diveHandIkWeight = d.handIkWeight;
+      useFootLocking = false;
+    } else if (isDiveRecovering) {
+      anim = 'dive_recovery';
+      stateTag = 'dive_recovery';
+      transitionDuration = 0.18;
+      const recProg = clamp(1 - player.diveRecoveryTimer / player.diveRecoveryDuration, 0, 1);
+      const dr = sampleDiveRecoveryPose(recProg);
+      targetPose = dr.pose;
+      expr = dr.expr;
+      baseBodyOffsetY = dr.bodyOffsetY;
+      diveHandIkWeight = dr.handIkWeight;
+      // Al levantarse en la segunda mitad, Foot Locking retoma suavemente el control del piso
+      useFootLocking = recProg > 0.48;
     } else if (player.swingTimer > 0) {
-      const p = clamp(1 - player.swingTimer / SWING_ANIM_DURATION, 0, 1);
-      anim = isSmash ? 'smash' : player.swingSide === 'backhand' ? 'backhand' : 'forehand';
-      phase = p;
-      blendAlpha = Math.min(1, dt * 26);
-    } else if (player.isJumping || this.smoothY > 0.06) {
+      const swingKind = isSmash ? 'smash' : player.swingSide === 'backhand' ? 'backhand' : 'forehand';
+      anim = swingKind;
+      stateTag = `swing_${swingKind}`;
+      transitionDuration = 0.09;
+      const powerScale =
+        player.lastSwingQuality === 'remate'
+          ? 1.18
+          : player.lastSwingQuality === 'perfecto'
+            ? 1.1
+            : player.lastSwingQuality === 'malo'
+              ? 0.82
+              : 1.0;
+      const s = sampleKineticSwingPose(swingKind, swingPhase, powerScale, player.aimY);
+      targetPose = s.pose;
+      expr = s.expr;
+      useFootLocking = !isAirborne;
+    } else if (isAirborne) {
       anim = 'jump';
-      phase = 0.52;
-      blendAlpha = Math.min(1, dt * 16);
-    } else if (speed > 0.45) {
-      const lateralDominant = Math.abs(player.vx) > Math.abs(player.vz) * 1.15 && !player.sprinting;
-      if (player.sprinting || speed > 5.8) {
-        anim = 'run';
-        this.animPhase = (this.animPhase + dt * (1.55 + speed * 0.06)) % 1;
-      } else if (lateralDominant) {
+      stateTag = 'jump';
+      transitionDuration = 0.11;
+      const j = sampleJumpPose(player.vy ?? 0, this.smoothY, expectedReadySide);
+      targetPose = j.pose;
+      expr = j.expr;
+      useFootLocking = false;
+    } else if (player.serveCharging || player.chargeActive) {
+      anim = player.swingSide === 'backhand' ? 'backhand' : 'forehand';
+      stateTag = `charge_${player.swingSide}`;
+      transitionDuration = 0.15;
+      const ch = sampleAnticipationChargePose(player.swingSide, clamp(player.chargeLevel, 0, 1), player.aimY);
+      targetPose = ch.pose;
+      expr = ch.expr;
+    } else if (speed > 0.42) {
+      // 2. FOOT LOCKING: avanzar la fase de paso exactamente por distancia recorrida / longitud de zancada
+      const dsWorld = Math.hypot(this.root.position.x - prevX, this.root.position.z - prevZ);
+      const dsEst = lerp(speed * safeDt, dsWorld, 0.55);
+      const effectiveStrideLength = lerp(1.38, 2.88, speedNorm);
+      this.animPhase = (this.animPhase + dsEst / effectiveStrideLength) % 1;
+
+      const lateralDominant = Math.abs(localVelRight) > Math.abs(localVelFwd) * 1.25 && !player.sprinting && speed < 5.6;
+      if (lateralDominant) {
         anim = 'shuffle';
-        this.animPhase = (this.animPhase + dt * 1.45) % 1;
+        stateTag = 'shuffle';
+        transitionDuration = 0.15;
+        const sh = samplePoseForAction('shuffle', this.animPhase);
+        targetPose = sh.pose;
+        expr = sh.expr;
+        baseBodyOffsetY = sh.bodyOffsetY;
       } else {
-        anim = 'walk';
-        this.animPhase = (this.animPhase + dt * (0.95 + speed * 0.08)) % 1;
+        anim = player.sprinting || speed > 5.8 ? 'run' : 'walk';
+        stateTag = 'locomotion';
+        transitionDuration = 0.16;
+        const loco = sampleLocomotionPose({
+          phase: this.animPhase,
+          speedNorm,
+          localVelFwd,
+          localVelRight,
+          sprinting: player.sprinting,
+        });
+        targetPose = loco.pose;
+        expr = loco.expr;
+        baseBodyOffsetY = loco.bodyOffsetY;
       }
-      phase = this.animPhase;
-      blendAlpha = Math.min(1, dt * 16);
-    } else if (player.serveCharging) {
-      anim = player.swingSide === 'backhand' ? 'backhand' : 'forehand';
-      phase = 0.1 + clamp(player.chargeLevel, 0, 1) * 0.2;
-      blendAlpha = Math.min(1, dt * 12);
-    } else if (player.chargeActive) {
-      anim = player.swingSide === 'backhand' ? 'backhand' : 'forehand';
-      phase = 0.12 + clamp(player.chargeLevel, 0, 1) * 0.18;
-      blendAlpha = Math.min(1, dt * 12);
     } else {
       anim = 'standby';
-      this.animPhase = (this.animPhase + dt * 0.5) % 1;
-      phase = this.animPhase;
-      blendAlpha = Math.min(1, dt * 10);
+      stateTag = 'standby';
+      transitionDuration = 0.2;
+      this.animPhase = (this.animPhase + safeDt * 0.5) % 1;
+      const st = samplePoseForAction('standby', this.animPhase);
+      targetPose = st.pose;
+      expr = st.expr;
+      baseBodyOffsetY = st.bodyOffsetY;
+
+      // 7. Anticipation sutil en standby hacia el lado de la pelota entrante
+      if (expectedReadySide !== 'either') {
+        const preSign = expectedReadySide === 'backhand' ? 1 : -1;
+        targetPose.bodyRotY = (targetPose.bodyRotY ?? 0) + preSign * 0.12;
+        targetPose.uRotY = (targetPose.uRotY ?? 0) + preSign * 0.18;
+        targetPose.hRotY = (targetPose.hRotY ?? 0) - preSign * 0.22;
+        targetPose.rKneeX = (targetPose.rKneeX ?? 0.34) + 0.08;
+        targetPose.lKneeX = (targetPose.lKneeX ?? 0.34) + 0.08;
+      }
     }
 
-    const sampled = samplePoseForAction(anim, phase);
-    applyRigPose(this.rig, sampled.pose, blendAlpha);
-    updatePonytail(this.rig, anim, phase);
+    // 9. LANDING RECOVERY ("His knees take the landing"):
+    // Flexión real de rodillas/caderas/tobillos en el aterrizaje (incluso si el jugador se mueve o hace standby)
+    const serverLandingRatio =
+      player.landingRecoveryTimer > 0 && player.landingRecoveryDuration > 0
+        ? clamp(player.landingRecoveryTimer / player.landingRecoveryDuration, 0, 1)
+        : 0;
+    const localLandingRatio = this.localTouchdownTimer / 0.28;
+    const landingRatio = Math.max(serverLandingRatio, localLandingRatio);
+    if (!isAirborne && !player.isDiving && !isDiveRecovering && landingRatio > 0.001) {
+      applyLandingRecoveryOverlay(targetPose, landingRatio, this.landingImpactStrength);
+    }
 
-    // Expresión facial automática (+ esfuerzo al cargar o recuperar plancha!)
+    // 5. ADDITIVE LEAN + 11. SURFACE NORMAL (inclinación en curvas/aceleración y apoyo en paredes)
+    const leanSurface = computeAdditiveLeanAndSurface({
+      localVelFwd,
+      localVelRight,
+      localAccelFwd,
+      localAccelRight,
+      yawVel,
+      playerX: this.root.position.x,
+      playerY: this.smoothY,
+      playerZ: this.root.position.z,
+      isAirborne,
+      isDiving: player.isDiving || isDiveRecovering,
+      isSwinging: player.swingTimer > 0,
+    });
+
+    targetPose.bodyRotX = (targetPose.bodyRotX ?? 0) + leanSurface.bodyRotX;
+    targetPose.bodyRotZ = (targetPose.bodyRotZ ?? 0) + leanSurface.bodyRotZ;
+    targetPose.uRotX = (targetPose.uRotX ?? 0) + leanSurface.uRotX;
+    targetPose.uRotZ = (targetPose.uRotZ ?? 0) + leanSurface.uRotZ;
+    targetPose.hRotX = (targetPose.hRotX ?? 0) + leanSurface.hRotX;
+    targetPose.hRotZ = (targetPose.hRotZ ?? 0) + leanSurface.hRotZ;
+
+    // Seguimiento sutil de la mirada hacia la pelota durante rallies/standby
+    if (ballPos && !player.isDiving && !isDiveRecovering && player.swingTimer <= 0) {
+      const dx = ballPos.x - this.root.position.x;
+      const dy = ballPos.y - (this.smoothY + 1.48);
+      const dz = ballPos.z - this.root.position.z;
+      const distHoriz = Math.hypot(dx, dz);
+      if (distHoriz > 0.6) {
+        const localBallFwd = dx * fwdX + dz * fwdZ;
+        const localBallLeft = -(dx * rightX + dz * rightZ);
+        if (localBallFwd > -1.5) {
+          const lookYaw = clamp(Math.atan2(localBallLeft, Math.max(0.8, localBallFwd)), -0.42, 0.42);
+          const lookPitch = clamp(-Math.atan2(dy, distHoriz) * 0.65, -0.38, 0.28);
+          targetPose.hRotY = (targetPose.hRotY ?? 0) + lookYaw * 0.55;
+          targetPose.hRotX = (targetPose.hRotX ?? 0) + lookPitch * 0.5;
+        }
+      }
+    }
+
+    // 13. INERTIALIZATION ("One move melts into the next"):
+    // Disuelve suavemente cualquier cambio de estado preservando velocidad angular
+    const blendedPose = this.inertializer.evaluate(
+      targetPose,
+      safeDt,
+      stateTag,
+      transitionDuration,
+      this.inertialPoseOut,
+    );
+
+    // 15. ACTIVE RAGDOLL: sumar capa física de resortes PD sobre la pose inercializada
+    const rag = this.activeRagdoll.step(safeDt);
+    blendedPose.uRotX = (blendedPose.uRotX ?? 0) + rag.uRotX;
+    blendedPose.uRotY = (blendedPose.uRotY ?? 0) + rag.uRotY;
+    blendedPose.uRotZ = (blendedPose.uRotZ ?? 0) + rag.uRotZ;
+    blendedPose.hRotX = (blendedPose.hRotX ?? 0) + rag.hRotX;
+    blendedPose.hRotY = (blendedPose.hRotY ?? 0) + rag.hRotY;
+    blendedPose.hRotZ = (blendedPose.hRotZ ?? 0) + rag.hRotZ;
+    blendedPose.rShX = (blendedPose.rShX ?? 0) + rag.rShX;
+    blendedPose.rShZ = (blendedPose.rShZ ?? -0.22) + rag.rShZ;
+    blendedPose.lShX = (blendedPose.lShX ?? 0) + rag.lShX;
+    blendedPose.lShZ = (blendedPose.lShZ ?? 0.22) + rag.lShZ;
+
+    // 4. OVERLAPPING ACTION ("Feathers and cape arrive late"):
+    // Resortes físicos 2.º orden para coleta, faldones y retraso sutil de cabeza/muñeca
+    const curTorsoYaw = (blendedPose.bodyRotY ?? 0) + (blendedPose.uRotY ?? 0);
+    const torsoTwistVel = clamp((curTorsoYaw - this.prevTorsoYaw) / safeDt, -14, 14);
+    this.prevTorsoYaw = curTorsoYaw;
+
+    const secondary = this.secondarySprings.update(
+      this.rig,
+      {
+        localVelFwd,
+        localVelRight,
+        velY: player.vy ?? 0,
+        localAccelFwd,
+        localAccelRight,
+        accelY: this.smoothAy,
+        yawVel,
+        torsoTwistVel,
+        baseFlapFlare: blendedPose.flapFlare ?? 0,
+        isDiving: player.isDiving || isDiveRecovering,
+      },
+      safeDt,
+    );
+
+    blendedPose.hRotX = (blendedPose.hRotX ?? 0) + secondary.headLagX;
+    blendedPose.hRotY = (blendedPose.hRotY ?? 0) + secondary.headLagY;
+    blendedPose.rWrX = (blendedPose.rWrX ?? 0) + secondary.wristLagX;
+
+    // Aplicar pose completa ya inercializada (alpha = 1 porque la inercialización ya controla el suavizado)
+    // Nota: preservamos la rotación de faldones calculada por secondarySprings guardándolos y restaurándolos
+    const savedFlapRZ = this.rig.rightHipFlap?.rotation.z ?? 0;
+    const savedFlapLZ = this.rig.leftHipFlap?.rotation.z ?? 0;
+    applyRigPose(this.rig, blendedPose, 1);
+    if (this.rig.rightHipFlap) this.rig.rightHipFlap.rotation.z = savedFlapRZ;
+    if (this.rig.leftHipFlap) this.rig.leftHipFlap.rotation.z = savedFlapLZ;
+
+    // Expresión facial automática (+ esfuerzo al cargar o recuperar plancha/aterrizaje)
     if (player.diveRecoveryTimer > 0.1 || player.landingRecoveryTimer > 0.1) {
       this.rig.face.setExpression('effort');
     } else if (player.chargeActive) {
       this.rig.face.setExpression(player.chargeLevel > 0.72 ? 'effort' : 'focus');
     } else {
-      this.rig.face.setExpression(sampled.expr);
+      this.rig.face.setExpression(expr);
     }
 
-    // Posición vertical corporal
+    // Posición vertical corporal con Foot Locking (#2) en suelo (las suelas nunca se hunden ni flotan)
     if (player.isDiving) {
-      const diveProg =
-        player.diveDuration > 0 ? clamp(1 - player.diveTimer / player.diveDuration, 0, 1) : 1;
-      const diveLift = Math.min(1, diveProg * 4.5);
-      this.modelPivot.position.y = lerp(this.modelPivot.position.y, 0.22 * diveLift, blendAlpha);
-    } else if (player.isJumping || this.smoothY > 0.04) {
+      this.modelPivot.position.y = lerp(this.modelPivot.position.y, baseBodyOffsetY, Math.min(1, safeDt * 18));
+    } else if (isAirborne) {
       this.modelPivot.position.y = this.smoothY;
-    } else if (player.landingRecoveryTimer > 0 && player.landingRecoveryDuration > 0) {
-      const rec = clamp(player.landingRecoveryTimer / player.landingRecoveryDuration, 0, 1);
-      this.modelPivot.position.y = -0.14 * Math.sin(rec * Math.PI * 0.85);
+    } else if (isDiveRecovering) {
+      const recProg = clamp(1 - player.diveRecoveryTimer / player.diveRecoveryDuration, 0, 1);
+      const footLockY = computeFootLockBodyOffsetY(blendedPose);
+      const targetPivotY = lerp(baseBodyOffsetY, footLockY, clamp((recProg - 0.35) / 0.4, 0, 1));
+      this.modelPivot.position.y = lerp(this.modelPivot.position.y, targetPivotY, Math.min(1, safeDt * 16));
     } else {
-      this.modelPivot.position.y = lerp(this.modelPivot.position.y, sampled.bodyOffsetY, Math.min(1, dt * 14));
+      const footLockY = useFootLocking ? computeFootLockBodyOffsetY(blendedPose) : 0;
+      // En carrera rápida añadimos la pequeña elevación de vuelo por encima del pie apoyado
+      const targetPivotY = footLockY + baseBodyOffsetY;
+      this.modelPivot.position.y = lerp(this.modelPivot.position.y, targetPivotY, Math.min(1, safeDt * 20));
     }
+
+    // 12. HAND IK ("His palms reach the ground"):
+    // Durante la plancha y el empuje de recuperación, la palma izquierda se clava exactamente sobre y = 0.035;
+    // cerca de la pared izquierda, la palma libre se orienta hacia la normal de la pared.
+    if (diveHandIkWeight > 0.02) {
+      const palmX = this.root.position.x + fwdX * 0.36 - rightX * 0.28;
+      const palmZ = this.root.position.z + fwdZ * 0.36 - rightZ * 0.28;
+      solveLeftHandWorldIK(this.rig, palmX, 0.035, palmZ, diveHandIkWeight);
+    } else if (leanSurface.wallBraceWeight > 0.06 && !player.chargeActive && !player.serveCharging) {
+      solveLeftHandWorldIK(
+        this.rig,
+        leanSurface.wallContactX,
+        leanSurface.wallContactY,
+        leanSurface.wallContactZ,
+        leanSurface.wallBraceWeight * 0.72,
+      );
+    }
+
+    // Actualizar memoria del frame anterior
+    this.prevVx = player.vx;
+    this.prevVy = player.vy ?? 0;
+    this.prevVz = player.vz;
+    this.wasAirborne = isAirborne;
+    this.wasDiving = player.isDiving;
+    this.prevDiveProg = diveProg;
+    this.prevSwingPhase = swingPhase;
+    this.prevWrongSideTimer = player.wrongSideTimer;
 
     // Estela de swing y brillo en la raqueta
     if (player.isDiving) {
       this.swooshArc.visible = true;
       this.swooshMat.color.set('#fb7185');
-      this.swooshMat.opacity = 0.56;
+      this.swooshMat.opacity = 0.56 * Math.sin(clamp(diveProg, 0.08, 0.92) * Math.PI);
       this.swooshArc.position.set(0, 0.34, -1.05);
       this.swooshArc.rotation.set(Math.PI * 0.48, 0, -0.75);
       this.rig.racketGlowMat.color.set('#fb7185');
       this.rig.racketGlowMat.opacity = 0.78;
     } else if (player.swingTimer > 0) {
-      const p = clamp(1 - player.swingTimer / SWING_ANIM_DURATION, 0, 1);
+      const p = swingPhase;
       const env = Math.sin(p * Math.PI);
       const isBack = player.swingSide === 'backhand';
       const color = isWhiff ? '#fb7185' : isSmash ? '#facc15' : isBack ? '#38bdf8' : '#d9ff3f';
@@ -555,6 +938,8 @@ export class PlayerMesh {
       this.jumpAura.visible = false;
       this.jumpAuraMat.opacity = 0;
     }
+
+    void anim;
   }
 
   public setBadgeVisible(visible: boolean): void {
@@ -563,7 +948,7 @@ export class PlayerMesh {
 
   /**
    * Posiciona y anima al jugador durante secuencias cinemáticas (Presentación / Victoria / Derrota)
-   * usando la animación específica de su personaje y sus expresiones faciales.
+   * usando inercialización, Foot Locking, Overlapping Action y expresiones faciales.
    */
   public syncCinematic(
     x: number,
@@ -575,6 +960,7 @@ export class PlayerMesh {
     dt: number,
     ringHex?: string,
   ): void {
+    const safeDt = clamp(dt, 1 / 240, 0.08);
     this.root.visible = true;
     this.modelPivot.visible = true;
     this.ring.visible = true;
@@ -586,15 +972,24 @@ export class PlayerMesh {
     this.modelPivot.rotation.y = yaw;
 
     const sampled = samplePoseForAction(anim, phase, characterId);
-    const alpha = Math.min(1, Math.max(0.18, dt * 10));
-    applyRigPose(this.rig, sampled.pose, alpha);
+    const blendedPose = this.inertializer.evaluate(
+      sampled.pose,
+      safeDt,
+      `cine_${anim}_${characterId}`,
+      0.22,
+      this.inertialPoseOut,
+    );
+    applyRigPose(this.rig, blendedPose, 1);
     updatePonytail(this.rig, anim, phase);
     this.rig.face.setExpression(sampled.expr);
 
-    this.modelPivot.position.y = lerp(this.modelPivot.position.y, Math.max(0, sampled.bodyOffsetY), alpha);
-    const heightScale = clamp(1 - Math.max(0, this.modelPivot.position.y) * 0.28, 0.58, 1.0);
+    const footLockY = computeFootLockBodyOffsetY(blendedPose);
+    const targetY = Math.max(0, sampled.bodyOffsetY) + (anim === 'victory' ? 0 : footLockY);
+    this.modelPivot.position.y = lerp(this.modelPivot.position.y, targetY, Math.min(1, Math.max(0.18, safeDt * 12)));
+    const visualLift = Math.max(0, this.modelPivot.position.y);
+    const heightScale = clamp(1 - visualLift * 0.28, 0.58, 1.0);
     this.contactAo.scale.set(heightScale, heightScale, 1);
-    this.contactAoMat.opacity = clamp(0.72 - Math.max(0, this.modelPivot.position.y) * 0.34, 0.28, 0.72);
+    this.contactAoMat.opacity = clamp(0.72 - visualLift * 0.34, 0.28, 0.72);
 
     this.swooshArc.visible = false;
     this.swooshMat.opacity = 0;

@@ -1,7 +1,9 @@
 import {
   POINT_REASON_LABELS,
+  getBallDef,
   getRacketDef,
   getRequiredSwingSide,
+  resolveBallType,
   type CameraMode,
   type ControlScheme,
   type MatchState,
@@ -42,7 +44,9 @@ import type { ControlBindings } from '../lib/controls';
 import type { MusicIntensity } from '../lib/soundEngine';
 import type { SoundtrackTrack } from '../lib/soundtrack';
 import { AvatarBadge } from './AvatarBadge';
+import { BallIcon } from './BallTypePicker';
 import { ActionGlyph } from './InputGlyph';
+import { useTouchViewport } from './TouchControls';
 
 interface GameHUDProps {
   state: MatchState;
@@ -119,6 +123,7 @@ export function GameHUD({
   onOpenPause,
 }: GameHUDProps) {
   // Toast fugaz de música (solo 3.8 s al cambiar de pista o subir a clutch)
+  const { formFactor: touchFormFactor } = useTouchViewport();
   const [showTrackToast, setShowTrackToast] = useState(false);
   useEffect(() => {
     if (!musicEnabled || muted || (!currentTrackName && !trackToast)) {
@@ -188,6 +193,8 @@ export function GameHUD({
 
   const localPlayer = state.players.find((p) => p.id === localPlayerId);
   const localRacket = getRacketDef(localPlayer?.racketId);
+  const activeBallType = resolveBallType(state.config.ballType);
+  const activeBallDef = getBallDef(activeBallType);
   const ballBehindInFP =
     cameraMode === 'first-person' &&
     state.phase === 'rally' &&
@@ -454,6 +461,14 @@ export function GameHUD({
                   </span>
                 )}
 
+                <span
+                  className="inline-flex items-center gap-1 text-slate-300"
+                  title={`Pelota ${activeBallDef.name} (${activeBallDef.diameterMm} mm) · ${activeBallDef.tagline}`}
+                >
+                  <BallIcon ballType={activeBallType} size="xs" />
+                  <span className="hidden sm:inline">{activeBallDef.shortName}</span>
+                </span>
+
                 {isOnline && (
                   <span className="inline-flex items-center gap-1 text-emerald-300 font-mono">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -611,20 +626,28 @@ export function GameHUD({
       {/* FILA INFERIOR: Señales contextuales mínimas (cero muros de texto) */}
       <div
         className={`relative flex flex-col items-center gap-1.5 sm:gap-2 transition-all ${
-          touchControlsActive ? 'pb-24 sm:pb-20' : ''
+          touchControlsActive
+            ? touchFormFactor === 'phone-portrait'
+              ? 'pb-64'
+              : 'pb-3 sm:pb-5'
+            : ''
         }`}
       >
         {/* Aviso 1P pelota atrás: solo icono + tecla */}
         {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
             <RotateCcw className="w-3.5 h-3.5" />
-            <ActionGlyph action="lookBack" scheme={controlScheme} bindings={controlBindings} size="xs" />
+            {touchControlsActive ? (
+              <span>180°</span>
+            ) : (
+              <ActionGlyph action="lookBack" scheme={controlScheme} bindings={controlBindings} size="xs" />
+            )}
           </div>
         )}
 
         {/* Medidor de potencia en RALLY: visible ÚNICAMENTE al mantener pulsado */}
         {isChargingRally && (
-          <div className="w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
+          <div className="w-52 sm:w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
             <div className="flex items-center justify-between mb-1.5">
               <span
                 className={`inline-flex items-center gap-1 text-[10px] font-extrabold ${
@@ -636,12 +659,18 @@ export function GameHUD({
                 ) : (
                   <ChevronRight className="w-3.5 h-3.5" />
                 )}
-                <ActionGlyph
-                  action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
-                  scheme={controlScheme}
-                  bindings={controlBindings}
-                  size="xs"
-                />
+                {touchControlsActive ? (
+                  <span className="uppercase">
+                    {serveChargeState.side === 'backhand' ? 'Revés' : 'Derecha'}
+                  </span>
+                ) : (
+                  <ActionGlyph
+                    action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
+                    scheme={controlScheme}
+                    bindings={controlBindings}
+                    size="xs"
+                  />
+                )}
               </span>
 
               {localAimWall === 'left_wall' && (
@@ -687,15 +716,21 @@ export function GameHUD({
 
         {/* Medidor de SAQUE (compacto, iconos de zonas en lugar de textos largos) */}
         {isMyServe && (
-          <div className="w-64 max-w-[90vw] px-3.5 py-2.5 rounded-2xl hud-glass border border-limefront/40 shadow-hud">
+          <div
+            className={`${
+              touchControlsActive ? 'w-48 max-w-[46vw] px-2.5 py-1.5' : 'w-64 max-w-[90vw] px-3.5 py-2.5'
+            } rounded-2xl hud-glass border border-limefront/40 shadow-hud`}
+          >
             <div className="flex items-center justify-between mb-1.5">
               <div className="flex items-center gap-1.5">
-                <ActionGlyph
-                  action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
-                  scheme={controlScheme}
-                  bindings={controlBindings}
-                  size="xs"
-                />
+                {!touchControlsActive && (
+                  <ActionGlyph
+                    action={serveChargeState.side === 'backhand' ? 'backhand' : 'forehand'}
+                    scheme={controlScheme}
+                    bindings={controlBindings}
+                    size="xs"
+                  />
+                )}
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-limefront">
                   Saque
                 </span>
@@ -754,8 +789,10 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Señales direccionales Revés ◀ / Efecto ↙ / Derecha ▶ (iconos + glifos, 0 texto) */}
-        {(showSideCue || wrongSideActive || (effectActive && isMyTurn)) && !isMyServe && (
+        {/* Señales direccionales Revés ◀ / Efecto ↙ / Derecha ▶ (en móvil los propios botones destacan el lado) */}
+        {!touchControlsActive &&
+          (showSideCue || wrongSideActive || (effectActive && isMyTurn)) &&
+          !isMyServe && (
           <div className="flex items-center gap-2">
             {/* Revés (Izquierda) */}
             <div
@@ -927,8 +964,8 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Micro-pista discreta en esquina inferior derecha (solo si showControlsHint está activo) */}
-        {showControlsHint && (
+        {/* Micro-pista discreta en esquina inferior derecha (solo en PC si showControlsHint está activo) */}
+        {showControlsHint && !touchControlsActive && (
           <button
             type="button"
             onClick={onOpenControls}

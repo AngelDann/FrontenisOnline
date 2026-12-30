@@ -1,5 +1,10 @@
 import { resolveCharacterId, resolveRacketId, type CameraMode, type ControlScheme, type PlayerProfile } from '@frontenis/shared';
 import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
+import {
+  getTouchLayoutPreset,
+  sanitizeTouchLayout,
+  type TouchLayoutConfig,
+} from './touchLayout';
 
 const PROFILE_KEY = 'frontenis_temp_profile_v1';
 const SETTINGS_KEY = 'frontenis_settings_v1';
@@ -50,8 +55,10 @@ export interface GameSettings {
   gamepadVibration: boolean;
   gamepadDeadzone: number;
   showControlsHint: boolean;
+  screenTransitions: boolean;
   touchControlsMode: TouchControlsMode;
   touchControlsSize: TouchControlsSize;
+  touchLayout: TouchLayoutConfig;
   controlBindings: ControlBindings;
 }
 
@@ -160,6 +167,7 @@ export function loadSettings(): GameSettings {
             ? Math.min(0.4, Math.max(0.05, parsed.gamepadDeadzone))
             : 0.16,
         showControlsHint: parsed.showControlsHint !== false,
+        screenTransitions: parsed.screenTransitions !== false,
         touchControlsMode:
           parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off'
             ? parsed.touchControlsMode
@@ -168,6 +176,12 @@ export function loadSettings(): GameSettings {
           parsed.touchControlsSize === 'compact' || parsed.touchControlsSize === 'large'
             ? parsed.touchControlsSize
             : 'normal',
+        touchLayout: sanitizeTouchLayout(
+          parsed.touchLayout,
+          parsed.touchControlsSize === 'compact' || parsed.touchControlsSize === 'large'
+            ? parsed.touchControlsSize
+            : 'normal',
+        ),
         controlBindings: sanitizeControlBindings(parsed.controlBindings),
       };
     }
@@ -191,8 +205,10 @@ export function loadSettings(): GameSettings {
     gamepadVibration: true,
     gamepadDeadzone: 0.16,
     showControlsHint: true,
+    screenTransitions: true,
     touchControlsMode: 'auto',
     touchControlsSize: 'normal',
+    touchLayout: getTouchLayoutPreset('default'),
     controlBindings: cloneDefaultBindings(),
   };
 }

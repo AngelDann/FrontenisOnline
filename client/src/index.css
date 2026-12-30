@@ -175,3 +175,136 @@
 .animate-toast-in {
   animation: toast-slide-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* =========================================================================
+   TRANSICIONES DE PANTALLA ESTILO BROADCAST DEPORTIVO (EA FC / NFS)
+   100% aceleradas por GPU (transform + opacity únicamente)
+   ========================================================================= */
+
+@keyframes wipe-in-ltr {
+  0% {
+    transform: translate3d(-108%, 0, 0) skewX(-14deg);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0) skewX(-14deg);
+  }
+}
+
+@keyframes wipe-out-ltr {
+  0% {
+    transform: translate3d(0%, 0, 0) skewX(-14deg);
+  }
+  100% {
+    transform: translate3d(108%, 0, 0) skewX(-14deg);
+  }
+}
+
+@keyframes wipe-in-rtl {
+  0% {
+    transform: translate3d(108%, 0, 0) skewX(14deg);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0) skewX(14deg);
+  }
+}
+
+@keyframes wipe-out-rtl {
+  0% {
+    transform: translate3d(0%, 0, 0) skewX(14deg);
+  }
+  100% {
+    transform: translate3d(-108%, 0, 0) skewX(14deg);
+  }
+}
+
+@keyframes stinger-badge-in-ltr {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stinger-badge-out-ltr {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(52px, 0, 0) scale(1.04);
+  }
+}
+
+@keyframes stinger-badge-in-rtl {
+  0% {
+    opacity: 0;
+    transform: translate3d(44px, 0, 0) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes stinger-badge-out-rtl {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-52px, 0, 0) scale(1.04);
+  }
+}
+
+@keyframes stinger-line-sweep {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes wipe-fade-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes wipe-fade-out {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.broadcast-wipe-slab {
+  position: absolute;
+  top: -6vh;
+  bottom: -6vh;
+  left: -32vh;
+  width: calc(100vw + 64vh);
+  will-change: transform;
+}
+
+.broadcast-stripes-bg {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.032) 0px,
+    rgba(255, 255, 255, 0.032) 2px,
+    transparent 2px,
+    transparent 12px
+  );
+}

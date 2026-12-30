@@ -1,3 +1,4 @@
+import { getBallPhysics, resolveBallType } from './balls.js';
 import {
   COURT_WIDTH,
   DIVE_MAX_BALL_Y,
@@ -92,6 +93,8 @@ export function computeBotInput(
   serveTimer: number,
 ): PlayerInput {
   const prof = DIFFICULTY[difficulty];
+  const ballType = resolveBallType(state.config.ballType);
+  const ballPhys = getBallPhysics(ballType);
   const r1 = pseudoRand(state.tick * 0.13 + (bot.team === 'A' ? 1 : 7));
   const r2 = pseudoRand(state.tick * 0.29 + bot.x * 3.1);
 
@@ -228,17 +231,28 @@ export function computeBotInput(
       const canHitHeight = bot.isJumping
         ? airSwingReady
         : !jumpRequested && !diveRequested && ball.y >= 0.08 && ball.y <= 3.15;
-      const hitReach = bot.isJumping ? JUMP_SMASH_REACH_XZ * 0.94 : 2.2;
+      const hitReach = bot.isJumping
+        ? JUMP_SMASH_REACH_XZ * 0.94 + ballPhys.reachBonusXZ * 0.4
+        : 2.2 + ballPhys.reachBonusXZ * 0.7;
       if (ball.hitFrontis && distXZ < hitReach && canHitHeight && bot.hitCooldown <= 0) {
-        shotRequest = bot.isJumping ? 'rasante' : r1 < prof.lobChance ? 'alta' : 'rasante';
+        const ballLobBias =
+          ballType === 'preolimpica' ? 0.12 : ballType === 'bicolor' ? -0.06 : 0;
+        const ballEffectBias =
+          ballType === 'bicolor' ? 0.18 : ballType === 'preolimpica' ? -0.08 : 0;
+        shotRequest = bot.isJumping
+          ? 'rasante'
+          : r1 < clamp(prof.lobChance + ballLobBias, 0.1, 0.65)
+            ? 'alta'
+            : 'rasante';
         // En dificultades altas busca ángulos a la pared izquierda o contrarios al rival
         const opponents = state.players.filter((p) => p.team !== bot.team);
         const avgOppX = opponents.reduce((acc, p) => acc + p.x, 0) / Math.max(1, opponents.length);
         const openSide = avgOppX > 5.2 ? -0.78 : 0.72;
         aimX = clamp(openSide * prof.aimSpread + (r2 - 0.5) * 0.45, -0.95, 0.95);
         aimY = shotRequest === 'alta' ? 0.35 : -0.25 + r2 * 0.4;
-        effectHeld = r2 < prof.effectChance;
-        // En dificultades media/difícil, el bot busca ocasionalmente dos paredes táctico
+        effectHeld = r2 < clamp(prof.effectChance + ballEffectBias, 0.05, 0.85);
+        // En dificultades media/difícil, el bot busca ocasionalmente dos paredes táctico (más frecuente con Bicolor)
+        const bankThreshold = ballType === 'bicolor' ? 0.68 : 0.78;
         if (
           difficulty !== 'facil' &&
           shotRequest === 'rasante' &&
@@ -246,7 +260,7 @@ export function computeBotInput(
           bot.x <= 6.2 &&
           bot.z >= 10.5 &&
           bot.z <= 22.0 &&
-          r1 > 0.78
+          r1 > bankThreshold
         ) {
           aimWall = 'left_wall';
           aimWallZ = clamp(2.8 + r2 * 3.4, 2.2, bot.z - 4.0);

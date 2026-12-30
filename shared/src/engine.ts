@@ -1,3 +1,4 @@
+import { getBallPhysics, resolveBallType } from './balls.js';
 import { getCombinedModifiers, resolveCharacterId } from './characters.js';
 import { resolveRacketId } from './rackets.js';
 import { computeBotInput } from './ai.js';
@@ -143,6 +144,8 @@ export class FrontenisMatchEngine {
   private introSkippedBy = new Set<string>();
   private replaySkippedBy = new Set<string>();
   private serverMode = false;
+  private practiceMode = false;
+  private practiceWallOnly = false;
   private lastBouncePredShotId = -1;
   private bouncePredAgeTicks = 0;
   private callbacks: EngineCallbacks;
@@ -213,7 +216,7 @@ export class FrontenisMatchEngine {
 
     this.state = {
       tick: 0,
-      config: { ...config },
+      config: { ...config, ballType: resolveBallType(config.ballType) },
       phase: 'serve_ready',
       scores: { A: 0, B: 0 },
       setsWon: { A: 0, B: 0 },
@@ -404,6 +407,118 @@ export class FrontenisMatchEngine {
     this.replayEnabled = enabled;
   }
 
+  public setPracticeMode(enabled: boolean, wallOnly = false): void {
+    this.practiceMode = enabled;
+    this.practiceWallOnly = enabled && wallOnly;
+    if (enabled) {
+      this.replayEnabled = false;
+      this.introEnabled = false;
+    }
+  }
+
+  public resetPracticeServe(serverId?: string): void {
+    const state = this.state;
+    const target =
+      (serverId ? state.players.find((p) => p.id === serverId) : undefined) ??
+      state.players.find((p) => !p.isBot) ??
+      state.players[0];
+    if (target) {
+      state.serverPlayerId = target.id;
+      state.servingTeam = target.team;
+    }
+    state.lastPointReason = null;
+    state.lastPointWinner = null;
+    state.lastPointScorerId = null;
+    state.servePasaCount = 0;
+    this.resetForServe();
+  }
+
+  public launchPracticeBall(opts: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    spinX?: number;
+    spinY?: number;
+    hitFrontis?: boolean;
+    label?: string;
+    dir?: 'left' | 'center' | 'right' | 'down-left';
+  }): void {
+    const state = this.state;
+    const receiver = state.players.find((p) => !p.isBot) ?? state.players[0];
+    const team: Team = receiver?.team ?? 'A';
+
+    for (const p of state.players) {
+      p.isDiving = false;
+      p.diveTimer = 0;
+      p.diveDuration = 0;
+      p.diveRecoveryTimer = 0;
+      p.diveRecoveryDuration = 0;
+      p.diveSwingUsed = false;
+      p.isJumping = false;
+      p.vy = 0;
+      p.y = 0;
+      p.airSwingUsed = false;
+      p.landingRecoveryTimer = 0;
+      p.landingRecoveryDuration = 0;
+      p.jumpDeniedTimer = 0;
+      p.serveCharging = false;
+      p.chargeActive = false;
+      p.chargeLevel = 0;
+      p.hitCooldown = 0;
+      p.wrongSideTimer = 0;
+      p.expectedSide = null;
+      p.stamina = STAMINA_MAX;
+      p.staminaExhausted = false;
+      this.staminaRegenDelays.set(p.id, 0);
+    }
+
+    state.ball.x = opts.x;
+    state.ball.y = opts.y;
+    state.ball.z = opts.z;
+    state.ball.vx = opts.vx;
+    state.ball.vy = opts.vy;
+    state.ball.vz = opts.vz;
+    state.ball.spinX = opts.spinX ?? 0;
+    state.ball.spinY = opts.spinY ?? 0;
+    state.ball.hitFrontis = opts.hitFrontis ?? true;
+    state.ball.bouncesAfterFrontis = 0;
+    state.ball.isServeBall = false;
+    state.ball.speedKmh = speedToKmh(opts.vx, opts.vy, opts.vz);
+    state.ball.lastHitterTeam = otherTeam(team);
+    state.ball.lastHitterId = 'practice_machine';
+    state.ball.lastShotLabel = opts.label ?? 'Lanzador';
+    state.ball.lastShotDir = opts.dir ?? 'center';
+    state.ball.lastShotQuality = 'bueno';
+    state.ball.lastShotSide = 'forehand';
+    state.ball.lastShotId += 1;
+    state.ball.touchedSideWall = false;
+    state.ball.touchedBackWall = false;
+
+    state.activeTeam = team;
+    state.phase = 'rally';
+    state.phaseTimer = 0;
+    state.replayDuration = 0;
+    state.lastPointReason = null;
+    state.statusBanner = opts.label ?? 'Lanzador';
+    state.rallyCount = 0;
+    state.predictedBounce = predictNextBounce(
+      state.ball,
+      state.config.ruleSet,
+      state.config.ballType,
+    );
+    state.serveZoneWarning = 'ok';
+    this.lastBouncePredShotId = state.ball.lastShotId;
+    this.bouncePredAgeTicks = 0;
+    this.rallyElapsed = 0;
+    this.pointFollowThrough = 0;
+    this.shotBuffers.clear();
+    this.jumpRequests.clear();
+    this.diveRequests.clear();
+  }
+
   /**
    * Activa optimizaciones headless para servidor autoritativo:
    * si no hay bots en la sala, delega el cálculo puramente visual del aro
@@ -493,6 +608,14 @@ export class FrontenisMatchEngine {
       }
     }
 
+    if (this.practiceWallOnly) {
+      const human = state.players.find((p) => !p.isBot) ?? state.players[0];
+      if (human) {
+        state.serverPlayerId = human.id;
+        state.servingTeam = human.team;
+      }
+    }
+
     const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
     state.ball = createInitialBall(server.x + 0.42, 0.92, server.z - 0.5);
     state.ball.isServeBall = true;
@@ -546,8 +669,9 @@ export class FrontenisMatchEngine {
       // Seguimos actualizando brevemente la física para sensación natural
       if (state.phase === 'point_over') {
         this.pointFollowThrough += dt;
-        if (state.ball.y > 0.14) {
-          stepBallPhysics(state.ball, dt * 0.65, state.config.ruleSet);
+        const bp = getBallPhysics(state.config.ballType);
+        if (state.ball.y > bp.radius + 0.03) {
+          stepBallPhysics(state.ball, dt * 0.65, state.config.ruleSet, state.config.ballType);
         }
       }
       if (state.phaseTimer <= 0) {
@@ -966,7 +1090,15 @@ export class FrontenisMatchEngine {
 
     // 2. Actualizar bola en serve_ready o en rally
     if (state.phase === 'serve_ready') {
-      const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
+      if (this.practiceWallOnly) {
+      const human = state.players.find((p) => !p.isBot) ?? state.players[0];
+      if (human) {
+        state.serverPlayerId = human.id;
+        state.servingTeam = human.team;
+      }
+    }
+
+    const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
       // Animación suave de bote frente al sacador (escala jugador 1.65 m)
       const bouncePhase = Math.abs(Math.sin(this.serveElapsed * 4.2));
       const serveSideOffset =
@@ -988,6 +1120,7 @@ export class FrontenisMatchEngine {
       }
     } else if (state.phase === 'rally') {
       // Procesar intentos de golpe y salvadas en plancha de jugadores del equipo activo
+      const ballPhys = getBallPhysics(state.config.ballType);
       for (const player of state.players) {
         // Salvada automática con la hitbox inferior ampliada mientras el jugador se lanza al suelo
         if (
@@ -999,9 +1132,9 @@ export class FrontenisMatchEngine {
         ) {
           const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
           const inDiveLowHitbox =
-            distXZ <= DIVE_REACH_XZ &&
+            distXZ <= DIVE_REACH_XZ + ballPhys.reachBonusXZ * 0.7 &&
             state.ball.y >= DIVE_MIN_BALL_Y &&
-            state.ball.y <= DIVE_MAX_BALL_Y;
+            state.ball.y <= DIVE_MAX_BALL_Y + ballPhys.radius * 0.6;
           if (inDiveLowHitbox) {
             const diveSide: SwingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
             player.diveSwingUsed = true;
@@ -1038,9 +1171,9 @@ export class FrontenisMatchEngine {
           inReach =
             player.isDiving &&
             !player.diveSwingUsed &&
-            distXZ <= DIVE_REACH_XZ &&
+            distXZ <= DIVE_REACH_XZ + ballPhys.reachBonusXZ * 0.7 &&
             state.ball.y >= DIVE_MIN_BALL_Y &&
-            state.ball.y <= DIVE_MAX_BALL_Y;
+            state.ball.y <= DIVE_MAX_BALL_Y + ballPhys.radius * 0.6;
         } else if (isAerialAttempt) {
           // Rango más estricto en el aire: solo permite rematar si la pelota está arriba de la cabeza del jugador
           const minAirBallY = player.y + JUMP_SMASH_MIN_REL_Y;
@@ -1048,12 +1181,12 @@ export class FrontenisMatchEngine {
           inReach =
             player.isJumping &&
             player.y >= JUMP_SMASH_MIN_PLAYER_Y &&
-            distXZ <= JUMP_SMASH_REACH_XZ &&
+            distXZ <= JUMP_SMASH_REACH_XZ + ballPhys.reachBonusXZ * 0.5 &&
             state.ball.y > minAirBallY &&
             state.ball.y <= maxAirBallY;
         } else {
-          const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y;
-          inReach = distXZ <= PLAYER_REACH_XZ && canHitY;
+          const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y + ballPhys.reachBonusXZ * 0.4;
+          inReach = distXZ <= PLAYER_REACH_XZ + ballPhys.reachBonusXZ && canHitY;
         }
 
         if (state.ball.hitFrontis && inReach) {
@@ -1114,12 +1247,19 @@ export class FrontenisMatchEngine {
       }
 
       // Integrar física de la pelota
-      const res = stepBallPhysics(state.ball, dt, state.config.ruleSet);
+      const res = stepBallPhysics(state.ball, dt, state.config.ruleSet, state.config.ballType);
       for (const ev of res.events) {
         this.callbacks.onSfx?.(ev);
       }
 
       if (res.pasa) {
+        if (this.practiceMode) {
+          state.phase = 'pasa_notice';
+          state.phaseTimer = 0.85;
+          state.statusBanner = '¡PASA! Repite el saque';
+          this.callbacks.onSfx?.({ kind: 'pasa' });
+          return;
+        }
         const pasaRes = applyPasa(state);
         if (pasaRes.isDoublePasa && pasaRes.winner) {
           state.lastPointScorerId = null;
@@ -1140,6 +1280,34 @@ export class FrontenisMatchEngine {
       }
 
       if (res.fault) {
+        if (this.practiceMode) {
+          if (state.rallyCount > state.longestRally) {
+            state.longestRally = state.rallyCount;
+          }
+          state.lastPointReason = res.fault;
+          state.lastPointWinner = null;
+          state.lastPointScorerId = null;
+          this.pointFollowThrough = 0;
+          state.phase = 'point_over';
+          state.phaseTimer = 0.85;
+          state.statusBanner =
+            res.fault === 'chapa'
+              ? 'Chapa'
+              : res.fault === 'doble_bote'
+                ? 'Doble bote'
+                : res.fault === 'falta_saque'
+                  ? 'Falta de saque'
+                  : res.fault === 'fuera_frontis'
+                    ? 'Fuera lateral'
+                    : res.fault === 'fuera_arriba'
+                      ? 'Sobre la pared'
+                      : res.fault === 'fuera_contracancha'
+                        ? 'Contracancha'
+                        : res.fault === 'no_llego'
+                          ? 'No llegó'
+                          : 'Fuera';
+          return;
+        }
         // ¿Quién cometió la falta?
         const hitterTeam = state.ball.lastHitterTeam ?? state.activeTeam;
         const winner: Team =
@@ -1186,7 +1354,11 @@ export class FrontenisMatchEngine {
         if (trajectoryChanged) {
           this.lastBouncePredShotId = state.ball.lastShotId;
           this.bouncePredAgeTicks = 0;
-          state.predictedBounce = predictNextBounce(state.ball, state.config.ruleSet);
+          state.predictedBounce = predictNextBounce(
+      state.ball,
+      state.config.ruleSet,
+      state.config.ballType,
+    );
         } else if (state.predictedBounce) {
           state.predictedBounce.time = Math.max(0, state.predictedBounce.time - dt);
         }
@@ -1283,6 +1455,7 @@ export class FrontenisMatchEngine {
       effectActive: isDiveSave ? false : player.effectActive,
       isServe,
       ruleSet: state.config.ruleSet,
+      ballType: state.config.ballType,
       speedScale,
       spinScale: mods.spinMult,
       swingSide,
@@ -1317,7 +1490,10 @@ export class FrontenisMatchEngine {
     if (kmh > state.maxSpeedKmh) state.maxSpeedKmh = kmh;
 
     state.rallyCount += 1;
-    state.activeTeam = otherTeam(player.team);
+    if (this.practiceMode && state.rallyCount > state.longestRally) {
+      state.longestRally = state.rallyCount;
+    }
+    state.activeTeam = this.practiceWallOnly ? player.team : otherTeam(player.team);
     state.phase = 'rally';
     state.statusBanner = computed.label;
 
@@ -1385,6 +1561,7 @@ export class FrontenisMatchEngine {
       isAirborne: !isServe && isAirborne,
       isDiveSave: !isServe && isDiveSave,
       hitterId: player.id,
+      ballType: resolveBallType(state.config.ballType),
     });
   }
 

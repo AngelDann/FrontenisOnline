@@ -17,6 +17,7 @@ import {
   Sparkles,
   Sun,
   Sunset,
+  Target,
   UserPen,
   VolumeX,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ interface MainMenuProps {
   onOpenLoadout: (tab?: LoadoutTab) => void;
   onSolo: () => void;
   onMultiplayer: () => void;
+  onPractice: () => void;
   onTutorial: () => void;
   onRules: () => void;
   onSettings: () => void;
@@ -73,6 +75,7 @@ export function MainMenu({
   onOpenLoadout,
   onSolo,
   onMultiplayer,
+  onPractice,
   onTutorial,
   onRules,
   onSettings,
@@ -308,32 +311,41 @@ export function MainMenu({
         </button>
 
         {/* Barra secundaria icon-first */}
-        <div className="grid grid-cols-3 gap-2.5 pt-1">
+        <div className="grid grid-cols-4 gap-2 pt-1">
+          <button
+            type="button"
+            onClick={click(onPractice)}
+            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-amber-400/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+          >
+            <Target className="w-5 h-5 text-amber-300" />
+            <span className="text-[10.5px] font-bold tracking-wide">Práctica</span>
+          </button>
+
           <button
             type="button"
             onClick={click(onTutorial)}
-            className="py-3 px-2 rounded-2xl hud-glass hover:border-limefront/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-limefront/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
           >
             <GraduationCap className="w-5 h-5 text-limefront" />
-            <span className="text-[11px] font-bold tracking-wide">Tutorial</span>
+            <span className="text-[10.5px] font-bold tracking-wide">Tutorial</span>
           </button>
 
           <button
             type="button"
             onClick={click(onRules)}
-            className="py-3 px-2 rounded-2xl hud-glass hover:border-cyan-400/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-cyan-400/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
           >
             <BookOpen className="w-5 h-5 text-cyan-300" />
-            <span className="text-[11px] font-bold tracking-wide">Reglas</span>
+            <span className="text-[10.5px] font-bold tracking-wide">Reglas</span>
           </button>
 
           <button
             type="button"
             onClick={click(onSettings)}
-            className="py-3 px-2 rounded-2xl hud-glass hover:border-white/40 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-white/40 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
           >
             <Settings className="w-5 h-5 text-slate-200" />
-            <span className="text-[11px] font-bold tracking-wide">Ajustes</span>
+            <span className="text-[10.5px] font-bold tracking-wide">Ajustes</span>
           </button>
         </div>
       </div>

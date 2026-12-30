@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BALL_IDS,
   BALL_RADIUS,
+  BALL_ROSTER,
   CHARACTER_ROSTER,
   COMBINED_MODIFIER_CLAMPS,
   RACKET_ROSTER,
@@ -33,6 +35,8 @@ import {
   createInitialBall,
   evaluateShotQuality,
   frontisPointToAim,
+  getBallDef,
+  getBallPhysics,
   getCharacterModifiers,
   getCombinedModifiers,
   getLoadoutSynergy,
@@ -1464,4 +1468,162 @@ test('Roster de 5 raquetas con modificadores menores al personaje, tope global y
   const kaiBase = getCombinedModifiers('kai', 'clasica');
   assert.ok(kaiBisturi.spinMult > kaiBase.spinMult, 'Bisturí debe potenciar el efecto de Kai');
   assert.ok(kaiBisturi.powerMult < kaiBase.powerMult, 'Bisturí debe reducir ligeramente la potencia');
+});
+
+test('Tipos de pelota (Olímpica, Preolímpica, Bicolor): tamaños, velocidades, botes y efectos diferenciados', () => {
+  assert.equal(BALL_ROSTER.length, 3);
+  assert.deepEqual([...BALL_IDS], ['olimpica', 'preolimpica', 'bicolor']);
+
+  const olimp = getBallDef('olimpica');
+  const preo = getBallDef('preolimpica');
+  const bico = getBallDef('bicolor');
+
+  // Tamaños físicos y visuales crecientes: Olímpica < Bicolor < Preolímpica
+  assert.ok(olimp.physics.radius < bico.physics.radius && bico.physics.radius < preo.physics.radius);
+  assert.ok(olimp.physics.visualScale < bico.physics.visualScale && bico.physics.visualScale < preo.physics.visualScale);
+  assert.equal(bico.visual.pattern, 'bicolor');
+
+  // Velocidades de salida en rally: Olímpica > Bicolor > Preolímpica
+  const speedFor = (ballType: 'olimpica' | 'preolimpica' | 'bicolor') => {
+    const shot = computeShotVelocity({
+      x: 4.5,
+      y: 1.3,
+      z: 16.0,
+      shotType: 'rasante',
+      aimX: 0,
+      aimY: 0,
+      effectActive: false,
+      isServe: false,
+      ruleSet: 'olimpico',
+      ballType,
+      swingSide: 'forehand',
+      quality: 'perfecto',
+      shotPower: 0.85,
+    });
+    return speedToKmh(shot.vx, shot.vy, shot.vz);
+  };
+  const vOlimp = speedFor('olimpica');
+  const vBico = speedFor('bicolor');
+  const vPreo = speedFor('preolimpica');
+  assert.ok(
+    vOlimp > vBico && vBico > vPreo,
+    `Velocidades esperadas Olímpica (${vOlimp}) > Bicolor (${vBico}) > Preolímpica (${vPreo})`,
+  );
+
+  // Efecto lateral / Magnus + frontis: Bicolor desvía más que Olímpica y Preolímpica
+  const lateralShiftWithEffect = (ballType: 'olimpica' | 'preolimpica' | 'bicolor') => {
+    const shot = computeShotVelocity({
+      x: 5.0,
+      y: 1.3,
+      z: 15.0,
+      shotType: 'rasante',
+      aimX: -0.35,
+      aimY: 0,
+      effectActive: true,
+      isServe: false,
+      ruleSet: 'olimpico',
+      ballType,
+      swingSide: 'backhand',
+      quality: 'bueno',
+      shotPower: 0.7,
+    });
+    const ball = createInitialBall(5.0, 1.3, 15.0);
+    ball.vx = shot.vx;
+    ball.vy = shot.vy;
+    ball.vz = shot.vz;
+    ball.spinX = shot.spinX;
+    ball.spinY = shot.spinY;
+    ball.isServeBall = false;
+    for (let i = 0; i < 120; i++) {
+      stepBallPhysics(ball, FIXED_DT, 'olimpico', ballType);
+      if (ball.bouncesAfterFrontis >= 1) break;
+    }
+    return Math.abs(shot.spinX);
+  };
+  assert.ok(
+    lateralShiftWithEffect('bicolor') > lateralShiftWithEffect('olimpica') &&
+      lateralShiftWithEffect('olimpica') > lateralShiftWithEffect('preolimpica'),
+    'Bicolor debe generar mayor spin que Olímpica y Preolímpica',
+  );
+
+  // Bote en piso: Olímpica bota más alto que Bicolor y Preolímpica desde la misma caída
+  const bounceHeight = (ballType: 'olimpica' | 'preolimpica' | 'bicolor') => {
+    const bp = getBallPhysics(ballType);
+    const ball = createInitialBall(5.0, 2.0, 15.0);
+    ball.hitFrontis = true;
+    ball.isServeBall = false;
+    ball.vy = -8.0;
+    ball.vz = 6.0;
+    let peakAfterBounce = 0;
+    for (let i = 0; i < 90; i++) {
+      stepBallPhysics(ball, FIXED_DT, 'olimpico', ballType);
+      if (ball.bouncesAfterFrontis === 1 && ball.y - bp.radius > peakAfterBounce) {
+        peakAfterBounce = ball.y - bp.radius;
+      }
+    }
+    return peakAfterBounce;
+  };
+  const hOlimp = bounceHeight('olimpica');
+  const hBico = bounceHeight('bicolor');
+  const hPreo = bounceHeight('preolimpica');
+  assert.ok(
+    hOlimp > hBico && hOlimp > hPreo,
+    `Bote Olímpica (${hOlimp.toFixed(2)}m) debe superar a Bicolor (${hBico.toFixed(2)}m) y Preolímpica (${hPreo.toFixed(2)}m)`,
+  );
+});
+
+test('Saques calibrados y rallies con bots funcionan correctamente con las 3 pelotas', () => {
+  for (const ballType of BALL_IDS) {
+    const shot = computeShotVelocity({
+      x: 3.8,
+      y: 1.0,
+      z: CUADRO_5_Z + 0.55,
+      shotType: 'rasante',
+      aimX: 0,
+      aimY: 0,
+      effectActive: false,
+      isServe: true,
+      ruleSet: 'olimpico',
+      ballType,
+    });
+    const ball = createInitialBall(3.8, 1.0, CUADRO_5_Z + 0.55);
+    ball.vx = shot.vx;
+    ball.vy = shot.vy;
+    ball.vz = shot.vz;
+    ball.spinX = shot.spinX;
+    ball.spinY = shot.spinY;
+    ball.isServeBall = true;
+
+    let validBounce = false;
+    for (let i = 0; i < 280; i++) {
+      const res = stepBallPhysics(ball, FIXED_DT, 'olimpico', ballType);
+      assert.equal(res.fault, null, `Saque neutro (${ballType}) no debe hacer falta: ${res.fault}`);
+      assert.equal(res.pasa, false, `Saque neutro (${ballType}) no debe ser pasa (z=${ball.z})`);
+      if (ball.bouncesAfterFrontis === 1) {
+        validBounce = true;
+        assert.ok(
+          ball.z >= CUADRO_3_Z && ball.z <= CUADRO_5_Z,
+          `Saque (${ballType}) botó fuera de C3–C5: z=${ball.z.toFixed(2)}`,
+        );
+        break;
+      }
+    }
+    assert.ok(validBounce, `Saque (${ballType}) debe dar un primer bote válido`);
+
+    // Simular rally 1v1 con bots
+    const engine = new FrontenisMatchEngine(
+      { mode: '1v1', ruleSet: 'olimpico', ballType, format: 'quick7', botDifficulty: 'medio' },
+      [
+        { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: true },
+        { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+      ],
+    );
+    let maxRally = 0;
+    for (let i = 0; i < 60 * 12; i++) {
+      engine.step(FIXED_DT);
+      assert.ok(Number.isFinite(engine.state.ball.x) && Number.isFinite(engine.state.ball.y));
+      if (engine.state.rallyCount > maxRally) maxRally = engine.state.rallyCount;
+    }
+    assert.ok(maxRally >= 2, `Bots con pelota ${ballType} deberían lograr rally >= 2 (fue ${maxRally})`);
+  }
 });

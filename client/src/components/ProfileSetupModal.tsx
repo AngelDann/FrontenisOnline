@@ -45,7 +45,6 @@ export function ProfileSetupModal({
       avatarId,
       kitColor,
     });
-    onClose();
   };
 
   return (

@@ -11,12 +11,19 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { InputController } from '../game/InputController';
 import { triggerTouchHaptic } from '../lib/mobile';
-import type { TouchControlsSize } from '../lib/storage';
+import {
+  detectTouchFormFactor,
+  getTouchItemsForForm,
+  getViewportTouchScale,
+  type TouchControlId,
+  type TouchFormFactor,
+  type TouchLayoutConfig,
+} from '../lib/touchLayout';
 
 interface TouchControlsProps {
   input: InputController | null;
   cameraMode: CameraMode;
-  size: TouchControlsSize;
+  layout: TouchLayoutConfig;
   hapticsEnabled: boolean;
   staminaPct: number;
   requiredSide: SwingSide | 'either';
@@ -24,19 +31,116 @@ interface TouchControlsProps {
   isAirborne: boolean;
   effectActive: boolean;
   isCharging: boolean;
+  chargingPower: number;
   chargingSide: SwingSide;
 }
 
-const SCALE_MAP: Record<TouchControlsSize, number> = {
-  compact: 0.86,
-  normal: 1.0,
-  large: 1.14,
-};
+export function useTouchViewport(): { formFactor: TouchFormFactor; vpScale: number } {
+  const read = () => {
+    if (typeof window === 'undefined') {
+      return { formFactor: 'phone-landscape' as TouchFormFactor, vpScale: 1 };
+    }
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return {
+      formFactor: detectTouchFormFactor(w, h),
+      vpScale: getViewportTouchScale(w, h),
+    };
+  };
+
+  const [vp, setVp] = useState(read);
+
+  useEffect(() => {
+    const update = () => setVp(read());
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+
+  return vp;
+}
+
+export function useTouchViewportScale(): number {
+  return useTouchViewport().vpScale;
+}
+
+interface RadialProgressRingProps {
+  progress: number; // 0..1
+  color: string;
+  strokeWidth?: number;
+}
+
+export function RadialProgressRing({
+  progress,
+  color,
+  strokeWidth = 3.2,
+}: RadialProgressRingProps) {
+  const clamped = Math.max(0, Math.min(1, progress));
+  const r = 46;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+      aria-hidden="true"
+    >
+      <circle
+        cx="50"
+        cy="50"
+        r={r}
+        fill="none"
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth={strokeWidth}
+      />
+      <circle
+        cx="50"
+        cy="50"
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeDasharray={c}
+        strokeDashoffset={c * (1 - clamped)}
+      />
+    </svg>
+  );
+}
+
+/**
+ * Calcula posición, escala y opacidad finales de un control táctil individual.
+ */
+export function resolveTouchItemStyle(
+  id: TouchControlId,
+  layout: TouchLayoutConfig,
+  formFactor: TouchFormFactor,
+  viewportScale: number,
+): {
+  left: string;
+  top: string;
+  opacity: number;
+  scale: number;
+  transform: string;
+} {
+  const item = getTouchItemsForForm(layout, formFactor)[id];
+  const scale = Number((layout.globalScale * item.scale * viewportScale).toFixed(3));
+  const opacity = Number(Math.max(0.15, Math.min(1, layout.globalOpacity * item.opacity)).toFixed(3));
+  return {
+    left: `${item.x}%`,
+    top: `${item.y}%`,
+    opacity,
+    scale,
+    transform: `translate3d(-50%, -50%, 0) scale(${scale})`,
+  };
+}
 
 export function TouchControls({
   input,
   cameraMode,
-  size,
+  layout,
   hapticsEnabled,
   staminaPct,
   requiredSide,
@@ -44,11 +148,12 @@ export function TouchControls({
   isAirborne,
   effectActive,
   isCharging,
+  chargingPower,
   chargingSide,
 }: TouchControlsProps) {
-  const scale = SCALE_MAP[size] ?? 1.0;
+  const { formFactor, vpScale } = useTouchViewport();
 
-  // Joystick virtual izquierdo (soporte multi-touch por pointerId)
+  // Joystick virtual (soporte multi-touch por pointerId)
   const joyPointerIdRef = useRef<number | null>(null);
   const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number; active: boolean; sprint: boolean }>({
@@ -58,29 +163,28 @@ export function TouchControls({
     sprint: false,
   });
 
-  // Zona de apuntado / cámara táctil en el área superior/central libre
+  // Zona de apuntado / cámara táctil en el área libre detrás de los botones
   const aimPointerIdRef = useRef<number | null>(null);
   const aimLastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Estado visual de botones mantenidos
+  // Estado visual de botones
   const [sprintBtnHeld, setSprintBtnHeld] = useState(false);
   const [effectToggle, setEffectToggle] = useState(false);
   const [lookBackHeld, setLookBackHeld] = useState(false);
   const [pressedShot, setPressedShot] = useState<string | null>(null);
 
-  // Limpiar estado táctil al desmontar
   useEffect(() => {
     return () => {
       input?.clearTouchState();
     };
   }, [input]);
 
-  // Sincronizar toggle de efecto con InputController
   useEffect(() => {
     input?.setTouchEffect(effectToggle);
   }, [effectToggle, input]);
 
-  const maxRadius = Math.round(46 * scale);
+  const joyStyle = resolveTouchItemStyle('joystick', layout, formFactor, vpScale);
+  const maxRadius = Math.round(42 * joyStyle.scale);
 
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (joyPointerIdRef.current !== null) return;
@@ -89,9 +193,10 @@ export function TouchControls({
     joyPointerIdRef.current = e.pointerId;
 
     const rect = e.currentTarget.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    joyOriginRef.current = { x: cx, y: cy };
+    joyOriginRef.current = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
 
     updateJoystick(e.clientX, e.clientY);
   };
@@ -100,12 +205,15 @@ export function TouchControls({
     const dx = clientX - joyOriginRef.current.x;
     const dy = clientY - joyOriginRef.current.y;
     const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, maxRadius);
+    const radius = Math.max(24, maxRadius);
+    const clamped = Math.min(dist, radius);
     const angle = Math.atan2(dy, dx);
-    const kx = dist > 0.001 ? Math.cos(angle) * clamped : 0;
-    const ky = dist > 0.001 ? Math.sin(angle) * clamped : 0;
+    // Convertir de píxeles pantalla a píxeles locales pre-escala del contenedor del joystick
+    const invScale = joyStyle.scale > 0.01 ? 1 / joyStyle.scale : 1;
+    const kx = dist > 0.001 ? Math.cos(angle) * clamped * invScale : 0;
+    const ky = dist > 0.001 ? Math.sin(angle) * clamped * invScale : 0;
 
-    const norm = dist / maxRadius;
+    const norm = dist / radius;
     const deadzone = 0.14;
     const effective = norm < deadzone ? 0 : Math.min(1, (norm - deadzone) / (1 - deadzone));
     const mx = effective > 0 ? Math.cos(angle) * effective : 0;
@@ -137,11 +245,10 @@ export function TouchControls({
     input?.setTouchSprint(sprintBtnHeld);
   };
 
-  // Zona libre superior/central: en 3P apunta al frontis/pared izquierda; en 1P gira la cámara
+  // Zona libre de apuntado (3P) o giro de cámara (1P)
   const handleAimDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (aimPointerIdRef.current !== null) return;
-    // Ignorar si tocó un botón interactivo
-    if ((e.target as HTMLElement)?.closest('button')) return;
+    if ((e.target as HTMLElement)?.closest('button, [data-touch-control="true"]')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     aimPointerIdRef.current = e.pointerId;
     aimLastPosRef.current = { x: e.clientX, y: e.clientY };
@@ -202,32 +309,108 @@ export function TouchControls({
   });
 
   const canJumpOrDive = staminaPct >= 50;
+  const staminaReadiness = Math.min(1, staminaPct / 50);
   const backhandHighlight = !isMyServe && requiredSide === 'backhand';
   const forehandHighlight = isMyServe || requiredSide === 'forehand';
 
+  const chargeRingColor =
+    chargingPower >= 0.88
+      ? '#f97316'
+      : chargingPower >= 0.65
+        ? '#facc15'
+        : chargingSide === 'backhand'
+          ? '#22d3ee'
+          : '#d9ff3f';
+
+  const sprintStyle = resolveTouchItemStyle('sprint', layout, formFactor, vpScale);
+  const forehandStyle = resolveTouchItemStyle('forehand', layout, formFactor, vpScale);
+  const backhandStyle = resolveTouchItemStyle('backhand', layout, formFactor, vpScale);
+  const lobStyle = resolveTouchItemStyle('lob', layout, formFactor, vpScale);
+  const jumpStyle = resolveTouchItemStyle('jump', layout, formFactor, vpScale);
+  const diveStyle = resolveTouchItemStyle('dive', layout, formFactor, vpScale);
+  const effectStyle = resolveTouchItemStyle('effect', layout, formFactor, vpScale);
+  const lookBackStyle = resolveTouchItemStyle('lookBack', layout, formFactor, vpScale);
+
+  const forehandActive =
+    pressedShot === 'forehand' || (isCharging && chargingSide === 'forehand' && pressedShot !== 'lob');
+  const backhandActive =
+    pressedShot === 'backhand' || (isCharging && chargingSide === 'backhand');
+  const lobActive = pressedShot === 'lob';
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none">
-      {/* Zona táctil de apuntado (3P) o giro de cámara (1P) en el área despejada */}
+      {/* Zona táctil libre detrás de los botones: apunta en 3P o gira cámara en 1P */}
       <div
         onPointerDown={handleAimDown}
         onPointerMove={handleAimMove}
         onPointerUp={handleAimUp}
         onPointerCancel={handleAimUp}
-        className="absolute inset-x-0 top-14 bottom-40 pointer-events-auto"
+        className="absolute inset-x-0 top-14 bottom-0 z-0 pointer-events-auto"
         aria-hidden="true"
       />
 
-      {/* IZQUIERDA: Joystick virtual + Sprint rápido */}
+      {/* JOYSTICK VIRTUAL */}
       <div
-        className="absolute left-3 sm:left-5 bottom-3 sm:bottom-5 pointer-events-none flex flex-col items-start gap-2.5"
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
         style={{
-          paddingLeft: 'env(safe-area-inset-left, 0px)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          transform: `scale(${scale})`,
-          transformOrigin: 'bottom left',
+          left: joyStyle.left,
+          top: joyStyle.top,
+          opacity: joyStyle.opacity,
+          transform: joyStyle.transform,
         }}
       >
-        {/* Botón Sprint dedicado (opcional, también se activa al empujar el stick a tope) */}
+        <div
+          onPointerDown={handleJoyDown}
+          onPointerMove={handleJoyMove}
+          onPointerUp={handleJoyUp}
+          onPointerCancel={handleJoyUp}
+          className={`relative w-[118px] h-[118px] rounded-full border backdrop-blur-md flex items-center justify-center transition-colors ${
+            joyKnob.sprint
+              ? 'bg-cyan-500/20 border-cyan-300/85 shadow-[0_0_24px_rgba(34,211,238,0.4)]'
+              : joyKnob.active
+                ? 'bg-slate-950/50 border-limefront/70 shadow-[0_0_18px_rgba(217,255,63,0.2)]'
+                : 'bg-slate-950/40 border-white/20'
+          }`}
+          role="application"
+          aria-label="Joystick de movimiento"
+        >
+          {/* Anillo interior de referencia + marcas cardinales */}
+          <div className="absolute inset-2.5 rounded-full border border-dashed border-white/15 pointer-events-none" />
+          <span className="absolute top-2 w-1.5 h-1.5 rounded-full bg-white/35 pointer-events-none" />
+          <span className="absolute bottom-2 w-1.5 h-1.5 rounded-full bg-white/35 pointer-events-none" />
+          <span className="absolute left-2 w-1.5 h-1.5 rounded-full bg-white/35 pointer-events-none" />
+          <span className="absolute right-2 w-1.5 h-1.5 rounded-full bg-white/35 pointer-events-none" />
+
+          {/* Perilla del joystick */}
+          <div
+            className={`w-11 h-11 rounded-full border-2 shadow-lg pointer-events-none flex items-center justify-center transition-colors ${
+              joyKnob.sprint
+                ? 'bg-cyan-300/95 border-white text-slate-950 shadow-[0_0_16px_rgba(34,211,238,0.85)]'
+                : joyKnob.active
+                  ? 'bg-limefront/90 border-white text-slate-950 shadow-[0_0_14px_rgba(217,255,63,0.65)]'
+                  : 'bg-white/25 border-white/60 text-white/75'
+            }`}
+            style={{
+              transform: `translate3d(${joyKnob.x}px, ${joyKnob.y}px, 0)`,
+            }}
+          >
+            {joyKnob.sprint && <Zap className="w-4 h-4 fill-current" />}
+          </div>
+        </div>
+      </div>
+
+      {/* BOTÓN SPRINT */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: sprintStyle.left,
+          top: sprintStyle.top,
+          opacity: sprintStyle.opacity,
+          transform: sprintStyle.transform,
+        }}
+      >
         <button
           type="button"
           onPointerDown={(e) => {
@@ -247,217 +430,254 @@ export function TouchControls({
             setSprintBtnHeld(false);
             input?.setTouchSprint(joyKnob.sprint);
           }}
-          className={`pointer-events-auto ml-2 h-10 px-3 rounded-full border backdrop-blur-md flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider shadow-hud transition ${
+          className={`h-9 px-3 rounded-full border backdrop-blur-md flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider shadow-hud transition ${
             sprintBtnHeld || joyKnob.sprint
               ? 'bg-cyan-400/90 text-slate-950 border-white scale-95 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
-              : 'bg-slate-950/60 text-cyan-200 border-cyan-400/35'
+              : 'bg-slate-950/50 text-cyan-200 border-cyan-400/45'
           }`}
           aria-label="Correr (Sprint)"
         >
           <Zap className="w-3.5 h-3.5" />
           <span>Sprint</span>
         </button>
-
-        {/* Base del joystick */}
-        <div
-          onPointerDown={handleJoyDown}
-          onPointerMove={handleJoyMove}
-          onPointerUp={handleJoyUp}
-          onPointerCancel={handleJoyUp}
-          className={`pointer-events-auto relative w-32 h-32 rounded-full border-2 backdrop-blur-md flex items-center justify-center transition-colors ${
-            joyKnob.sprint
-              ? 'bg-cyan-500/20 border-cyan-300/75 shadow-[0_0_24px_rgba(34,211,238,0.35)]'
-              : joyKnob.active
-                ? 'bg-slate-900/55 border-limefront/65'
-                : 'bg-slate-950/45 border-white/20'
-          }`}
-          role="application"
-          aria-label="Joystick de movimiento"
-        >
-          {/* Guías direccionales sutiles */}
-          <div className="absolute inset-3 rounded-full border border-dashed border-white/15 pointer-events-none" />
-          <div className="absolute top-2 w-1.5 h-1.5 rounded-full bg-white/30 pointer-events-none" />
-          <div className="absolute bottom-2 w-1.5 h-1.5 rounded-full bg-white/30 pointer-events-none" />
-          <div className="absolute left-2 w-1.5 h-1.5 rounded-full bg-white/30 pointer-events-none" />
-          <div className="absolute right-2 w-1.5 h-1.5 rounded-full bg-white/30 pointer-events-none" />
-
-          {/* Perilla del joystick */}
-          <div
-            className={`w-12 h-12 rounded-full border-2 shadow-lg pointer-events-none transition-colors ${
-              joyKnob.sprint
-                ? 'bg-cyan-300/90 border-white shadow-[0_0_16px_rgba(34,211,238,0.8)]'
-                : joyKnob.active
-                  ? 'bg-limefront/90 border-white shadow-[0_0_14px_rgba(217,255,63,0.65)]'
-                  : 'bg-white/30 border-white/55'
-            }`}
-            style={{
-              transform: `translate3d(${joyKnob.x}px, ${joyKnob.y}px, 0)`,
-            }}
-          />
-        </div>
       </div>
 
-      {/* DERECHA: Clúster de acciones (Golpes + Salto/Plancha + Efecto) */}
+      {/* DERECHA / SACAR (Principal, con arco de carga radial) */}
       <div
-        className="absolute right-3 sm:right-5 bottom-3 sm:bottom-5 pointer-events-none flex flex-col items-end gap-2"
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
         style={{
-          paddingRight: 'env(safe-area-inset-right, 0px)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          transform: `scale(${scale})`,
-          transformOrigin: 'bottom right',
+          left: forehandStyle.left,
+          top: forehandStyle.top,
+          opacity: forehandStyle.opacity,
+          transform: forehandStyle.transform,
         }}
       >
-        {/* Fila superior: Efecto (toggle) + Salto/Remate + Plancha/Salvada (+ Ver atrás en 1P) */}
-        <div className="flex items-center gap-2 pointer-events-auto">
-          {cameraMode === 'first-person' && (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setLookBackHeld(true);
-                input?.setTouchLookBack(true);
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                setLookBackHeld(false);
-                input?.setTouchLookBack(false);
-              }}
-              onPointerCancel={() => {
-                setLookBackHeld(false);
-                input?.setTouchLookBack(false);
-              }}
-              className={`w-11 h-11 rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
-                lookBackHeld
-                  ? 'bg-amber-400 text-slate-950 border-white scale-95'
-                  : 'bg-slate-950/65 text-amber-200 border-amber-400/40'
-              }`}
-              aria-label="Ver atrás 180 grados"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span className="text-[8px] font-extrabold leading-none mt-0.5">180°</span>
-            </button>
+        <button
+          type="button"
+          {...makeShotHandlers('forehand', 'rasante', 'forehand')}
+          className={`relative w-[68px] h-[68px] rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
+            forehandActive
+              ? 'bg-limefront text-slate-950 border-white scale-95 shadow-[0_0_26px_rgba(217,255,63,0.9)]'
+              : forehandHighlight
+                ? 'bg-slate-950/70 text-limefront border-limefront scale-105 shadow-[0_0_22px_rgba(217,255,63,0.6),inset_0_0_16px_rgba(217,255,63,0.28)]'
+                : 'bg-slate-950/65 text-limefront border-limefront/65'
+          }`}
+          aria-label="Golpe de Derecha"
+        >
+          {forehandActive && isCharging && (
+            <RadialProgressRing progress={chargingPower} color={chargeRingColor} strokeWidth={4.5} />
           )}
-
-          {/* Efecto + (toggle cómodo para móvil) */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              triggerTouchHaptic(10, hapticsEnabled);
-              setEffectToggle((v) => !v);
-            }}
-            className={`w-12 h-12 rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
-              effectToggle || effectActive
-                ? 'bg-cyan-400 text-slate-950 border-white shadow-[0_0_18px_rgba(34,211,238,0.7)]'
-                : 'bg-slate-950/65 text-cyan-200 border-cyan-400/35'
-            }`}
-            aria-label="Activar o desactivar efecto"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span className="text-[8px] font-extrabold uppercase leading-none mt-0.5">Efecto</span>
-          </button>
-
-          {/* Plancha / Salvada */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              triggerTouchHaptic(20, hapticsEnabled);
-              input?.triggerTouchDive();
-            }}
-            className={`w-12 h-12 rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud active:scale-90 transition ${
-              canJumpOrDive
-                ? 'bg-rose-500/80 text-white border-rose-300/75 shadow-[0_0_14px_rgba(244,63,94,0.4)]'
-                : 'bg-slate-950/55 text-slate-400 border-white/15 opacity-60'
-            }`}
-            aria-label="Lanzarse a salvar pelota"
-          >
-            <Shield className="w-4 h-4" />
-            <span className="text-[8px] font-extrabold uppercase leading-none mt-0.5">Salvar</span>
-          </button>
-
-          {/* Saltar / Remate */}
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              triggerTouchHaptic(18, hapticsEnabled);
-              input?.triggerTouchJump();
-            }}
-            className={`w-12 h-12 rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud active:scale-90 transition ${
-              canJumpOrDive
-                ? 'bg-amber-400/90 text-slate-950 border-white/80 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-                : 'bg-slate-950/55 text-slate-400 border-white/15 opacity-60'
-            }`}
-            aria-label="Saltar para rematar"
-          >
-            <ArrowUp className="w-4 h-4 stroke-[2.8]" />
-            <span className="text-[8px] font-extrabold uppercase leading-none mt-0.5">Saltar</span>
-          </button>
-        </div>
-
-        {/* Fila inferior: Revés + Globo + Derecha (mantener para cargar potencia) */}
-        <div className="flex items-end gap-2.5 pointer-events-auto">
-          {/* Revés */}
-          <button
-            type="button"
-            {...makeShotHandlers('backhand', 'rasante', 'backhand')}
-            className={`w-16 h-16 rounded-full border-2 flex flex-col items-center justify-center shadow-hud transition ${
-              pressedShot === 'backhand' || (isCharging && chargingSide === 'backhand')
-                ? 'bg-cyan-300 text-slate-950 border-white scale-95 shadow-[0_0_24px_rgba(34,211,238,0.85)]'
-                : backhandHighlight
-                  ? 'bg-cyan-400/95 text-slate-950 border-white scale-105 shadow-[0_0_20px_rgba(34,211,238,0.7)]'
-                  : 'bg-cyan-500/80 text-slate-950 border-cyan-200/70'
-            }`}
-            aria-label="Golpe de Revés"
-          >
-            <ChevronLeft className="w-6 h-6 stroke-[3] -mb-0.5" />
-            <span className="text-[9px] font-black uppercase tracking-tight leading-none">
-              {isAirborne ? 'Remate' : 'Revés'}
-            </span>
-          </button>
-
-          {/* Globo */}
-          <button
-            type="button"
-            {...makeShotHandlers('lob', 'alta', 'forehand')}
-            className={`w-13 h-13 mb-2 rounded-full border-2 flex flex-col items-center justify-center shadow-hud transition ${
-              pressedShot === 'lob'
-                ? 'bg-amber-300 text-slate-950 border-white scale-95 shadow-[0_0_20px_rgba(251,191,36,0.8)]'
-                : 'bg-white/85 text-slate-950 border-white/80'
-            }`}
-            style={{ width: 52, height: 52 }}
-            aria-label="Globo alto"
-          >
-            <ArrowUp className="w-4 h-4 stroke-[2.8]" />
-            <span className="text-[8.5px] font-black uppercase leading-none mt-0.5">Globo</span>
-          </button>
-
-          {/* Derecha (principal) */}
-          <button
-            type="button"
-            {...makeShotHandlers('forehand', 'rasante', 'forehand')}
-            className={`w-[72px] h-[72px] rounded-full border-2 flex flex-col items-center justify-center shadow-hud transition ${
-              pressedShot === 'forehand' || (isCharging && chargingSide === 'forehand')
-                ? 'bg-lime-300 text-slate-950 border-white scale-95 shadow-[0_0_28px_rgba(217,255,63,0.9)]'
-                : forehandHighlight
-                  ? 'bg-limefront text-slate-950 border-white scale-105 shadow-[0_0_22px_rgba(217,255,63,0.75)]'
-                  : 'bg-limefront/85 text-slate-950 border-lime-200/75'
-            }`}
-            aria-label="Golpe de Derecha"
-          >
-            <ChevronRight className="w-7 h-7 stroke-[3] -mb-0.5" />
-            <span className="text-[9.5px] font-black uppercase tracking-tight leading-none">
-              {isMyServe ? 'Sacar' : isAirborne ? 'Remate' : 'Derecha'}
-            </span>
-          </button>
-        </div>
+          <ChevronRight className="w-7 h-7 stroke-[3] -mb-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]" />
+          <span className="text-[9px] font-black uppercase tracking-tight leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+            {isMyServe ? 'Sacar' : isAirborne ? 'Remate' : 'Der'}
+          </span>
+        </button>
       </div>
+
+      {/* REVÉS */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: backhandStyle.left,
+          top: backhandStyle.top,
+          opacity: backhandStyle.opacity,
+          transform: backhandStyle.transform,
+        }}
+      >
+        <button
+          type="button"
+          {...makeShotHandlers('backhand', 'rasante', 'backhand')}
+          className={`relative w-[60px] h-[60px] rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
+            backhandActive
+              ? 'bg-cyan-400 text-slate-950 border-white scale-95 shadow-[0_0_24px_rgba(34,211,238,0.85)]'
+              : backhandHighlight
+                ? 'bg-slate-950/70 text-cyan-200 border-cyan-300 scale-105 shadow-[0_0_20px_rgba(34,211,238,0.6),inset_0_0_16px_rgba(34,211,238,0.28)]'
+                : 'bg-slate-950/65 text-cyan-300 border-cyan-400/60'
+          }`}
+          aria-label="Golpe de Revés"
+        >
+          {backhandActive && isCharging && (
+            <RadialProgressRing progress={chargingPower} color={chargeRingColor} strokeWidth={4.5} />
+          )}
+          <ChevronLeft className="w-6 h-6 stroke-[3] -mb-0.5" />
+          <span className="text-[8.5px] font-black uppercase tracking-tight leading-none">
+            {isAirborne ? 'Remate' : 'Revés'}
+          </span>
+        </button>
+      </div>
+
+      {/* GLOBO */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: lobStyle.left,
+          top: lobStyle.top,
+          opacity: lobStyle.opacity,
+          transform: lobStyle.transform,
+        }}
+      >
+        <button
+          type="button"
+          {...makeShotHandlers('lob', 'alta', 'forehand')}
+          className={`relative w-[50px] h-[50px] rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
+            lobActive
+              ? 'bg-amber-300 text-slate-950 border-white scale-95 shadow-[0_0_20px_rgba(251,191,36,0.8)]'
+              : 'bg-slate-950/50 text-white border-white/45'
+          }`}
+          aria-label="Globo alto"
+        >
+          {lobActive && isCharging && (
+            <RadialProgressRing progress={chargingPower} color="#fbbf24" strokeWidth={4.5} />
+          )}
+          <ArrowUp className="w-4 h-4 stroke-[2.8]" />
+          <span className="text-[8px] font-black uppercase leading-none mt-0.5">Globo</span>
+        </button>
+      </div>
+
+      {/* SALTAR / REMATE AÉREO */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: jumpStyle.left,
+          top: jumpStyle.top,
+          opacity: jumpStyle.opacity,
+          transform: jumpStyle.transform,
+        }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            triggerTouchHaptic(18, hapticsEnabled);
+            input?.triggerTouchJump();
+          }}
+          className={`relative w-[52px] h-[52px] rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-hud active:scale-90 transition ${
+            canJumpOrDive
+              ? 'bg-slate-950/70 text-amber-300 border-amber-300/90 shadow-[0_0_16px_rgba(251,191,36,0.35),inset_0_0_12px_rgba(251,191,36,0.22)]'
+              : 'bg-slate-950/60 text-slate-400 border-white/15 opacity-60'
+          }`}
+          aria-label="Saltar para rematar"
+        >
+          {!canJumpOrDive && (
+            <RadialProgressRing progress={staminaReadiness} color="#fbbf24" strokeWidth={3.5} />
+          )}
+          <ArrowUp className="w-4 h-4 stroke-[2.8] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+          <span className="text-[8px] font-extrabold uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">Saltar</span>
+        </button>
+      </div>
+
+      {/* SALVAR / PLANCHA */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: diveStyle.left,
+          top: diveStyle.top,
+          opacity: diveStyle.opacity,
+          transform: diveStyle.transform,
+        }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            triggerTouchHaptic(20, hapticsEnabled);
+            input?.triggerTouchDive();
+          }}
+          className={`relative w-[50px] h-[50px] rounded-full border-2 backdrop-blur-md flex flex-col items-center justify-center shadow-hud active:scale-90 transition ${
+            canJumpOrDive
+              ? 'bg-slate-950/70 text-rose-300 border-rose-400/90 shadow-[0_0_16px_rgba(244,63,94,0.35),inset_0_0_12px_rgba(244,63,94,0.22)]'
+              : 'bg-slate-950/60 text-slate-400 border-white/15 opacity-60'
+          }`}
+          aria-label="Lanzarse a salvar pelota"
+        >
+          {!canJumpOrDive && (
+            <RadialProgressRing progress={staminaReadiness} color="#fb7185" strokeWidth={3.5} />
+          )}
+          <Shield className="w-4 h-4 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" />
+          <span className="text-[8px] font-extrabold uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">Salvar</span>
+        </button>
+      </div>
+
+      {/* EFECTO + (Toggle) */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto"
+        style={{
+          left: effectStyle.left,
+          top: effectStyle.top,
+          opacity: effectStyle.opacity,
+          transform: effectStyle.transform,
+        }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            triggerTouchHaptic(10, hapticsEnabled);
+            setEffectToggle((v) => !v);
+          }}
+          className={`w-[48px] h-[48px] rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
+            effectToggle || effectActive
+              ? 'bg-cyan-400 text-slate-950 border-white shadow-[0_0_18px_rgba(34,211,238,0.75)]'
+              : 'bg-slate-950/50 text-cyan-200 border-cyan-400/45'
+          }`}
+          aria-label="Activar o desactivar efecto"
+        >
+          <Sparkles className="w-4 h-4" />
+          <span className="text-[7.5px] font-extrabold uppercase leading-none mt-0.5">Efecto</span>
+        </button>
+      </div>
+
+      {/* VER ATRÁS 180° (Solo en Primera Persona) */}
+      {cameraMode === 'first-person' && (
+        <div
+          data-touch-control="true"
+          className="absolute z-10 pointer-events-auto"
+          style={{
+            left: lookBackStyle.left,
+            top: lookBackStyle.top,
+            opacity: lookBackStyle.opacity,
+            transform: lookBackStyle.transform,
+          }}
+        >
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setLookBackHeld(true);
+              input?.setTouchLookBack(true);
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              setLookBackHeld(false);
+              input?.setTouchLookBack(false);
+            }}
+            onPointerCancel={() => {
+              setLookBackHeld(false);
+              input?.setTouchLookBack(false);
+            }}
+            className={`w-[44px] h-[44px] rounded-full border backdrop-blur-md flex flex-col items-center justify-center shadow-hud transition ${
+              lookBackHeld
+                ? 'bg-amber-400 text-slate-950 border-white scale-95'
+                : 'bg-slate-950/50 text-amber-200 border-amber-400/45'
+            }`}
+            aria-label="Ver atrás 180 grados"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span className="text-[7.5px] font-extrabold leading-none mt-0.5">180°</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

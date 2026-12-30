@@ -2,9 +2,15 @@ import {
   CHARACTER_IDS,
   FIXED_DT,
   FrontenisMatchEngine,
+  getBallDef,
+  getCharacterDef,
+  getRacketDef,
   getRequiredSwingSide,
+  resolveBallType,
   resolveCharacterId,
   resolveRacketId,
+  type BallType,
+  type BotDifficulty,
   type EngineParticipant,
   type GameMode,
   type MatchConfig,
@@ -13,6 +19,7 @@ import {
   type ReplayCameraAngle,
   type RoomState,
   type RoomSummary,
+  type RuleSet,
   type SfxEvent,
   type SfxKind,
   type Team,
@@ -26,13 +33,20 @@ import { MainMenu } from './components/MainMenu';
 import { MATCH_INTRO_DURATION, MatchIntroOverlay } from './components/MatchIntroOverlay';
 import { MatchOverModal } from './components/MatchOverModal';
 import { PauseModal } from './components/PauseModal';
+import {
+  PracticeOverlay,
+  type PracticeDrill,
+  type PracticeSubMode,
+} from './components/PracticeOverlay';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { ReplayOverlay } from './components/ReplayOverlay';
 import { RulesModal } from './components/RulesModal';
+import { ScreenTransitionOverlay } from './components/ScreenTransitionOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { SoloSetupModal } from './components/SoloSetupModal';
 import { SoundtrackModal, type MusicPlaybackSnapshot } from './components/SoundtrackModal';
 import { TouchControls } from './components/TouchControls';
+import { TouchLayoutEditor } from './components/TouchLayoutEditor';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { FrontenisScene } from './game/FrontenisScene';
 import { gamepadManager, type GamepadInfo } from './game/GamepadManager';
@@ -52,9 +66,11 @@ import {
 } from './game/ReplaySystem';
 import { getSocket, type TypedSocket } from './lib/network';
 import { getBinding } from './lib/controls';
+import { getCourtThemeInfo } from './lib/courtThemes';
 import { shouldShowTouchControls, useIsTouchDevice } from './lib/mobile';
 import { soundEngine, type MusicIntensity } from './lib/soundEngine';
 import type { SoundtrackTrack } from './lib/soundtrack';
+import { useScreenTransition } from './lib/useScreenTransition';
 import {
   loadSettings,
   loadTempProfile,
@@ -63,17 +79,39 @@ import {
   type GameSettings,
   type LightingPreset,
 } from './lib/storage';
+import { touchScaleToLegacySize } from './lib/touchLayout';
 import {
   TUTORIAL_STEPS,
   TUTORIAL_WAYPOINTS,
   type TutorialCheckContext,
 } from './tutorial/tutorialSteps';
 
-type Screen = 'menu' | 'locker' | 'lobby' | 'playing_local' | 'playing_tutorial' | 'playing_online';
+type Screen =
+  | 'menu'
+  | 'locker'
+  | 'lobby'
+  | 'playing_local'
+  | 'playing_practice'
+  | 'playing_tutorial'
+  | 'playing_online';
 
-function makeLocalParticipants(profile: PlayerProfile, mode: GameMode): EngineParticipant[] {
+function makeLocalParticipants(
+  profile: PlayerProfile,
+  mode: GameMode,
+  wallOnly = false,
+): EngineParticipant[] {
   const userChar = resolveCharacterId(profile.characterId);
   const userRacket = resolveRacketId(profile.racketId);
+  if (wallOnly) {
+    return [
+      {
+        profile: { ...profile, characterId: userChar, racketId: userRacket },
+        team: 'A',
+        role: 'solo',
+        isBot: false,
+      },
+    ];
+  }
   const others = CHARACTER_IDS.filter((id) => id !== userChar);
   const botMeta = {
     pelotari: { nickname: 'COM Pelotari', avatarId: 0, kitColor: 'dark',    racketId: 'pluma' },
@@ -148,6 +186,13 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [profile, setProfile] = useState<PlayerProfile>(() => loadTempProfile());
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const { transitionState, runTransition, flashRevealTransition } = useScreenTransition(
+    settings.screenTransitions,
+  );
+  const runTransitionRef = useRef(runTransition);
+  runTransitionRef.current = runTransition;
+  const flashRevealRef = useRef(flashRevealTransition);
+  flashRevealRef.current = flashRevealTransition;
   const isTouchDevice = useIsTouchDevice();
   const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
 
@@ -158,6 +203,7 @@ export default function App() {
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showControlsOverlay, setShowControlsOverlay] = useState(false);
   const [showSoundtrackModal, setShowSoundtrackModal] = useState(false);
+  const [showTouchEditor, setShowTouchEditor] = useState(false);
   const [soundtrackTab, setSoundtrackTab] = useState<'tracks' | 'credits'>('tracks');
   const [lockerInitialTab, setLockerInitialTab] = useState<LoadoutTab>('character');
   const lockerReturnRef = useRef<'menu' | 'lobby'>('menu');
@@ -209,9 +255,39 @@ export default function App() {
   const [lastSoloConfig, setLastSoloConfig] = useState<MatchConfig>({
     mode: '1v1',
     ruleSet: 'olimpico',
+    ballType: 'olimpica',
     format: 'quick7',
     botDifficulty: 'medio',
   });
+
+  // Estado del modo práctica
+  const [practiceSubMode, setPracticeSubMode] = useState<PracticeSubMode>('wall');
+  const [practiceDrill, setPracticeDrill] = useState<PracticeDrill>('mixed');
+  const [practiceDifficulty, setPracticeDifficulty] = useState<BotDifficulty>('medio');
+  const [practiceRuleSet, setPracticeRuleSet] = useState<RuleSet>('olimpico');
+  const [practiceBallType, setPracticeBallType] = useState<BallType>('olimpica');
+  const practiceSubModeRef = useRef<PracticeSubMode>('wall');
+  const practiceDrillRef = useRef<PracticeDrill>('mixed');
+  const practiceDifficultyRef = useRef<BotDifficulty>('medio');
+  const practiceRuleSetRef = useRef<RuleSet>('olimpico');
+  const practiceBallTypeRef = useRef<BallType>('olimpica');
+  const practiceMachineTimerRef = useRef<number>(0);
+
+  useEffect(() => {
+    practiceSubModeRef.current = practiceSubMode;
+  }, [practiceSubMode]);
+  useEffect(() => {
+    practiceDrillRef.current = practiceDrill;
+  }, [practiceDrill]);
+  useEffect(() => {
+    practiceDifficultyRef.current = practiceDifficulty;
+  }, [practiceDifficulty]);
+  useEffect(() => {
+    practiceRuleSetRef.current = practiceRuleSet;
+  }, [practiceRuleSet]);
+  useEffect(() => {
+    practiceBallTypeRef.current = practiceBallType;
+  }, [practiceBallType]);
 
   // Estado del tutorial interactivo
   const [tutStepIdx, setTutStepIdx] = useState(0);
@@ -276,6 +352,30 @@ export default function App() {
   } | null>(null);
   const replayActiveRef = useRef(false);
   const [replayWaitingOthers, setReplayWaitingOthers] = useState(false);
+  const replayEnterPendingRef = useRef(false);
+  const replayExitPendingRef = useRef(false);
+  const introEndingRef = useRef(false);
+  const introLineupWipedRef = useRef(false);
+  const matchOverRevealedRef = useRef(false);
+  const matchOverTransitioningRef = useRef(false);
+  const [matchOverRevealed, setMatchOverRevealed] = useState(false);
+  const onlinePrevPhaseRef = useRef<MatchState['phase'] | null>(null);
+  const onlineReplayAnticipatedRef = useRef(false);
+  const onlineIntroAnticipatedRef = useRef(false);
+
+  const resetMatchTransitionFlags = useCallback(() => {
+    replayEnterPendingRef.current = false;
+    replayExitPendingRef.current = false;
+    introEndingRef.current = false;
+    introLineupWipedRef.current = false;
+    matchOverRevealedRef.current = false;
+    matchOverTransitioningRef.current = false;
+    setMatchOverRevealed(false);
+    onlinePrevPhaseRef.current = null;
+    onlineReplayAnticipatedRef.current = false;
+    onlineIntroAnticipatedRef.current = false;
+  }, []);
+
   useEffect(() => {
     replayActiveRef.current = replayUI !== null;
   }, [replayUI]);
@@ -289,17 +389,22 @@ export default function App() {
       return;
     }
     if (screenRef.current === 'playing_local') {
-      localEngineRef.current?.skipReplay();
-      rs.active = false;
-      rs.clip = null;
-      rs.time = 0;
-      rs.holdTimer = 0;
-      sceneRef.current?.resetBallTrail();
-      setReplayWaitingOthers(false);
-      setReplayUI(null);
-      if (localEngineRef.current) {
-        setMatchState(localEngineRef.current.getSnapshot());
-      }
+      if (replayExitPendingRef.current) return;
+      replayExitPendingRef.current = true;
+      runTransitionRef.current('replay_out', () => {
+        localEngineRef.current?.skipReplay();
+        rs.active = false;
+        rs.clip = null;
+        rs.time = 0;
+        rs.holdTimer = 0;
+        replayExitPendingRef.current = false;
+        sceneRef.current?.resetBallTrail();
+        setReplayWaitingOthers(false);
+        setReplayUI(null);
+        if (localEngineRef.current) {
+          setMatchState(localEngineRef.current.getSnapshot());
+        }
+      });
     }
   }, []);
   const introActiveRef = useRef(false);
@@ -309,6 +414,8 @@ export default function App() {
   const startMatchIntro = useCallback(() => {
     introActiveRef.current = true;
     introTimeRef.current = 0;
+    introEndingRef.current = false;
+    introLineupWipedRef.current = false;
     setIntroWaitingOthers(false);
     setIntroUI(0);
   }, []);
@@ -320,10 +427,15 @@ export default function App() {
       socketRef.current?.emit('match:skip_intro');
       return;
     }
-    introActiveRef.current = false;
-    introTimeRef.current = 0;
-    setIntroWaitingOthers(false);
-    setIntroUI(null);
+    if (introEndingRef.current) return;
+    introEndingRef.current = true;
+    runTransitionRef.current('intro_to_live', () => {
+      introActiveRef.current = false;
+      introTimeRef.current = 0;
+      introEndingRef.current = false;
+      setIntroWaitingOthers(false);
+      setIntroUI(null);
+    });
   }, []);
   useEffect(() => {
     profileRef.current = profile;
@@ -345,6 +457,7 @@ export default function App() {
       const curScreen = screenRef.current;
       const inMatch =
         curScreen === 'playing_local' ||
+        curScreen === 'playing_practice' ||
         curScreen === 'playing_tutorial' ||
         curScreen === 'playing_online';
       if (inMatch && snap.track.id !== lastToastTrackIdRef.current) {
@@ -380,7 +493,8 @@ export default function App() {
     showSettingsModal ||
     showRulesModal ||
     showControlsOverlay ||
-    showSoundtrackModal;
+    showSoundtrackModal ||
+    showTouchEditor;
 
   useEffect(() => {
     isPausedRef.current = isMatchOverlayOpen;
@@ -388,12 +502,21 @@ export default function App() {
 
   const isReplayActive = replayUI !== null;
   const isIntroActive = introUI !== null;
+  const isTransitionCovering =
+    transitionState.stage === 'enter' || transitionState.stage === 'hold';
   useEffect(() => {
     screenRef.current = screen;
     const isPlaying =
-      screen === 'playing_local' || screen === 'playing_tutorial' || screen === 'playing_online';
+      screen === 'playing_local' ||
+      screen === 'playing_practice' ||
+      screen === 'playing_tutorial' ||
+      screen === 'playing_online';
     inputRef.current?.setEnabled(
-      isPlaying && !isMatchOverlayOpen && !isReplayActive && !isIntroActive,
+      isPlaying &&
+        !isMatchOverlayOpen &&
+        !isReplayActive &&
+        !isIntroActive &&
+        !isTransitionCovering,
     );
     if ((isReplayActive || isIntroActive) && document.pointerLockElement) {
       document.exitPointerLock?.();
@@ -410,9 +533,17 @@ export default function App() {
       introTimeRef.current = 0;
       setIntroWaitingOthers(false);
       setIntroUI(null);
+      resetMatchTransitionFlags();
     }
     soundEngine.setMusicTrack(isPlaying ? 'match' : 'menu');
-  }, [screen, isMatchOverlayOpen, isReplayActive, isIntroActive]);
+  }, [
+    screen,
+    isMatchOverlayOpen,
+    isReplayActive,
+    isIntroActive,
+    isTransitionCovering,
+    resetMatchTransitionFlags,
+  ]);
 
   useEffect(() => {
     soundEngine.setMuted(settings.muted);
@@ -451,7 +582,27 @@ export default function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const cur = screenRef.current;
       const inMatch =
-        cur === 'playing_local' || cur === 'playing_tutorial' || cur === 'playing_online';
+        cur === 'playing_local' ||
+        cur === 'playing_practice' ||
+        cur === 'playing_tutorial' ||
+        cur === 'playing_online';
+
+      // Atajos exclusivos del modo práctica: R (reiniciar saque) / T (lanzar bola)
+      if (cur === 'playing_practice' && !isPausedRef.current) {
+        if (e.code === 'KeyR') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          localEngineRef.current?.resetPracticeServe(profileRef.current.id);
+          practiceMachineTimerRef.current = 0.75;
+          return;
+        }
+        if (e.code === 'KeyT') {
+          e.preventDefault();
+          soundEngine.playUiClick();
+          launchPracticeDrillBallRef.current();
+          return;
+        }
+      }
 
       // Atajo para saltar la presentación inicial de cancha y equipos
       if (introActiveRef.current && inMatch && !isPausedRef.current) {
@@ -522,6 +673,11 @@ export default function App() {
 
       if (e.code === 'Escape') {
         if (document.pointerLockElement) return;
+        if (showTouchEditor) {
+          setShowTouchEditor(false);
+          setShowSettingsModal(true);
+          return;
+        }
         if (showSoundtrackModal) {
           setShowSoundtrackModal(false);
           return;
@@ -548,8 +704,10 @@ export default function App() {
         }
         if (cur === 'locker') {
           soundEngine.playUiClick();
-          sceneRef.current?.setCourtTheme(settings.courtTheme);
-          setScreen(lockerReturnRef.current);
+          runTransitionRef.current('locker_close', () => {
+            sceneRef.current?.setCourtTheme(settings.courtTheme);
+            setScreen(lockerReturnRef.current);
+          });
           return;
         }
         if (inMatch) {
@@ -561,6 +719,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    showTouchEditor,
     showSoundtrackModal,
     showControlsOverlay,
     showSettingsModal,
@@ -621,12 +780,17 @@ export default function App() {
       replaySessionRef.current.active = false;
       replaySessionRef.current.clip = null;
       setReplayUI(null);
+      resetMatchTransitionFlags();
       sceneRef.current?.resetBallTrail();
       sceneRef.current?.clearPlayerMeshes();
       setMatchState(state);
       startMatchIntro();
       setScreen('playing_online');
       soundEngine.unlock();
+      flashRevealRef.current('match_start', {
+        title: 'PARTIDO ONLINE',
+        subtitle: `${state.config.mode.toUpperCase()} · ${state.config.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(state.config.ballType).name.toUpperCase()}`,
+      });
     };
     const onMatchState = (state: MatchState) => {
       onlineStateRef.current = state;
@@ -721,7 +885,12 @@ export default function App() {
       onToggleSettings: () => {
         soundEngine.playUiClick();
         const cur = screenRef.current;
-        if (cur === 'playing_local' || cur === 'playing_tutorial' || cur === 'playing_online') {
+        if (
+          cur === 'playing_local' ||
+          cur === 'playing_practice' ||
+          cur === 'playing_tutorial' ||
+          cur === 'playing_online'
+        ) {
           setShowPauseModal((open) => !open);
         } else {
           setShowSettingsModal((open) => !open);
@@ -799,7 +968,11 @@ export default function App() {
       const serveCharge = inputCtrl.getServeChargeState();
       soundEngine.setChargeAudio(serveCharge.charging, serveCharge.power);
 
-      if (curScreen === 'playing_local' || curScreen === 'playing_tutorial') {
+      if (
+        curScreen === 'playing_local' ||
+        curScreen === 'playing_practice' ||
+        curScreen === 'playing_tutorial'
+      ) {
         const engine = localEngineRef.current;
         if (!engine) return;
 
@@ -807,11 +980,21 @@ export default function App() {
         if (curScreen === 'playing_local' && introActiveRef.current) {
           soundEngine.setChargeAudio(false, 0);
           if (!isPausedRef.current) {
-            introTimeRef.current += dt;
-            if (introTimeRef.current >= MATCH_INTRO_DURATION) {
-              introActiveRef.current = false;
-              introTimeRef.current = 0;
-              setIntroUI(null);
+            introTimeRef.current = Math.min(MATCH_INTRO_DURATION, introTimeRef.current + dt);
+            // Corte televisivo rápido al pasar de las tomas de dron a la alineación de equipos (8.6s)
+            if (introTimeRef.current >= 8.34 && !introLineupWipedRef.current) {
+              introLineupWipedRef.current = true;
+              runTransitionRef.current('intro_lineup', () => {});
+            }
+            // Transición fluida de la presentación inicial hacia el saque en vivo
+            if (introTimeRef.current >= MATCH_INTRO_DURATION - 0.35 && !introEndingRef.current) {
+              introEndingRef.current = true;
+              runTransitionRef.current('intro_to_live', () => {
+                introActiveRef.current = false;
+                introTimeRef.current = 0;
+                introEndingRef.current = false;
+                setIntroUI(null);
+              });
             }
           }
           scene.syncIntroAndRender(
@@ -828,9 +1011,40 @@ export default function App() {
           return;
         }
 
-        // Presentación final: ganadores celebrando y perdedores con animación de derrota
+        // Presentación final: transición dramática hacia ganadores celebrando y perdedores
         if (engine.state.phase === 'match_over') {
           soundEngine.setChargeAudio(false, 0);
+          if (!matchOverRevealedRef.current) {
+            if (!matchOverTransitioningRef.current) {
+              matchOverTransitioningRef.current = true;
+              const won = (engine.state.matchWinner ?? 'A') === localTeamRef.current;
+              const snapOver = engine.getSnapshot();
+              runTransitionRef.current(
+                won ? 'match_victory' : 'match_defeat',
+                () => {
+                  matchOverRevealedRef.current = true;
+                  matchOverTransitioningRef.current = false;
+                  setMatchOverRevealed(true);
+                  setMatchState(engine.getSnapshot());
+                },
+                {
+                  subtitle: `${snapOver.scores.A} – ${snapOver.scores.B} · SETS ${snapOver.setsWon.A}–${snapOver.setsWon.B}`,
+                },
+              );
+            }
+            scene.syncAndRender(
+              engine.state,
+              pid,
+              sampled.aimX,
+              sampled.aimY,
+              false,
+              0,
+              fpLook,
+              sampled.aimWall ?? 'frontis',
+              sampled.aimWallZ ?? 0,
+            );
+            return;
+          }
           scene.syncOutroAndRender(engine.state, pid, isPausedRef.current ? 0 : dt);
           uiThrottle += dt;
           if (uiThrottle >= 0.1) {
@@ -860,16 +1074,19 @@ export default function App() {
               }
             } else {
               rs.holdTimer += dt;
-              if (rs.holdTimer >= 0.85) {
-                engine.skipReplay();
-                rs.active = false;
-                rs.clip = null;
-                rs.time = 0;
-                rs.holdTimer = 0;
-                scene.resetBallTrail();
-                setReplayUI(null);
-                setMatchState(engine.getSnapshot());
-                return;
+              if (rs.holdTimer >= 0.72 && !replayExitPendingRef.current) {
+                replayExitPendingRef.current = true;
+                runTransitionRef.current('replay_out', () => {
+                  engine.skipReplay();
+                  rs.active = false;
+                  rs.clip = null;
+                  rs.time = 0;
+                  rs.holdTimer = 0;
+                  replayExitPendingRef.current = false;
+                  scene.resetBallTrail();
+                  setReplayUI(null);
+                  setMatchState(engine.getSnapshot());
+                });
               }
             }
           }
@@ -894,6 +1111,23 @@ export default function App() {
               effectiveSpeed: effSpeed || 1,
             });
           }
+          return;
+        }
+
+        // Mientras entra el telón de inicio de repetición, mantener el último cuadro en vivo sin cortes bruscos
+        if (curScreen === 'playing_local' && replayEnterPendingRef.current) {
+          soundEngine.setChargeAudio(false, 0);
+          scene.syncAndRender(
+            engine.state,
+            pid,
+            sampled.aimX,
+            sampled.aimY,
+            false,
+            0,
+            fpLook,
+            sampled.aimWall ?? 'frontis',
+            sampled.aimWallZ ?? 0,
+          );
           return;
         }
 
@@ -933,29 +1167,56 @@ export default function App() {
           if (snap.phase === 'replay') {
             const clipToPlay = newClip ?? replayRecorderRef.current.getLatestClip();
             if (clipToPlay) {
-              rs.active = true;
-              rs.clip = clipToPlay;
-              rs.time = 0;
-              rs.holdTimer = 0;
-              scene.resetBallTrail();
-              const activeCam = resolveDirectorCamera(clipToPlay, 0);
-              setReplayUI({
-                clip: clipToPlay,
-                playbackTime: 0,
-                activeCamera: activeCam,
-                effectiveSpeed: resolveReplaySpeed(clipToPlay, 0, 'auto'),
-              });
-              scene.syncReplayAndRender(
-                sampleReplayState(clipToPlay, 0),
+              replayEnterPendingRef.current = true;
+              const speedTag =
+                clipToPlay.maxSpeedKmh > 0 ? ` · ${clipToPlay.maxSpeedKmh} KM/H` : '';
+              runTransitionRef.current(
+                'replay_in',
+                () => {
+                  rs.active = true;
+                  rs.clip = clipToPlay;
+                  rs.time = 0;
+                  rs.holdTimer = 0;
+                  replayEnterPendingRef.current = false;
+                  scene.resetBallTrail();
+                  const activeCam = resolveDirectorCamera(clipToPlay, 0);
+                  setReplayUI({
+                    clip: clipToPlay,
+                    playbackTime: 0,
+                    activeCamera: activeCam,
+                    effectiveSpeed: resolveReplaySpeed(clipToPlay, 0, 'auto'),
+                  });
+                },
+                { subtitle: `PTO #${clipToPlay.pointNumber}${speedTag}` },
+              );
+              scene.syncAndRender(
+                snap,
                 pid,
-                activeCam,
-                dt,
-                clipToPlay.scorerId,
+                sampled.aimX,
+                sampled.aimY,
+                false,
+                0,
+                fpLook,
+                sampled.aimWall ?? 'frontis',
+                sampled.aimWallZ ?? 0,
               );
               return;
             } else {
               engine.skipReplay();
             }
+          }
+        }
+
+        // Máquina lanzapelotas en modo práctica
+        if (curScreen === 'playing_practice' && practiceSubModeRef.current === 'machine') {
+          if (snap.phase === 'serve_ready') {
+            practiceMachineTimerRef.current += dt;
+            if (practiceMachineTimerRef.current >= 0.85) {
+              practiceMachineTimerRef.current = 0;
+              launchPracticeDrillBallRef.current();
+            }
+          } else {
+            practiceMachineTimerRef.current = 0;
           }
         }
 
@@ -1083,6 +1344,9 @@ export default function App() {
         const rs = replaySessionRef.current;
 
         if (state) {
+          const prevOnlinePhase = onlinePrevPhaseRef.current;
+          onlinePrevPhaseRef.current = state.phase;
+
           // Presentación cinemática inicial sincronizada por el servidor en online
           if (state.phase === 'intro') {
             soundEngine.setChargeAudio(false, 0);
@@ -1092,6 +1356,18 @@ export default function App() {
             );
             introActiveRef.current = true;
             introTimeRef.current = serverIntroTime;
+            if (serverIntroTime >= 8.34 && !introLineupWipedRef.current) {
+              introLineupWipedRef.current = true;
+              runTransitionRef.current('intro_lineup', () => {});
+            }
+            if (
+              state.phaseTimer <= 0.35 &&
+              state.phaseTimer > 0 &&
+              !onlineIntroAnticipatedRef.current
+            ) {
+              onlineIntroAnticipatedRef.current = true;
+              runTransitionRef.current('intro_to_live', () => {});
+            }
             scene.syncIntroAndRender(
               state,
               pid,
@@ -1116,13 +1392,53 @@ export default function App() {
             introTimeRef.current = 0;
             setIntroWaitingOthers(false);
             setIntroUI(null);
+            if (!onlineIntroAnticipatedRef.current) {
+              flashRevealRef.current('intro_to_live');
+            }
+            onlineIntroAnticipatedRef.current = false;
           }
 
-          // Presentación final online mostrando ganadores y perdedores
+          // Presentación final online mostrando ganadores y perdedores con transición dramática
           if (state.phase === 'match_over') {
             soundEngine.setChargeAudio(false, 0);
             introActiveRef.current = false;
             setIntroUI(null);
+            if (!matchOverRevealedRef.current) {
+              if (!matchOverTransitioningRef.current) {
+                matchOverTransitioningRef.current = true;
+                const won = (state.matchWinner ?? 'A') === localTeamRef.current;
+                runTransitionRef.current(
+                  won ? 'match_victory' : 'match_defeat',
+                  () => {
+                    matchOverRevealedRef.current = true;
+                    matchOverTransitioningRef.current = false;
+                    setMatchOverRevealed(true);
+                    setMatchState({
+                      ...state,
+                      scores: { ...state.scores },
+                      setsWon: { ...state.setsWon },
+                      players: state.players.map((p) => ({ ...p })),
+                      ball: { ...state.ball },
+                    });
+                  },
+                  {
+                    subtitle: `${state.scores.A} – ${state.scores.B} · SETS ${state.setsWon.A}–${state.setsWon.B}`,
+                  },
+                );
+              }
+              scene.syncAndRender(
+                state,
+                pid,
+                sampled.aimX,
+                sampled.aimY,
+                false,
+                0,
+                fpLook,
+                sampled.aimWall ?? 'frontis',
+                sampled.aimWallZ ?? 0,
+              );
+              return;
+            }
             scene.syncOutroAndRender(state, pid, isPausedRef.current ? 0 : dt);
             uiThrottle += dt;
             if (uiThrottle >= 0.1) {
@@ -1138,6 +1454,19 @@ export default function App() {
             return;
           }
 
+          // Anticipar el barrido de entrada a repetición justo antes de que expire point_over
+          if (
+            state.phase === 'point_over' &&
+            state.phaseTimer <= 0.36 &&
+            state.phaseTimer > 0 &&
+            !onlineReplayAnticipatedRef.current
+          ) {
+            onlineReplayAnticipatedRef.current = true;
+            runTransitionRef.current('replay_in', () => {});
+          } else if (state.phase === 'serve_ready' || state.phase === 'rally') {
+            onlineReplayAnticipatedRef.current = false;
+          }
+
           const newClip = replayRecorderRef.current.recordState(state, dt);
 
           // Entrar en modo repetición cuando el servidor cambia a 'replay'
@@ -1150,6 +1479,14 @@ export default function App() {
               rs.holdTimer = 0;
               setReplayWaitingOthers(false);
               scene.resetBallTrail();
+              if (!onlineReplayAnticipatedRef.current) {
+                const speedTag =
+                  clipToPlay.maxSpeedKmh > 0 ? ` · ${clipToPlay.maxSpeedKmh} KM/H` : '';
+                flashRevealRef.current('replay_in', {
+                  subtitle: `PTO #${clipToPlay.pointNumber}${speedTag}`,
+                });
+              }
+              onlineReplayAnticipatedRef.current = false;
             }
           } else if (state.phase !== 'replay' && rs.active) {
             rs.active = false;
@@ -1159,6 +1496,9 @@ export default function App() {
             setReplayWaitingOthers(false);
             scene.resetBallTrail();
             setReplayUI(null);
+            if (prevOnlinePhase === 'replay') {
+              flashRevealRef.current('replay_out');
+            }
           }
 
           if (rs.active && rs.clip && state.phase === 'replay') {
@@ -1266,23 +1606,58 @@ export default function App() {
     socketRef.current?.emit('profile:set', next);
   }, []);
 
+  const handleSaveProfileWithTransition = useCallback(
+    (next: PlayerProfile) => {
+      runTransition(
+        'profile_save',
+        () => {
+          handleSaveProfile(next);
+          setShowProfileModal(false);
+        },
+        { subtitle: next.nickname.toUpperCase() },
+      );
+    },
+    [handleSaveProfile, runTransition],
+  );
+
   const handleOpenLoadout = useCallback(
     (tab: LoadoutTab = 'character', returnTo?: 'menu' | 'lobby') => {
-      lockerReturnRef.current =
-        returnTo ?? (screenRef.current === 'lobby' ? 'lobby' : 'menu');
-      lockerPreviewRef.current = {
-        characterId: resolveCharacterId(profileRef.current.characterId),
-        racketId: resolveRacketId(profileRef.current.racketId),
-        courtTheme: settings.courtTheme,
-        focus: tab,
-        userYaw: 0,
-      };
-      setLockerInitialTab(tab);
-      setShowProfileModal(false);
-      setShowSoloModal(false);
-      setScreen('locker');
+      const targetReturn = returnTo ?? (screenRef.current === 'lobby' ? 'lobby' : 'menu');
+      runTransition('locker_open', () => {
+        lockerReturnRef.current = targetReturn;
+        lockerPreviewRef.current = {
+          characterId: resolveCharacterId(profileRef.current.characterId),
+          racketId: resolveRacketId(profileRef.current.racketId),
+          courtTheme: settings.courtTheme,
+          focus: tab,
+          userYaw: 0,
+        };
+        setLockerInitialTab(tab);
+        setShowProfileModal(false);
+        setShowSoloModal(false);
+        setScreen('locker');
+      });
     },
-    [settings.courtTheme],
+    [settings.courtTheme, runTransition],
+  );
+
+  const handleCloseLoadout = useCallback(
+    (saved = false) => {
+      const charDef = getCharacterDef(profileRef.current.characterId);
+      const racketDef = getRacketDef(profileRef.current.racketId);
+      const courtDef = getCourtThemeInfo(settings.courtTheme);
+      runTransition(
+        saved ? 'customization_save' : 'locker_close',
+        () => {
+          sceneRef.current?.setCourtTheme(settings.courtTheme);
+          setScreen(lockerReturnRef.current);
+        },
+        saved
+          ? { subtitle: `${charDef.name} · ${racketDef.name} · ${courtDef.label}` }
+          : undefined,
+      );
+    },
+    [settings.courtTheme, runTransition],
   );
 
   const handleLoadoutPreviewChange = useCallback((preview: LoadoutPreviewState) => {
@@ -1320,6 +1695,7 @@ export default function App() {
       replaySessionRef.current.active = false;
       replaySessionRef.current.clip = null;
       setReplayUI(null);
+      resetMatchTransitionFlags();
       sceneRef.current?.resetBallTrail();
       sceneRef.current?.clearPlayerMeshes();
       localEngineRef.current = engine;
@@ -1356,8 +1732,151 @@ export default function App() {
         setScreen('playing_local');
       }
     },
-    [],
+    [resetMatchTransitionFlags, startMatchIntro],
   );
+
+  const handleStartSoloMatch = useCallback(
+    (cfg: MatchConfig) => {
+      runTransition(
+        'match_start',
+        () => startLocalMatch(cfg, false),
+        {
+          subtitle: `${cfg.mode.toUpperCase()} · ${cfg.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(cfg.ballType).name.toUpperCase()}`,
+        },
+      );
+    },
+    [runTransition, startLocalMatch],
+  );
+
+  const launchPracticeDrillBall = useCallback(() => {
+    const engine = localEngineRef.current;
+    if (!engine) return;
+    const drill = practiceDrillRef.current;
+    const startX = 2.0 + Math.random() * 5.8;
+    const targetX = 2.0 + Math.random() * 5.8;
+    const startZ = 1.45;
+    let startY = 2.6;
+    let vz = 16.5;
+    let vy = 3.2;
+    let spinX = 0;
+    let spinY = 0;
+    let label = 'Lanzador';
+
+    if (drill === 'low') {
+      startY = 1.45;
+      vz = 17.5 + Math.random() * 2.5;
+      vy = -0.3 + Math.random() * 0.7;
+      spinY = -0.6;
+      label = 'Bola baja';
+    } else if (drill === 'high') {
+      startY = 3.4;
+      vz = 11.2 + Math.random() * 2.0;
+      vy = 7.4 + Math.random() * 2.0;
+      label = 'Globo';
+    } else if (drill === 'fast') {
+      startY = 2.5 + Math.random() * 0.7;
+      vz = 21.5 + Math.random() * 3.0;
+      vy = 1.6 + Math.random() * 1.3;
+      spinX = (Math.random() - 0.5) * 1.6;
+      label = 'Rápida';
+    } else {
+      const pick = Math.random();
+      if (pick < 0.25) {
+        startY = 1.5;
+        vz = 17 + Math.random() * 2;
+        vy = 0.2 + Math.random() * 0.8;
+        label = 'Baja';
+      } else if (pick < 0.5) {
+        startY = 3.3;
+        vz = 11.8 + Math.random() * 2.0;
+        vy = 6.8 + Math.random() * 1.8;
+        label = 'Globo';
+      } else {
+        startY = 2.5 + Math.random() * 0.9;
+        vz = 15.8 + Math.random() * 4.2;
+        vy = 2.4 + Math.random() * 1.8;
+        spinX = (Math.random() - 0.5) * 1.4;
+        label = targetX < 4.5 ? 'Revés' : 'Derecha';
+      }
+    }
+
+    const estFlight = 14.5 / Math.max(8, vz * 0.84);
+    const vx = (targetX - startX) / estFlight;
+    const dir = targetX < 3.6 ? 'left' : targetX > 6.4 ? 'right' : 'center';
+
+    engine.launchPracticeBall({
+      x: startX,
+      y: startY,
+      z: startZ,
+      vx,
+      vy,
+      vz,
+      spinX,
+      spinY,
+      hitFrontis: true,
+      label,
+      dir,
+    });
+    soundEngine.play({ kind: 'wall_frontis', intensity: 0.55 });
+  }, []);
+
+  const launchPracticeDrillBallRef = useRef(launchPracticeDrillBall);
+  launchPracticeDrillBallRef.current = launchPracticeDrillBall;
+
+  const startPracticeSession = useCallback(
+    (
+      subMode: PracticeSubMode = practiceSubModeRef.current,
+      difficulty: BotDifficulty = practiceDifficultyRef.current,
+      ruleSet: RuleSet = practiceRuleSetRef.current,
+      ballType: BallType = practiceBallTypeRef.current,
+    ) => {
+      soundEngine.unlock();
+      const wallOnly = subMode !== 'bot';
+      const config: MatchConfig = {
+        mode: '1v1',
+        ruleSet,
+        ballType: resolveBallType(ballType),
+        format: 'quick7',
+        botDifficulty: difficulty,
+      };
+      const participants = makeLocalParticipants(profileRef.current, '1v1', wallOnly);
+      const engine = new FrontenisMatchEngine(config, participants, {
+        onSfx: (ev) => {
+          soundEngine.play(ev);
+          sceneRef.current?.onGameEvent(ev);
+          triggerEventVibration(ev, vibrationRef.current);
+        },
+      });
+      engine.setPracticeMode(true, wallOnly);
+      engine.resetPracticeServe(profileRef.current.id);
+      replayRecorderRef.current.resetAll();
+      replaySessionRef.current.active = false;
+      replaySessionRef.current.clip = null;
+      setReplayUI(null);
+      resetMatchTransitionFlags();
+      sceneRef.current?.resetBallTrail();
+      sceneRef.current?.clearPlayerMeshes();
+      sceneRef.current?.setTutorialTarget(null);
+      localEngineRef.current = engine;
+      practiceMachineTimerRef.current = 0;
+      setPracticeSubMode(subMode);
+      setPracticeDifficulty(difficulty);
+      setPracticeRuleSet(ruleSet);
+      setPracticeBallType(resolveBallType(ballType));
+      setMatchState(engine.getSnapshot());
+      introActiveRef.current = false;
+      setIntroUI(null);
+      setScreen('playing_practice');
+    },
+    [resetMatchTransitionFlags],
+  );
+
+  const handleStartPracticeWithTransition = useCallback(() => {
+    runTransition('tutorial_start', () => startPracticeSession(), {
+      title: 'MODO PRÁCTICA',
+      subtitle: 'FRONTÓN · LANZADOR · COM',
+    });
+  }, [runTransition, startPracticeSession]);
 
   const handleStartTutorial = useCallback(() => {
     startLocalMatch(
@@ -1371,20 +1890,27 @@ export default function App() {
     );
   }, [startLocalMatch]);
 
+  const handleStartTutorialWithTransition = useCallback(() => {
+    runTransition('tutorial_start', () => handleStartTutorial());
+  }, [runTransition, handleStartTutorial]);
+
   const handleExitToMenu = useCallback(() => {
-    if (screenRef.current === 'playing_online') {
-      socketRef.current?.emit('room:leave');
-      setRoom(null);
-      onlineStateRef.current = null;
-    }
-    localEngineRef.current = null;
-    sceneRef.current?.clearPlayerMeshes();
-    introActiveRef.current = false;
-    introTimeRef.current = 0;
-    setIntroUI(null);
-    setMatchState(null);
-    setScreen('menu');
-  }, []);
+    runTransition('exit_to_menu', () => {
+      if (screenRef.current === 'playing_online') {
+        socketRef.current?.emit('room:leave');
+        setRoom(null);
+        onlineStateRef.current = null;
+      }
+      localEngineRef.current = null;
+      sceneRef.current?.clearPlayerMeshes();
+      introActiveRef.current = false;
+      introTimeRef.current = 0;
+      setIntroUI(null);
+      setMatchState(null);
+      resetMatchTransitionFlags();
+      setScreen('menu');
+    });
+  }, [runTransition, resetMatchTransitionFlags]);
 
   const handleRefreshRooms = useCallback(() => {
     socketRef.current?.emit('room:list', (list) => {
@@ -1437,11 +1963,25 @@ export default function App() {
     if (screen === 'playing_online') {
       socketRef.current?.emit('room:rematch');
     } else if (screen === 'playing_local') {
-      startLocalMatch(lastSoloConfig, false);
+      runTransition(
+        'rematch',
+        () => startLocalMatch(lastSoloConfig, false),
+        {
+          subtitle: `${lastSoloConfig.mode.toUpperCase()} · ${lastSoloConfig.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(lastSoloConfig.ballType).name.toUpperCase()}`,
+        },
+      );
+    } else if (screen === 'playing_practice') {
+      runTransition('rematch', () => startPracticeSession(), {
+        title: 'REINICIAR PRÁCTICA',
+        subtitle: 'FRONTÓN LIBRE',
+      });
     } else if (screen === 'playing_tutorial') {
-      handleStartTutorial();
+      runTransition('rematch', () => handleStartTutorial(), {
+        title: 'REINICIAR TUTORIAL',
+        subtitle: 'PRÁCTICA EN CANCHA',
+      });
     }
-  }, [screen, lastSoloConfig, startLocalMatch, handleStartTutorial]);
+  }, [screen, lastSoloConfig, startLocalMatch, startPracticeSession, handleStartTutorial, runTransition]);
 
   const isHostOnline = room ? room.hostId === profile.id : false;
 
@@ -1497,8 +2037,9 @@ export default function App() {
           }}
           onOpenLoadout={handleOpenLoadout}
           onSolo={() => setShowSoloModal(true)}
-          onMultiplayer={() => setScreen('lobby')}
-          onTutorial={handleStartTutorial}
+          onMultiplayer={() => runTransition('nav_forward', () => setScreen('lobby'))}
+          onPractice={handleStartPracticeWithTransition}
+          onTutorial={handleStartTutorialWithTransition}
           onRules={() => setShowRulesModal(true)}
           onSettings={() => setShowSettingsModal(true)}
           onEditProfile={() => setShowProfileModal(true)}
@@ -1521,10 +2062,7 @@ export default function App() {
           onChangeCourtTheme={(courtTheme) => setSettings((s) => ({ ...s, courtTheme }))}
           onChangeLighting={(lightingPreset) => setSettings((s) => ({ ...s, lightingPreset }))}
           onPreviewChange={handleLoadoutPreviewChange}
-          onBack={() => {
-            sceneRef.current?.setCourtTheme(settings.courtTheme);
-            setScreen(lockerReturnRef.current);
-          }}
+          onBack={handleCloseLoadout}
         />
       )}
 
@@ -1546,11 +2084,12 @@ export default function App() {
           onUpdateConfig={(config) => socketRef.current?.emit('room:update_config', { config })}
           onOpenLoadout={(tab) => handleOpenLoadout(tab, 'lobby')}
           onStartMatch={handleStartOnlineMatch}
-          onBack={() => setScreen('menu')}
+          onBack={() => runTransition('nav_back', () => setScreen('menu'))}
         />
       )}
 
       {(screen === 'playing_local' ||
+        screen === 'playing_practice' ||
         screen === 'playing_tutorial' ||
         screen === 'playing_online') &&
         matchState &&
@@ -1618,6 +2157,7 @@ export default function App() {
 
       {touchControlsActive &&
         (screen === 'playing_local' ||
+          screen === 'playing_practice' ||
           screen === 'playing_tutorial' ||
           screen === 'playing_online') &&
         matchState &&
@@ -1628,7 +2168,8 @@ export default function App() {
         !showControlsOverlay &&
         !showSettingsModal &&
         !showRulesModal &&
-        !showSoundtrackModal && (() => {
+        !showSoundtrackModal &&
+        !showTouchEditor && (() => {
           const localPlayer = matchState.players.find((p) => p.id === profile.id);
           const isMyServe =
             matchState.phase === 'serve_ready' && matchState.serverPlayerId === profile.id;
@@ -1643,7 +2184,7 @@ export default function App() {
             <TouchControls
               input={inputRef.current}
               cameraMode={settings.cameraMode}
-              size={settings.touchControlsSize}
+              layout={settings.touchLayout}
               hapticsEnabled={settings.gamepadVibration}
               staminaPct={Math.round(localPlayer?.stamina ?? 100)}
               requiredSide={requiredSide}
@@ -1651,6 +2192,7 @@ export default function App() {
               isAirborne={Boolean(localPlayer?.isJumping)}
               effectActive={effectActiveUI}
               isCharging={serveChargeUI.charging}
+              chargingPower={serveChargeUI.power}
               chargingSide={serveChargeUI.side}
             />
           );
@@ -1682,6 +2224,7 @@ export default function App() {
 
       {showPauseModal &&
         (screen === 'playing_local' ||
+          screen === 'playing_practice' ||
           screen === 'playing_tutorial' ||
           screen === 'playing_online') && (
           <PauseModal
@@ -1741,6 +2284,74 @@ export default function App() {
         />
       )}
 
+      {screen === 'playing_practice' && matchState && !showPauseModal && !showControlsOverlay && !showSettingsModal && !showRulesModal && !showSoundtrackModal && !showTouchEditor && (
+        <PracticeOverlay
+          subMode={practiceSubMode}
+          drill={practiceDrill}
+          botDifficulty={practiceDifficulty}
+          ruleSet={practiceRuleSet}
+          ballType={practiceBallType}
+          rallyCount={matchState.rallyCount}
+          longestRally={matchState.longestRally}
+          lastSpeedKmh={matchState.lastShotSpeedKmh}
+          onChangeSubMode={(mode) => {
+            practiceSubModeRef.current = mode;
+            const prevWallOnly = practiceSubMode !== 'bot';
+            const nextWallOnly = mode !== 'bot';
+            if (prevWallOnly !== nextWallOnly) {
+              startPracticeSession(
+                mode,
+                practiceDifficultyRef.current,
+                practiceRuleSetRef.current,
+                practiceBallTypeRef.current,
+              );
+            } else {
+              setPracticeSubMode(mode);
+              practiceMachineTimerRef.current = mode === 'machine' ? 0.65 : 0;
+              if (mode === 'wall') {
+                localEngineRef.current?.resetPracticeServe(profileRef.current.id);
+              }
+            }
+          }}
+          onChangeDrill={(drill) => {
+            practiceDrillRef.current = drill;
+            setPracticeDrill(drill);
+          }}
+          onChangeDifficulty={(diff) => {
+            practiceDifficultyRef.current = diff;
+            setPracticeDifficulty(diff);
+            if (localEngineRef.current) {
+              localEngineRef.current.state.config.botDifficulty = diff;
+            }
+          }}
+          onChangeRuleSet={(rs) => {
+            practiceRuleSetRef.current = rs;
+            setPracticeRuleSet(rs);
+            if (localEngineRef.current) {
+              localEngineRef.current.state.config.ruleSet = rs;
+              localEngineRef.current.resetPracticeServe(profileRef.current.id);
+            }
+          }}
+          onChangeBallType={(bt) => {
+            practiceBallTypeRef.current = bt;
+            setPracticeBallType(bt);
+            if (localEngineRef.current) {
+              localEngineRef.current.state.config.ballType = bt;
+              sceneRef.current?.resetBallTrail();
+              localEngineRef.current.resetPracticeServe(profileRef.current.id);
+            }
+          }}
+          onResetServe={() => {
+            practiceMachineTimerRef.current = 0;
+            localEngineRef.current?.resetPracticeServe(profileRef.current.id);
+          }}
+          onLaunchBall={() => {
+            practiceMachineTimerRef.current = 0;
+            launchPracticeDrillBall();
+          }}
+        />
+      )}
+
       {screen === 'playing_tutorial' && (
         <TutorialOverlay
           stepIndex={tutStepIdx}
@@ -1761,7 +2372,7 @@ export default function App() {
         />
       )}
 
-      {matchState?.phase === 'match_over' && (
+      {matchState?.phase === 'match_over' && matchOverRevealed && (
         <MatchOverModal
           state={matchState}
           localTeam={localTeam}
@@ -1776,7 +2387,7 @@ export default function App() {
           profile={profile}
           courtTheme={settings.courtTheme}
           onOpenLoadout={handleOpenLoadout}
-          onSave={handleSaveProfile}
+          onSave={handleSaveProfileWithTransition}
           onClose={() => setShowProfileModal(false)}
         />
       )}
@@ -1789,7 +2400,7 @@ export default function App() {
           courtTheme={settings.courtTheme}
           onChangeCourtTheme={(courtTheme) => setSettings((s) => ({ ...s, courtTheme }))}
           onOpenLoadout={handleOpenLoadout}
-          onStart={(cfg) => startLocalMatch(cfg, false)}
+          onStart={handleStartSoloMatch}
           onClose={() => setShowSoloModal(false)}
         />
       )}
@@ -1802,15 +2413,45 @@ export default function App() {
           gamepadInfo={gamepadInfo}
           matchActive={
             screen === 'playing_local' ||
+            screen === 'playing_practice' ||
             screen === 'playing_tutorial' ||
             screen === 'playing_online'
           }
           onChange={setSettings}
+          onOpenTouchEditor={() => {
+            setShowSettingsModal(false);
+            setShowTouchEditor(true);
+          }}
           onOpenSoundtrack={() => {
             setSoundtrackTab('tracks');
             setShowSoundtrackModal(true);
           }}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {showTouchEditor && (
+        <TouchLayoutEditor
+          layout={settings.touchLayout}
+          onSave={(touchLayout) => {
+            runTransition(
+              'customization_save',
+              () => {
+                setSettings((s) => ({
+                  ...s,
+                  touchControlsSize: touchScaleToLegacySize(touchLayout.globalScale),
+                  touchLayout,
+                }));
+                setShowTouchEditor(false);
+                setShowSettingsModal(true);
+              },
+              { title: 'CONTROLES GUARDADOS', subtitle: 'DISEÑO TÁCTIL ACTUALIZADO' },
+            );
+          }}
+          onClose={() => {
+            setShowTouchEditor(false);
+            setShowSettingsModal(true);
+          }}
         />
       )}
 
@@ -1873,6 +2514,9 @@ export default function App() {
           onClose={() => setShowSoundtrackModal(false)}
         />
       )}
+
+      {/* Transiciones globales de barrido multicapa estilo broadcast deportivo */}
+      <ScreenTransitionOverlay active={transitionState.active} stage={transitionState.stage} />
     </div>
   );
 }

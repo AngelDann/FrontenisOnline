@@ -8,6 +8,7 @@ import {
   FRONTIS_AIM_MIN_X,
   FRONTIS_AIM_MIN_Y,
   PLAYER_EYE_HEIGHT,
+  SWING_ANIM_DURATION,
   clamp,
   frontisPointToAim,
   getRequiredSwingSide,
@@ -62,6 +63,8 @@ export class FrontenisScene {
   private camLookTarget = new THREE.Vector3(4.8, 2.0, 2.0);
   private orbitAngle = 0;
   private fpBobPhase = 0;
+  private fpRollBlend = 0;
+  private fpSideOffsetBlend = 0;
   private elapsedTime = 0;
   private raycaster = new THREE.Raycaster();
   private frontisPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
@@ -798,7 +801,7 @@ export class FrontenisScene {
         state.ball.hitFrontis
           ? getRequiredSwingSide(state.ball.x, p.x)
           : 'either';
-      mesh.sync(p, dt, playerReadySide);
+      mesh.sync(p, dt, playerReadySide, state.ball);
 
       // Polvo sutil en pies al correr, hacer sprint o deslizarse en plancha
       const speed = Math.hypot(p.vx, p.vz);
@@ -841,6 +844,7 @@ export class FrontenisScene {
       state.phase === 'serve_ready' ? 'frontis' : localAimWall,
       localAimWallZ,
       localPlayer ? { x: localPlayer.x, z: localPlayer.z } : undefined,
+      state.config.ballType,
     );
 
     if (state.ball.lastShotId !== this.lastShakeShotId) {
@@ -946,8 +950,44 @@ export class FrontenisScene {
       const jumpY = localPlayer.y ?? 0;
       const shake = this.sampleCameraShake(dt, 0.16);
 
+      const expectedReadySide =
+        state.phase === 'rally' &&
+        state.activeTeam === localPlayer.team &&
+        state.ball.hitFrontis
+          ? getRequiredSwingSide(state.ball.x, localPlayer.x)
+          : 'either';
+
+      // Counter-Rotation + Additive Lean sutiles en cámara 1P para sentir el giro de hombros en Revés vs Derecha
+      let targetFpRoll = clamp(-localPlayer.vx * 0.0024, -0.026, 0.026);
+      let targetFpSideX = 0;
+      if (localPlayer.swingTimer > 0) {
+        const p = clamp(1 - localPlayer.swingTimer / SWING_ANIM_DURATION, 0, 1);
+        const isBack = localPlayer.swingSide === 'backhand';
+        // En Revés: hombro se gira a la izquierda en el armado (roll +izq) y desenrosca de izquierda -> derecha al golpear
+        const coil = p < 0.28 ? Math.sin((p / 0.28) * Math.PI * 0.5) : 0;
+        const whip = p >= 0.24 ? Math.sin(clamp((p - 0.24) / 0.76, 0, 1) * Math.PI) : 0;
+        if (isBack) {
+          targetFpRoll += coil * 0.036 - whip * 0.048;
+          targetFpSideX = -0.055 * coil + 0.038 * whip;
+        } else {
+          targetFpRoll += -coil * 0.024 + whip * 0.034;
+          targetFpSideX = 0.04 * coil - 0.028 * whip;
+        }
+      } else if (localPlayer.chargeActive || localPlayer.serveCharging) {
+        const c = clamp(localPlayer.chargeLevel || 0.4, 0, 1);
+        const isBack = localPlayer.swingSide === 'backhand';
+        targetFpRoll += isBack ? 0.034 * c : -0.024 * c;
+        targetFpSideX = isBack ? -0.058 * c : 0.042 * c;
+      } else if (expectedReadySide === 'backhand') {
+        targetFpRoll += 0.016;
+        targetFpSideX = -0.032;
+      }
+
+      this.fpRollBlend += (targetFpRoll - this.fpRollBlend) * Math.min(1, dt * 14);
+      this.fpSideOffsetBlend += (targetFpSideX - this.fpSideOffsetBlend) * Math.min(1, dt * 12);
+
       this.camTargetPos.set(
-        localPlayer.x + shake.x,
+        localPlayer.x + this.fpSideOffsetBlend + shake.x,
         Math.max(
           0.42,
           PLAYER_EYE_HEIGHT + jumpY + bobY + chargeCrouchY + recoveryCrouchY + diveDropY + shake.y,
@@ -956,7 +996,7 @@ export class FrontenisScene {
       );
       this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 24));
 
-      this.fpEuler.set(cameraLook.pitch, cameraLook.yaw, shake.roll, 'YXZ');
+      this.fpEuler.set(cameraLook.pitch, cameraLook.yaw, shake.roll + this.fpRollBlend, 'YXZ');
       this.fpQuat.setFromEuler(this.fpEuler);
       this.camera.quaternion.slerp(this.fpQuat, Math.min(1, dt * 26));
       soundEngine.setListenerPosition(
@@ -966,12 +1006,6 @@ export class FrontenisScene {
       );
 
       this.fpRacket.setVisible(true);
-      const expectedReadySide =
-        state.phase === 'rally' &&
-        state.activeTeam === localPlayer.team &&
-        state.ball.hitFrontis
-          ? getRequiredSwingSide(state.ball.x, localPlayer.x)
-          : 'either';
       this.fpRacket.sync(localPlayer, localEffect, dt, expectedReadySide);
     } else {
       this.fpRacket.setVisible(false);
@@ -1096,7 +1130,7 @@ export class FrontenisScene {
       const mesh = this.playerMeshes.get(p.id);
       if (!mesh) continue;
       mesh.setFirstPersonHidden(false);
-      mesh.sync(p, dt, 'either');
+      mesh.sync(p, dt, 'either', state.ball);
 
       const speed = Math.hypot(p.vx, p.vz);
       if (!p.isJumping && (speed > 4.2 || p.sprinting)) {
@@ -1122,6 +1156,7 @@ export class FrontenisScene {
       'frontis',
       0,
       undefined,
+      state.config.ballType,
     );
 
     const bx = state.ball.x;

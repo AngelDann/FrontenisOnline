@@ -1,3 +1,4 @@
+import type { BallType } from './balls.js';
 import type { CharacterId } from './characters.js';
 import type { RacketId } from './rackets.js';
 
@@ -97,6 +98,7 @@ export interface MatchConfig {
   ruleSet: RuleSet;
   format: MatchFormat;
   botDifficulty: BotDifficulty;
+  ballType?: BallType;
 }
 
 export interface PlayerInput {
@@ -271,6 +273,7 @@ export interface SfxEvent {
   isAirborne?: boolean;
   isDiveSave?: boolean;
   hitterId?: string;
+  ballType?: BallType;
 }
 
 export interface RoomSlot {
@@ -298,6 +301,7 @@ export interface RoomSummary {
   mode: GameMode;
   ruleSet: RuleSet;
   format: MatchFormat;
+  ballType?: BallType;
   humanCount: number;
   maxPlayers: number;
   status: 'lobby' | 'playing' | 'finished';

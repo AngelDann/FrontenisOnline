@@ -53,6 +53,54 @@ export interface CharacterRig {
   ponytail: THREE.Group | null;
 }
 
+export interface CharacterArmStyle {
+  scale: number;
+  skinHex: number;
+  forearmHex: number;
+  cuffHex: number | null;
+  gloveHex: number | null;
+  stripeHex: number | null;
+}
+
+const CHARACTER_ARM_STYLES: Record<CharacterId, CharacterArmStyle> = {
+  pelotari: {
+    scale: 1.0,
+    skinHex: 0xf6c9ae,
+    forearmHex: 0x36393f,
+    cuffHex: 0x272a2f,
+    gloveHex: 0x2b2e34,
+    stripeHex: 0xf27420,
+  },
+  alba: {
+    scale: 0.86,
+    skinHex: 0xf6cbb2,
+    forearmHex: 0xf6cbb2,
+    cuffHex: null,
+    gloveHex: 0x1d1f24,
+    stripeHex: null,
+  },
+  kai: {
+    scale: 0.98,
+    skinHex: 0xf3c7aa,
+    forearmHex: 0x70549d,
+    cuffHex: 0x3ba6a8,
+    gloveHex: null,
+    stripeHex: null,
+  },
+  bruno: {
+    scale: 1.12,
+    skinHex: 0xe8b594,
+    forearmHex: 0x5c6642,
+    cuffHex: 0x3e4234,
+    gloveHex: 0x634838,
+    stripeHex: null,
+  },
+};
+
+export function getCharacterArmStyle(characterId: CharacterId): CharacterArmStyle {
+  return CHARACTER_ARM_STYLES[characterId] ?? CHARACTER_ARM_STYLES.pelotari;
+}
+
 function flatMat(color: number, roughness = 0.78, metalness = 0.04): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, flatShading: true });
 }
@@ -67,7 +115,7 @@ function makeMesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
 type Pt3 = [number, number, number];
 type Ring = Pt3[];
 
-function createLoftedGeometry(rings: Ring[], capBottom = true, capTop = true): THREE.BufferGeometry {
+export function createLoftedGeometry(rings: Ring[], capBottom = true, capTop = true): THREE.BufferGeometry {
   const positions: number[] = [];
   const n = rings[0].length;
   const pushTri = (a: Pt3, b: Pt3, c: Pt3) => {
@@ -107,7 +155,7 @@ function createLoftedGeometry(rings: Ring[], capBottom = true, capTop = true): T
   return geo;
 }
 
-function makeOctRing(
+export function makeOctRing(
   y: number,
   rx: number,
   rzFront: number,
