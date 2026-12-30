@@ -97,12 +97,12 @@ export function MainMenu({
   const LightingIcon = lightingMeta.icon;
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-5 md:p-9 pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 p-3.5 sm:p-5 md:p-9 safe-area-inset overflow-y-auto scroll-thin pointer-events-none">
       {/* Barra superior compacta orientada a iconos */}
-      <div className="flex items-center justify-between gap-4 pointer-events-auto">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-limefront flex items-center justify-center shadow-lg">
-            <svg viewBox="0 0 32 32" className="w-6 h-6" aria-hidden="true">
+      <div className="flex items-center justify-between gap-2 sm:gap-4 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-limefront flex items-center justify-center shadow-lg shrink-0">
+            <svg viewBox="0 0 32 32" className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true">
               <circle cx="16" cy="16" r="11" fill="#0f172a" />
               <path
                 d="M8 10 C15 12, 17 20, 24 22"
@@ -120,7 +120,7 @@ export function MainMenu({
               />
             </svg>
           </div>
-          <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight text-white italic leading-none drop-shadow">
+          <h1 className="font-display text-lg sm:text-2xl md:text-3xl font-bold tracking-tight text-white italic leading-none drop-shadow truncate">
             FRONTENIS <span className="text-limefront">ONLINE</span>
           </h1>
         </div>
@@ -212,11 +212,11 @@ export function MainMenu({
       </div>
 
       {/* Centro-izquierda: Menú de juego limpio (la cancha 3D respira al fondo) */}
-      <div className="w-full max-w-sm my-auto pointer-events-auto space-y-3">
+      <div className="w-full max-w-sm my-auto pointer-events-auto space-y-2.5 sm:space-y-3 shrink-0">
         <button
           type="button"
           onClick={click(onSolo)}
-          className="group w-full p-4 rounded-2xl bg-limefront text-slate-950 text-left shadow-hud hover:brightness-105 hover:-translate-y-0.5 transition flex items-center justify-between gap-3 animate-pulse-lime"
+          className="group w-full p-3.5 sm:p-4 rounded-2xl bg-limefront text-slate-950 text-left shadow-hud hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3 animate-pulse-lime"
         >
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
@@ -242,7 +242,7 @@ export function MainMenu({
         <button
           type="button"
           onClick={click(onMultiplayer)}
-          className="group w-full p-4 rounded-2xl hud-glass-bright text-white text-left shadow-hud hover:-translate-y-0.5 transition flex items-center justify-between gap-3"
+          className="group w-full p-3.5 sm:p-4 rounded-2xl hud-glass-bright text-white text-left shadow-hud hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-xl bg-cyan-400/20 text-cyan-300 flex items-center justify-center shrink-0">

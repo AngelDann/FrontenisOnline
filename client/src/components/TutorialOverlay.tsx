@@ -55,7 +55,7 @@ export function TutorialOverlay({
   }
 
   return (
-    <div className="fixed top-16 left-4 z-30 w-64 max-w-[calc(100vw-2rem)] rounded-2xl hud-glass-bright p-3.5 shadow-hud animate-pop-in">
+    <div className="fixed top-14 sm:top-16 left-2.5 sm:left-4 z-30 w-56 sm:w-64 max-w-[calc(100vw-1.25rem)] rounded-2xl hud-glass-bright p-3 sm:p-3.5 shadow-hud animate-pop-in">
       {/* Encabezado + puntos de progreso */}
       <div className="flex items-center justify-between gap-2 mb-2.5">
         <div className="flex items-center gap-1.5">

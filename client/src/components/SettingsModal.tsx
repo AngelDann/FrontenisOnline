@@ -22,6 +22,7 @@ import {
   Play,
   RotateCcw,
   Shield,
+  Smartphone,
   Sparkles,
   Sun,
   Sunset,
@@ -277,11 +278,11 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-4 safe-area-inset"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[90vh] flex flex-col rounded-2xl hud-glass p-5 shadow-hud animate-pop-in"
+        className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-2xl hud-glass p-4 sm:p-5 shadow-hud animate-pop-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera */}
@@ -328,9 +329,71 @@ export function SettingsModal({
         </div>
 
         {/* Contenido de pestaña */}
-        <div className="overflow-y-auto space-y-4 pr-0.5">
+        <div className="overflow-y-auto scroll-thin space-y-4 pr-0.5">
           {tab === 'controls' && (
             <>
+              {/* Controles táctiles para móvil y tablet */}
+              <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Smartphone className="w-4 h-4 text-limefront" />
+                    Controles táctiles (Móvil)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'on', label: 'Sí' },
+                        { id: 'off', label: 'No' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => update({ touchControlsMode: opt.id })}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                          settings.touchControlsMode === opt.id
+                            ? 'bg-limefront text-slate-950'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {settings.touchControlsMode !== 'off' && (
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10">
+                    <span className="text-[11px] font-semibold text-slate-300">
+                      Tamaño de botones
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'compact', label: 'S' },
+                          { id: 'normal', label: 'M' },
+                          { id: 'large', label: 'L' },
+                        ] as const
+                      ).map((sz) => (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          onClick={() => update({ touchControlsSize: sz.id })}
+                          className={`w-7 h-7 rounded-lg text-[11px] font-extrabold transition ${
+                            settings.touchControlsSize === sz.id
+                              ? 'bg-cyan-400 text-slate-950'
+                              : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Selector de dispositivo (3 tarjetas compactas) */}
               <div className="grid grid-cols-3 gap-2">
                 {(

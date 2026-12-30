@@ -2,6 +2,7 @@ import {
   CHARACTER_IDS,
   FIXED_DT,
   FrontenisMatchEngine,
+  getRequiredSwingSide,
   resolveCharacterId,
   resolveRacketId,
   type EngineParticipant,
@@ -31,6 +32,7 @@ import { RulesModal } from './components/RulesModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SoloSetupModal } from './components/SoloSetupModal';
 import { SoundtrackModal, type MusicPlaybackSnapshot } from './components/SoundtrackModal';
+import { TouchControls } from './components/TouchControls';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { FrontenisScene } from './game/FrontenisScene';
 import { gamepadManager, type GamepadInfo } from './game/GamepadManager';
@@ -50,6 +52,7 @@ import {
 } from './game/ReplaySystem';
 import { getSocket, type TypedSocket } from './lib/network';
 import { getBinding } from './lib/controls';
+import { shouldShowTouchControls, useIsTouchDevice } from './lib/mobile';
 import { soundEngine, type MusicIntensity } from './lib/soundEngine';
 import type { SoundtrackTrack } from './lib/soundtrack';
 import {
@@ -145,6 +148,8 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>('menu');
   const [profile, setProfile] = useState<PlayerProfile>(() => loadTempProfile());
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const isTouchDevice = useIsTouchDevice();
+  const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
 
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSoloModal, setShowSoloModal] = useState(false);
@@ -1443,7 +1448,7 @@ export default function App() {
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950">
       {/* Canvas 3D Three.js a pantalla completa */}
-      <div ref={canvasHostRef} className="absolute inset-0 z-0 cursor-crosshair" />
+      <div ref={canvasHostRef} className="absolute inset-0 z-0 cursor-crosshair touch-none" />
 
       {/* Gradiente sutil en menú para legibilidad */}
       {(screen === 'menu' || screen === 'lobby') && (
@@ -1575,6 +1580,7 @@ export default function App() {
             musicIntensity={musicIntensityUI}
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}
+            touchControlsActive={touchControlsActive}
             onToggleCamera={() => {
               soundEngine.playUiClick();
               setSettings((s) => ({
@@ -1607,9 +1613,48 @@ export default function App() {
               soundEngine.playUiClick();
               setShowPauseModal(true);
             }}
-            onQuickShot={(type, side) => inputRef.current?.triggerShot(type, side)}
           />
         )}
+
+      {touchControlsActive &&
+        (screen === 'playing_local' ||
+          screen === 'playing_tutorial' ||
+          screen === 'playing_online') &&
+        matchState &&
+        !replayUI &&
+        introUI === null &&
+        matchState.phase !== 'match_over' &&
+        !showPauseModal &&
+        !showControlsOverlay &&
+        !showSettingsModal &&
+        !showRulesModal &&
+        !showSoundtrackModal && (() => {
+          const localPlayer = matchState.players.find((p) => p.id === profile.id);
+          const isMyServe =
+            matchState.phase === 'serve_ready' && matchState.serverPlayerId === profile.id;
+          const requiredSide =
+            matchState.phase === 'rally' &&
+            matchState.activeTeam === localTeam &&
+            matchState.ball.hitFrontis &&
+            localPlayer
+              ? getRequiredSwingSide(matchState.ball.x, localPlayer.x)
+              : 'either';
+          return (
+            <TouchControls
+              input={inputRef.current}
+              cameraMode={settings.cameraMode}
+              size={settings.touchControlsSize}
+              hapticsEnabled={settings.gamepadVibration}
+              staminaPct={Math.round(localPlayer?.stamina ?? 100)}
+              requiredSide={requiredSide}
+              isMyServe={isMyServe}
+              isAirborne={Boolean(localPlayer?.isJumping)}
+              effectActive={effectActiveUI}
+              isCharging={serveChargeUI.charging}
+              chargingSide={serveChargeUI.side}
+            />
+          );
+        })()}
 
       {(screen === 'playing_local' || screen === 'playing_online') &&
         matchState &&
@@ -1691,6 +1736,7 @@ export default function App() {
         <ControlsOverlay
           scheme={settings.controlScheme}
           bindings={settings.controlBindings}
+          touchControlsActive={touchControlsActive}
           onClose={() => setShowControlsOverlay(false)}
         />
       )}

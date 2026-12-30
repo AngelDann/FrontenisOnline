@@ -7,14 +7,21 @@ const SETTINGS_KEY = 'frontenis_settings_v1';
 export type GraphicsQuality = 'ultra' | 'high' | 'medium';
 export type LightingPreset = 'morning' | 'golden' | 'night';
 export type CourtTheme = 'clasica' | 'pelotari' | 'alba' | 'kai' | 'bruno';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
+export type TouchControlsSize = 'compact' | 'normal' | 'large';
 export const COURT_THEME_IDS: readonly CourtTheme[] = ['clasica', 'pelotari', 'alba', 'kai', 'bruno'];
 
 /**
- * Estima una calidad inicial apropiada para el hardware del usuario (ej. 4 GB RAM / iGPU).
+ * Estima una calidad inicial apropiada para el hardware del usuario (ej. móvil, 4 GB RAM / iGPU).
  * Solo se usa cuando el usuario aún no ha guardado una preferencia explícita.
  */
 export function detectDefaultGraphicsQuality(): GraphicsQuality {
   try {
+    const isMobile =
+      typeof window !== 'undefined' &&
+      ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+    if (isMobile) return 'medium';
     const nav = navigator as Navigator & { deviceMemory?: number };
     const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
     const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
@@ -43,6 +50,8 @@ export interface GameSettings {
   gamepadVibration: boolean;
   gamepadDeadzone: number;
   showControlsHint: boolean;
+  touchControlsMode: TouchControlsMode;
+  touchControlsSize: TouchControlsSize;
   controlBindings: ControlBindings;
 }
 
@@ -151,6 +160,14 @@ export function loadSettings(): GameSettings {
             ? Math.min(0.4, Math.max(0.05, parsed.gamepadDeadzone))
             : 0.16,
         showControlsHint: parsed.showControlsHint !== false,
+        touchControlsMode:
+          parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off'
+            ? parsed.touchControlsMode
+            : 'auto',
+        touchControlsSize:
+          parsed.touchControlsSize === 'compact' || parsed.touchControlsSize === 'large'
+            ? parsed.touchControlsSize
+            : 'normal',
         controlBindings: sanitizeControlBindings(parsed.controlBindings),
       };
     }
@@ -174,6 +191,8 @@ export function loadSettings(): GameSettings {
     gamepadVibration: true,
     gamepadDeadzone: 0.16,
     showControlsHint: true,
+    touchControlsMode: 'auto',
+    touchControlsSize: 'normal',
     controlBindings: cloneDefaultBindings(),
   };
 }

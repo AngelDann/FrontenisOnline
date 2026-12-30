@@ -99,9 +99,24 @@ export class InputController {
   private chargeHoldSeconds = 0;
   private chargeSide: SwingSide = 'forehand';
   private chargeType: ShotType = 'rasante';
-  private chargeSource: 'mouse' | 'key' | 'pad' | null = null;
+  private chargeSource: 'mouse' | 'key' | 'pad' | 'touch' | null = null;
   private chargeKeyCode: string | null = null;
   private chargeMouseButton: number | null = null;
+
+  // Estado de controles táctiles (móvil / tablet)
+  private touchActive = false;
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private touchSprintHeld = false;
+  private touchEffectHeld = false;
+  private touchLookBackHeld = false;
+  private touchAimActive = false;
+  private touchNdcX = 0;
+  private touchNdcY = 0;
+  private touchAimX = 0;
+  private touchAimY = 0;
+  private touchAimWall: AimWall = 'frontis';
+  private touchAimWallZ = 0;
 
   // Cámara libre 360° (funciona tanto en 1P como orbitando en 3P)
   private camYaw = 0;
@@ -131,6 +146,7 @@ export class InputController {
     this.middleDragging = false;
     this.pendingJump = false;
     this.pendingDive = false;
+    this.clearTouchState();
     this.cancelCharge();
   };
 
@@ -311,6 +327,7 @@ export class InputController {
       this.pendingJump = false;
       this.pendingDive = false;
       this.middleDragging = false;
+      this.clearTouchState();
       this.cancelCharge();
       if (this.element && document.pointerLockElement === this.element) {
         try {
@@ -365,9 +382,131 @@ export class InputController {
     };
   }
 
+  public setTouchMove(x: number, z: number): void {
+    this.touchActive = true;
+    this.touchMoveX = clamp(x, -1, 1);
+    this.touchMoveZ = clamp(z, -1, 1);
+  }
+
+  public setTouchSprint(held: boolean): void {
+    this.touchActive = true;
+    this.touchSprintHeld = held;
+  }
+
+  public setTouchEffect(held: boolean): void {
+    this.touchActive = true;
+    this.touchEffectHeld = held;
+  }
+
+  public setTouchLookBack(held: boolean): void {
+    this.touchActive = true;
+    this.touchLookBackHeld = held;
+  }
+
+  public triggerTouchJump(): void {
+    if (!this.enabled) return;
+    this.touchActive = true;
+    if (this.charging) this.cancelCharge();
+    this.pendingJump = true;
+  }
+
+  public triggerTouchDive(): void {
+    if (!this.enabled) return;
+    this.touchActive = true;
+    if (this.charging) this.cancelCharge();
+    this.pendingDive = true;
+  }
+
+  public startTouchShot(type: ShotType, side: SwingSide): void {
+    if (!this.enabled) return;
+    this.touchActive = true;
+    if (this.localPlayerAirborne) {
+      this.pendingShot = { type: 'rasante', side, shotPower: 1.0 };
+      return;
+    }
+    if (this.canChargeServe) {
+      if (!this.charging) {
+        this.startCharge('serve', 'touch', type, side);
+      }
+    } else if (this.canChargeRally) {
+      if (!this.charging) {
+        this.startCharge('rally', 'touch', type, side);
+      } else if (this.chargeSource === 'touch') {
+        this.chargeSide = side;
+        this.chargeType = type;
+      }
+    } else {
+      this.pendingShot = { type, side, shotPower: 0.62 };
+    }
+  }
+
+  public releaseTouchShot(side?: SwingSide): void {
+    if (this.charging && this.chargeSource === 'touch') {
+      if (!side || this.chargeSide === side) {
+        this.releaseCharge();
+      }
+    }
+  }
+
+  public cancelTouchShot(): void {
+    if (this.charging && this.chargeSource === 'touch') {
+      this.cancelCharge();
+    }
+  }
+
+  public setTouchAimScreen(clientX: number, clientY: number): void {
+    if (!this.enabled || !this.element) return;
+    this.touchActive = true;
+    const rect = this.element.getBoundingClientRect();
+    this.touchNdcX = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
+    this.touchNdcY = clamp(1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2, -1, 1);
+    this.touchAimActive = true;
+
+    const projected = this.aimResolvers.screenToAim?.(
+      this.touchNdcX,
+      this.touchNdcY,
+      this.localPlayerZ,
+      !this.canChargeServe,
+    );
+    if (projected) {
+      this.touchAimX = projected.aimX;
+      this.touchAimY = projected.aimY;
+      this.touchAimWall = projected.aimWall;
+      this.touchAimWallZ = projected.aimWallZ;
+    } else {
+      this.touchAimX = clamp(this.touchNdcX, -1, 1);
+      this.touchAimY = clamp(this.touchNdcY, -1, 1);
+      this.touchAimWall = 'frontis';
+      this.touchAimWallZ = 0;
+    }
+  }
+
+  public addTouchCameraDelta(dx: number, dy: number): void {
+    if (!this.enabled) return;
+    this.touchActive = true;
+    const rotSpeed = 0.0052 * this.sensitivity;
+    this.camYaw = wrapAngle(this.camYaw - dx * rotSpeed);
+    this.camPitch = clamp(
+      this.camPitch - dy * rotSpeed,
+      this.cameraMode === 'first-person' ? -1.15 : -0.65,
+      this.cameraMode === 'first-person' ? 1.15 : 0.65,
+    );
+  }
+
+  public clearTouchState(): void {
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.touchSprintHeld = false;
+    this.touchEffectHeld = false;
+    this.touchLookBackHeld = false;
+    if (this.chargeSource === 'touch') {
+      this.cancelCharge();
+    }
+  }
+
   private startCharge(
     mode: 'serve' | 'rally',
-    source: 'mouse' | 'key' | 'pad',
+    source: 'mouse' | 'key' | 'pad' | 'touch',
     type: ShotType,
     side: SwingSide,
     keyCode?: string,
@@ -669,7 +808,8 @@ export class InputController {
     }
 
     // Cámara libre 360° activa tanto en 1P como en 3P
-    const lookBackActive = this.isActionHeld('lookBack') || pad.lookBackHeld;
+    const lookBackActive =
+      this.isActionHeld('lookBack') || pad.lookBackHeld || this.touchLookBackHeld;
     const targetBlend = lookBackActive ? 1 : 0;
     this.lookBackBlend += (targetBlend - this.lookBackBlend) * Math.min(1, dt * 12);
 
@@ -699,13 +839,30 @@ export class InputController {
 
     // Re-proyectar puntero 3D sobre frontis y pared izquierda en cada frame
     const allowLeftWall = !this.canChargeServe;
-    if (this.pointerLocked) {
+    if (this.pointerLocked || (this.touchActive && this.cameraMode === 'first-person')) {
       const centerAim = this.aimResolvers.centerToAim?.(this.localPlayerZ, allowLeftWall);
       if (centerAim) {
         this.mouseAimX = centerAim.aimX;
         this.mouseAimY = centerAim.aimY;
         this.mouseAimWall = centerAim.aimWall;
         this.mouseAimWallZ = centerAim.aimWallZ;
+        this.touchAimX = centerAim.aimX;
+        this.touchAimY = centerAim.aimY;
+        this.touchAimWall = centerAim.aimWall;
+        this.touchAimWallZ = centerAim.aimWallZ;
+      }
+    } else if (this.touchAimActive) {
+      const projected = this.aimResolvers.screenToAim?.(
+        this.touchNdcX,
+        this.touchNdcY,
+        this.localPlayerZ,
+        allowLeftWall,
+      );
+      if (projected) {
+        this.touchAimX = projected.aimX;
+        this.touchAimY = projected.aimY;
+        this.touchAimWall = projected.aimWall;
+        this.touchAimWallZ = projected.aimWallZ;
       }
     } else if (this.scheme === 'mouse-keyboard' && this.hasMousePos) {
       const projected = this.aimResolvers.screenToAim?.(
@@ -800,18 +957,22 @@ export class InputController {
       this.cancelCharge();
     }
 
+    const useTouchMove = Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.01;
     const usePadMove =
-      this.scheme === 'gamepad' ||
-      (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01));
+      !useTouchMove &&
+      (this.scheme === 'gamepad' ||
+        (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01)));
     const usePadAim =
       this.scheme === 'gamepad' || (pad.connected && pad.hasRightStickAim);
 
-    let moveX =
-      usePadMove && (Math.abs(pad.moveX) > 0.01 || this.scheme === 'gamepad')
+    let moveX = useTouchMove
+      ? this.touchMoveX
+      : usePadMove && (Math.abs(pad.moveX) > 0.01 || this.scheme === 'gamepad')
         ? pad.moveX
         : keyMoveX;
-    let moveZ =
-      usePadMove && (Math.abs(pad.moveZ) > 0.01 || this.scheme === 'gamepad')
+    let moveZ = useTouchMove
+      ? this.touchMoveZ
+      : usePadMove && (Math.abs(pad.moveZ) > 0.01 || this.scheme === 'gamepad')
         ? pad.moveZ
         : keyMoveZ;
 
@@ -836,6 +997,16 @@ export class InputController {
       aimY = this.mouseAimY;
       aimWall = this.mouseAimWall;
       aimWallZ = this.mouseAimWallZ;
+    } else if (this.touchActive && this.cameraMode === 'first-person') {
+      aimX = this.touchAimX;
+      aimY = this.touchAimY;
+      aimWall = this.touchAimWall;
+      aimWallZ = this.touchAimWallZ;
+    } else if (this.touchAimActive) {
+      aimX = this.touchAimX;
+      aimY = this.touchAimY;
+      aimWall = this.touchAimWall;
+      aimWallZ = this.touchAimWallZ;
     } else if (usePadAim && this.cameraMode !== 'first-person') {
       aimX = pad.aimX;
       aimY = pad.aimY;
@@ -848,6 +1019,9 @@ export class InputController {
           Math.max(1.6, this.localPlayerZ - 1.2),
         );
       }
+    } else if (this.touchActive) {
+      aimX = clamp(moveX * 0.85, -1, 1);
+      aimY = clamp(-moveZ * 0.45, -0.6, 0.7);
     } else if (this.scheme === 'mouse-keyboard') {
       aimX = this.mouseAimX;
       aimY = this.mouseAimY;
@@ -858,8 +1032,8 @@ export class InputController {
       aimY = clamp(-moveZ * 0.55, -0.7, 0.8);
     }
 
-    const sprintHeld = keySprintHeld || pad.sprintHeld;
-    const effectHeld = keyEffectHeld || pad.effectHeld;
+    const sprintHeld = keySprintHeld || pad.sprintHeld || this.touchSprintHeld;
+    const effectHeld = keyEffectHeld || pad.effectHeld || this.touchEffectHeld;
 
     let shotRequest: ShotType | null = null;
     let swingSide: SwingSide | undefined = this.charging ? this.chargeSide : undefined;

@@ -104,6 +104,7 @@ export function LoadoutScreen({
   const [hoveredRacket, setHoveredRacket] = useState<RacketId | null>(null);
   const [hoveredCourt, setHoveredCourt] = useState<CourtTheme | null>(null);
   const [userYaw, setUserYaw] = useState(0);
+  const [mobileShowStats, setMobileShowStats] = useState(false);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   const previewCharId = hoveredChar ?? characterId;
@@ -181,22 +182,22 @@ export function LoadoutScreen({
   const ShownCourtIcon = COURT_ICONS[shownCourt.id];
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-6 pointer-events-none select-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 md:p-6 safe-area-inset pointer-events-none select-none">
       {/* BARRA SUPERIOR */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pointer-events-auto">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onBack();
             }}
-            className="h-10 px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center gap-2 transition"
+            className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 sm:gap-2 transition"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Menú</span>
+            <span className="hidden xs:inline sm:inline">Menú</span>
           </button>
-          <h1 className="hidden sm:block font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
+          <h1 className="hidden md:block font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
             EQUIPAMIENTO
           </h1>
         </div>
@@ -272,9 +273,49 @@ export function LoadoutScreen({
       </div>
 
       {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
-      <div className="flex-1 min-h-0 my-3 grid grid-cols-1 lg:grid-cols-[310px_1fr_310px] gap-4 items-stretch">
+      <div className="flex-1 min-h-0 my-2 sm:my-3 flex flex-col lg:grid lg:grid-cols-[310px_1fr_310px] gap-2.5 sm:gap-4 items-stretch">
+        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba y arrastrable para rotar) */}
+        <div
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
+          onPointerCancel={handleStagePointerUp}
+          className={`order-1 lg:order-2 flex-1 min-h-[120px] lg:min-h-0 flex flex-col items-center justify-end pb-1.5 lg:pb-2 pointer-events-auto touch-none ${
+            tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {tab !== 'court' && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/60 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-300 backdrop-blur-md">
+                <Rotate3d className="w-3.5 h-3.5 text-limefront" />
+                <span>Arrastra 360°</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                soundEngine.playUiClick();
+                setMobileShowStats((v) => !v);
+              }}
+              className={`lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-extrabold uppercase tracking-wider backdrop-blur-md transition ${
+                mobileShowStats
+                  ? 'bg-limefront text-slate-950 border-white'
+                  : 'bg-slate-950/70 text-white border-white/20'
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5" />
+              <span>{mobileShowStats ? 'Lista' : 'Stats'}</span>
+            </button>
+          </div>
+        </div>
+
         {/* PANEL IZQUIERDO: Catálogo de elementos disponibles */}
-        <div className="pointer-events-auto flex flex-col min-h-0 rounded-2xl hud-glass p-3.5 shadow-hud overflow-hidden">
+        <div
+          className={`order-2 lg:order-1 pointer-events-auto flex flex-col min-h-0 max-h-[42dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-3.5 shadow-hud overflow-hidden ${
+            mobileShowStats ? 'hidden lg:flex' : 'flex'
+          }`}
+        >
           <div className="flex items-center justify-between mb-2.5 px-0.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {tab === 'character'
@@ -500,26 +541,12 @@ export function LoadoutScreen({
           </div>
         </div>
 
-        {/* ESCENARIO CENTRAL 3D INTERACTIVO (transparente, arrastra para rotar) */}
+        {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
         <div
-          onPointerDown={handleStagePointerDown}
-          onPointerMove={handleStagePointerMove}
-          onPointerUp={handleStagePointerUp}
-          onPointerCancel={handleStagePointerUp}
-          className={`hidden lg:flex flex-col items-center justify-end pb-2 pointer-events-auto ${
-            tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+          className={`order-3 pointer-events-auto flex flex-col justify-between min-h-0 max-h-[45dvh] lg:max-h-none rounded-2xl hud-glass p-3.5 sm:p-4 shadow-hud overflow-y-auto scroll-thin ${
+            mobileShowStats ? 'flex' : 'hidden lg:flex'
           }`}
         >
-          {tab !== 'court' && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/60 border border-white/15 text-[11px] font-semibold text-slate-300 backdrop-blur-md">
-              <Rotate3d className="w-3.5 h-3.5 text-limefront" />
-              <span>Arrastra para rotar 360°</span>
-            </div>
-          )}
-        </div>
-
-        {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
-        <div className="pointer-events-auto flex flex-col justify-between min-h-0 rounded-2xl hud-glass p-4 shadow-hud overflow-y-auto">
           {tab === 'court' ? (
             <div className="space-y-4">
               {/* Banner de cancha */}

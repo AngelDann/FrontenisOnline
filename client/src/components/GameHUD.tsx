@@ -67,6 +67,7 @@ interface GameHUDProps {
   musicIntensity: MusicIntensity;
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
+  touchControlsActive?: boolean;
   onToggleCamera: () => void;
   onTogglePointerLock: () => void;
   onPrevTrack: () => void;
@@ -74,7 +75,6 @@ interface GameHUDProps {
   onOpenSoundtrack: () => void;
   onOpenControls: () => void;
   onOpenPause: () => void;
-  onQuickShot?: (type: 'rasante' | 'alta', side?: SwingSide) => void;
 }
 
 function shortHeadingFromYaw(yaw: number): string {
@@ -109,6 +109,7 @@ export function GameHUD({
   musicIntensity,
   serveChargeState,
   fpLook,
+  touchControlsActive = false,
   onToggleCamera,
   onTogglePointerLock,
   onPrevTrack,
@@ -116,7 +117,6 @@ export function GameHUD({
   onOpenSoundtrack,
   onOpenControls,
   onOpenPause,
-  onQuickShot,
 }: GameHUDProps) {
   // Toast fugaz de música (solo 3.8 s al cambiar de pista o subir a clutch)
   const [showTrackToast, setShowTrackToast] = useState(false);
@@ -257,7 +257,7 @@ export function GameHUD({
   const showSpeedChip = state.phase === 'rally' && state.lastShotSpeedKmh > 0;
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3.5 md:p-5">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-3.5 md:p-5 safe-area-inset">
       {/* Meta UI: Sprint motion blur + líneas de velocidad */}
       <div
         className="fixed inset-0 pointer-events-none sprint-motion-blur transition-opacity duration-150"
@@ -388,7 +388,7 @@ export function GameHUD({
 
         {/* Centro: Scorebug compacto estilo TV Broadcast */}
         <div className="flex flex-col items-center">
-          <div className="flex items-center gap-2.5 md:gap-4 px-3 md:px-4 py-1.5 rounded-full hud-glass shadow-hud">
+          <div className="flex items-center gap-2 sm:gap-3 md:gap-4 px-2.5 sm:px-3.5 md:px-4 py-1 sm:py-1.5 rounded-full hud-glass shadow-hud">
             {/* Equipo A */}
             <div className="flex items-center gap-2">
               <AvatarBadge
@@ -412,7 +412,7 @@ export function GameHUD({
 
             {/* Marcador + Sets */}
             <div className="flex flex-col items-center">
-              <div className="flex items-center gap-2 font-display text-2xl md:text-3xl font-extrabold leading-none text-white tabular-nums">
+              <div className="flex items-center gap-1.5 sm:gap-2 font-display text-xl sm:text-2xl md:text-3xl font-extrabold leading-none text-white tabular-nums">
                 <span className={localTeam === 'A' ? 'text-limefront' : 'text-white'}>
                   {state.scores.A}
                 </span>
@@ -609,7 +609,11 @@ export function GameHUD({
       )}
 
       {/* FILA INFERIOR: Señales contextuales mínimas (cero muros de texto) */}
-      <div className="relative flex flex-col items-center gap-2">
+      <div
+        className={`relative flex flex-col items-center gap-1.5 sm:gap-2 transition-all ${
+          touchControlsActive ? 'pb-24 sm:pb-20' : ''
+        }`}
+      >
         {/* Aviso 1P pelota atrás: solo icono + tecla */}
         {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
@@ -883,38 +887,8 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Botones táctiles únicamente en pantallas táctiles (pointer: coarse) */}
-        {onQuickShot && (
-          <div className="hidden [@media(pointer:coarse)]:flex items-center gap-2 pointer-events-auto pt-1">
-            <button
-              type="button"
-              onClick={() => onQuickShot('rasante', 'backhand')}
-              className="w-11 h-11 rounded-full bg-cyan-400/90 text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
-              aria-label="Revés"
-            >
-              <ChevronLeft className="w-6 h-6 stroke-[3]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickShot('alta', 'forehand')}
-              className="w-11 h-11 rounded-full bg-white/90 text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
-              aria-label="Globo"
-            >
-              <Sparkles className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onQuickShot('rasante', 'forehand')}
-              className="w-11 h-11 rounded-full bg-limefront text-slate-950 flex items-center justify-center shadow-hud active:scale-95 transition"
-              aria-label="Derecha"
-            >
-              <ChevronRight className="w-6 h-6 stroke-[3]" />
-            </button>
-          </div>
-        )}
-
-        {/* Indicador de raqueta equipada y stats en partida */}
-        {localPlayer && (
+        {/* Indicador de raqueta equipada y stats en partida (oculto cuando hay pad táctil) */}
+        {localPlayer && !touchControlsActive && (
           <div className="hidden sm:flex items-center gap-2 fixed bottom-4 left-5 px-2.5 py-1.5 rounded-xl hud-glass border border-white/15 pointer-events-none">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
