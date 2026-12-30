@@ -9,3 +9,11 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3001
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://frontenis-online:3001
+    depends_on:
+      frontenis-online:
+        condition: service_healthy
