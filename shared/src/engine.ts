@@ -676,11 +676,11 @@ export class FrontenisMatchEngine {
       }
       if (state.phaseTimer <= 0) {
         if (state.phase === 'point_over' && this.replayEnabled) {
-          const preImpactSec = Math.min(this.rallyElapsed, 4.25);
+          const preImpactSec = Math.min(this.rallyElapsed, 4.65);
           const rawClipSec = clamp(preImpactSec + this.pointFollowThrough, 2.0, 5.5);
-          // La cámara lenta (0.5×) arranca justo en el detonante del fallo / salida de la pelota
-          const slowClipSec = Math.min(rawClipSec, this.pointFollowThrough + 0.25);
-          const playbackSec = clamp(rawClipSec + slowClipSec + 0.85, 4.0, 8.0);
+          // La cámara lenta (0.5×) arranca 0.9 s antes del detonante del fallo / salida de la pelota
+          const slowClipSec = Math.min(rawClipSec, this.pointFollowThrough + 0.9);
+          const playbackSec = clamp(rawClipSec + slowClipSec + 0.85, 4.0, 8.5);
           state.phase = 'replay';
           state.replayDuration = playbackSec;
           state.phaseTimer = playbackSec;
@@ -1264,7 +1264,7 @@ export class FrontenisMatchEngine {
         if (pasaRes.isDoublePasa && pasaRes.winner) {
           state.lastPointScorerId = null;
           this.pointFollowThrough = 0;
-          state.phaseTimer = this.replayEnabled ? 1.25 : POINT_BANNER_SECONDS;
+          state.phaseTimer = this.replayEnabled ? 0.85 : POINT_BANNER_SECONDS;
           state.statusBanner = 'Doble pasa';
           this.callbacks.onSfx?.({ kind: 'chapa' });
           this.callbacks.onPoint?.(pasaRes.winner, 'doble_pasa', { ...state.scores });
@@ -1323,7 +1323,7 @@ export class FrontenisMatchEngine {
         state.lastPointScorerId = scorerId;
         this.pointFollowThrough = 0;
         if (!outcome.matchEnded) {
-          state.phaseTimer = this.replayEnabled ? 1.25 : POINT_BANNER_SECONDS;
+          state.phaseTimer = this.replayEnabled ? 0.85 : POINT_BANNER_SECONDS;
         }
         this.callbacks.onPoint?.(winner, res.fault, { ...state.scores });
         if (outcome.matchEnded) {

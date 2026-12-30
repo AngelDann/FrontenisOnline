@@ -335,8 +335,8 @@ export function resolveReplaySpeed(
   speedSetting: ReplaySpeed,
 ): number {
   if (speedSetting !== 'auto') return speedSetting;
-  // Cámara lenta justo en el detonante del fallo / salida de la pelota (impactTime)
-  const slowStart = Math.max(0, clip.impactTime - 0.25);
+  // Cámara lenta 0.9 s antes del detonante para ver venir el fallo / salida de la pelota
+  const slowStart = Math.max(0, clip.impactTime - 0.9);
   if (time >= slowStart && time <= clip.duration) {
     return 0.5;
   }
