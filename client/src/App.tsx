@@ -103,6 +103,9 @@ export default function App() {
   const [matchState, setMatchState] = useState<MatchState | null>(null);
   const [effectActiveUI, setEffectActiveUI] = useState(false);
   const [localAimXUI, setLocalAimXUI] = useState(0);
+  const [currentTrackName, setCurrentTrackName] = useState(() =>
+    soundEngine.getCurrentMatchSongName(),
+  );
   const [serveChargeUI, setServeChargeUI] = useState<ServeChargeState>({
     charging: false,
     power: 0.15,
@@ -155,10 +158,17 @@ export default function App() {
 
   const localTeamRef = useRef<Team>('A');
   const vibrationRef = useRef(settings.gamepadVibration);
+  const prevPhaseRef = useRef<string>('serve_ready');
   const profileRef = useRef(profile);
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  useEffect(() => {
+    return soundEngine.subscribeMatchSong((name) => {
+      setCurrentTrackName(name);
+    });
+  }, []);
 
   useEffect(() => {
     return gamepadManager.subscribe((info) => {
@@ -252,6 +262,8 @@ export default function App() {
     };
     const onMatchStarted = (state: MatchState) => {
       onlineStateRef.current = state;
+      prevPhaseRef.current = state.phase;
+      soundEngine.randomizeMatchSong(false);
       setMatchState(state);
       setScreen('playing_online');
       soundEngine.unlock();
@@ -268,6 +280,8 @@ export default function App() {
         gamepadManager.rumble(0.55, 80, vibrationRef.current);
       } else if (kind === 'hit_weak') {
         gamepadManager.rumble(0.18, 40, vibrationRef.current);
+      } else if (kind === 'swing_miss') {
+        gamepadManager.rumble(0.28, 70, vibrationRef.current);
       } else if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
         gamepadManager.rumble(kind === 'hit_effect' ? 0.48 : 0.34, 65, vibrationRef.current);
       } else if (kind === 'chapa') {
@@ -399,6 +413,11 @@ export default function App() {
         }
 
         const snap = engine.state;
+        // Cambiar a una canción aleatoria entre puntos
+        if (prevPhaseRef.current === 'point_over' && snap.phase === 'serve_ready') {
+          soundEngine.randomizeMatchSong(true);
+        }
+        prevPhaseRef.current = snap.phase;
 
         // Lógica de progreso del tutorial interactivo
         if (curScreen === 'playing_tutorial' && !tutCtxRef.current.completed) {
@@ -485,6 +504,10 @@ export default function App() {
 
         const state = onlineStateRef.current;
         if (state) {
+          if (prevPhaseRef.current === 'point_over' && state.phase === 'serve_ready') {
+            soundEngine.randomizeMatchSong(true);
+          }
+          prevPhaseRef.current = state.phase;
           scene.syncAndRender(state, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt, fpLook);
           uiThrottle += dt;
           if (uiThrottle >= 0.04) {
@@ -534,7 +557,15 @@ export default function App() {
         onSfx: (ev) => {
           soundEngine.play(ev);
           const kind = typeof ev === 'string' ? ev : ev.kind;
-          if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
+          if (kind === 'hit_smash') {
+            gamepadManager.rumble(0.85, 130, vibrationRef.current);
+          } else if (kind === 'hit_perfect') {
+            gamepadManager.rumble(0.55, 80, vibrationRef.current);
+          } else if (kind === 'hit_weak') {
+            gamepadManager.rumble(0.18, 40, vibrationRef.current);
+          } else if (kind === 'swing_miss') {
+            gamepadManager.rumble(0.28, 70, vibrationRef.current);
+          } else if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
             gamepadManager.rumble(kind === 'hit_effect' ? 0.48 : 0.34, 65, vibrationRef.current);
           } else if (kind === 'chapa') {
             gamepadManager.rumble(0.75, 160, vibrationRef.current);
@@ -547,6 +578,8 @@ export default function App() {
         onMatchOver: () => soundEngine.play('match_over'),
       });
       localEngineRef.current = engine;
+      prevPhaseRef.current = engine.state.phase;
+      soundEngine.randomizeMatchSong(false);
       setMatchState(engine.getSnapshot());
       setShowSoloModal(false);
 
@@ -731,6 +764,7 @@ export default function App() {
             pingMs={pingMs}
             effectActive={effectActiveUI}
             localAimX={localAimXUI}
+            currentTrackName={currentTrackName}
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}
             onToggleCamera={() => {

@@ -1,6 +1,7 @@
 import {
   POINT_REASON_LABELS,
   SHOT_QUALITY_META,
+  getRequiredSwingSide,
   type CameraMode,
   type ControlScheme,
   type MatchState,
@@ -24,6 +25,7 @@ interface GameHUDProps {
   pingMs: number | null;
   effectActive: boolean;
   localAimX: number;
+  currentTrackName: string;
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
   onToggleCamera: () => void;
@@ -58,6 +60,7 @@ export function GameHUD({
   pingMs,
   effectActive,
   localAimX,
+  currentTrackName,
   serveChargeState,
   fpLook,
   onToggleCamera,
@@ -91,6 +94,15 @@ export function GameHUD({
     state.phase === 'rally' &&
     localPlayer !== undefined &&
     state.ball.z > localPlayer.z + 0.8;
+
+  const showSideCue =
+    state.phase === 'rally' &&
+    state.activeTeam === localTeam &&
+    state.ball.hitFrontis &&
+    localPlayer !== undefined;
+  const requiredSide = showSideCue
+    ? getRequiredSwingSide(state.ball.x, localPlayer.x)
+    : 'either';
 
   const modeLabel = state.config.mode === '2v2' ? '2 VS 2' : '1 VS 1';
   const netLabel = isOnline
@@ -150,6 +162,13 @@ export function GameHUD({
               {state.rallyCount} {state.rallyCount === 1 ? 'golpe' : 'golpes'}
             </span>
           </div>
+
+          {musicEnabled && !muted && (
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-semibold text-slate-200 w-fit whitespace-nowrap">
+              <Music className="w-3 h-3 text-limefront" />
+              <span>{currentTrackName}</span>
+            </div>
+          )}
 
           {cameraMode === 'first-person' && (
             <div className="flex items-center gap-2 pointer-events-auto">
@@ -315,8 +334,45 @@ export function GameHUD({
         </div>
       )}
 
-      {/* FILA INFERIOR: Barra de potencia de saque, calidad de golpe, turno y controles */}
+      {/* FILA INFERIOR: Barra de potencia de saque, indicador de lado, calidad de golpe y controles */}
       <div className="flex flex-col items-center gap-2">
+        {/* Aviso de golpe fallado por lado incorrecto */}
+        {localPlayer && localPlayer.wrongSideTimer > 0 && localPlayer.expectedSide && (
+          <div className="px-4 py-1.5 rounded-full bg-rose-600/85 border border-rose-300/80 backdrop-blur-md text-xs font-extrabold text-white shadow-lg animate-pop-in">
+            {localPlayer.expectedSide === 'forehand'
+              ? '¡LADO INCORRECTO! Pelota a tu DERECHA → Clic Der / RT'
+              : '¡LADO INCORRECTO! Pelota a tu IZQUIERDA ← Clic Izq / LT'}
+          </div>
+        )}
+
+        {/* Indicador principal Derecha / Revés según dónde esté la pelota */}
+        {showSideCue && (
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold tracking-wide border transition-all ${
+                requiredSide === 'backhand'
+                  ? 'bg-cyan-400/90 text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(34,211,238,0.65)]'
+                  : requiredSide === 'either'
+                    ? 'hud-glass text-cyan-200 border-cyan-400/45'
+                    : 'bg-slate-950/55 text-slate-400 border-white/10 opacity-60'
+              }`}
+            >
+              ← REVÉS ({controlScheme === 'gamepad' ? 'LT / X' : controlScheme === 'keyboard-only' ? 'J / 1' : 'Clic Izq'})
+            </div>
+            <div
+              className={`px-3.5 py-1.5 rounded-full text-[11px] font-extrabold tracking-wide border transition-all ${
+                requiredSide === 'forehand'
+                  ? 'bg-limefront text-slate-950 border-white scale-105 shadow-[0_0_18px_rgba(217,255,63,0.65)]'
+                  : requiredSide === 'either'
+                    ? 'hud-glass text-limefront border-limefront/45'
+                    : 'bg-slate-950/55 text-slate-400 border-white/10 opacity-60'
+              }`}
+            >
+              DERECHA ({controlScheme === 'gamepad' ? 'RT / A' : controlScheme === 'keyboard-only' ? 'K / 2' : 'Clic Der'}) →
+            </div>
+          </div>
+        )}
+
         {/* Aviso compacto en primera persona cuando la pelota pasa atrás */}
         {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-4 py-1.5 rounded-full bg-amber-500/25 border border-amber-300/60 backdrop-blur-md text-xs font-bold text-amber-100 shadow-md animate-pulse">
@@ -415,8 +471,8 @@ export function GameHUD({
 
             <div className="text-center text-[10px] text-slate-300 mt-1">
               {controlScheme === 'gamepad'
-                ? 'Mantén RT (Derecha) / LT (Revés) y suelta para sacar'
-                : 'Mantén Clic Izq (Derecha) / Clic Der (Revés) y suelta para sacar'}
+                ? 'Mantén LT (Revés) / RT (Derecha) y suelta para sacar'
+                : 'Mantén Clic Izq (Revés) / Clic Der (Derecha) y suelta para sacar'}
             </div>
           </div>
         )}
@@ -455,27 +511,27 @@ export function GameHUD({
                 ? 'Q/E Girar 360° · R Ver atrás · C Centrar · F Libre 360° · '
                 : ''}
               {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · Stick Der Mira · RT/A Derecha · LT/X Revés · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
+                ? 'Stick Izq Mover · Stick Der Mira · LT/X Revés (izq) · RT/A Derecha (der) · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
                 : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Mouse Mira · Clic Izq Derecha · Clic Der Revés · Apuntar arriba Globo · Shift/Espacio Efecto+ · V 1P/3P'
-                  : 'WASD Mover · J/1 Derecha · K/2 Revés · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
+                  ? 'WASD Mover · Mouse Mira · Clic Izq Revés (izq) · Clic Der Derecha (der) · Apuntar arriba Globo · Shift/Espacio Efecto+ · V 1P/3P'
+                  : 'WASD Mover · J/1 Revés (izq) · K/2 Derecha (der) · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
             </div>
 
             {onQuickShot && (
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onQuickShot('rasante', 'forehand')}
-                  className="px-3 py-1 rounded-full bg-limefront text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
-                >
-                  Derecha
-                </button>
-                <button
-                  type="button"
                   onClick={() => onQuickShot('rasante', 'backhand')}
                   className="px-3 py-1 rounded-full bg-cyan-300 text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
                 >
                   Revés
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQuickShot('rasante', 'forehand')}
+                  className="px-3 py-1 rounded-full bg-limefront text-slate-950 text-[11px] font-extrabold hover:brightness-110 transition"
+                >
+                  Derecha
                 </button>
                 <button
                   type="button"

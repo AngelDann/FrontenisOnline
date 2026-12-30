@@ -8,6 +8,7 @@ import {
   PLAYER_EYE_HEIGHT,
   clamp,
   frontisPointToAim,
+  getRequiredSwingSide,
   type CameraMode,
   type MatchState,
 } from '@frontenis/shared';
@@ -217,7 +218,13 @@ export class FrontenisScene {
         this.playerMeshes.set(p.id, mesh);
       }
       mesh.setFirstPersonHidden(isFP && isLocal);
-      mesh.sync(p, dt);
+      const playerReadySide =
+        state.phase === 'rally' &&
+        state.activeTeam === p.team &&
+        state.ball.hitFrontis
+          ? getRequiredSwingSide(state.ball.x, p.x)
+          : 'either';
+      mesh.sync(p, dt, playerReadySide);
     }
 
     // Resaltar zona válida de saque (Cuadro 3 -> Cuadro 5) durante serve_ready
@@ -283,7 +290,13 @@ export class FrontenisScene {
       this.camera.quaternion.slerp(this.fpQuat, Math.min(1, dt * 26));
 
       this.fpRacket.setVisible(true);
-      this.fpRacket.sync(localPlayer, localEffect, dt);
+      const expectedReadySide =
+        state.phase === 'rally' &&
+        state.activeTeam === localPlayer.team &&
+        state.ball.hitFrontis
+          ? getRequiredSwingSide(state.ball.x, localPlayer.x)
+          : 'either';
+      this.fpRacket.sync(localPlayer, localEffect, dt, expectedReadySide);
     } else {
       // Tercera persona equilibrada para jugador de 1.65 m frente a frontis de 10 m
       this.fpRacket.setVisible(false);

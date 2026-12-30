@@ -1,4 +1,4 @@
-import { KIT_COLORS, RACKET_LENGTH, type PlayerState } from '@frontenis/shared';
+import { KIT_COLORS, RACKET_LENGTH, clamp, type PlayerState, type SwingSide } from '@frontenis/shared';
 import * as THREE from 'three';
 
 function makeNameBadge(text: string, ringColor: string): THREE.Sprite {
@@ -46,9 +46,14 @@ export class PlayerMesh {
   private rightLeg: THREE.Mesh;
   private leftArm: THREE.Group;
   private rightArm: THREE.Group;
+  private swooshArc: THREE.Mesh;
+  private swooshMat: THREE.MeshBasicMaterial;
   private ring: THREE.Mesh;
   private racketGlow: THREE.MeshBasicMaterial;
   private animPhase = 0;
+  private readonly rightArmBaseX = 0.25;
+  private torsoYawOffset = 0;
+  private torsoLeanX = 0;
 
   constructor(player: PlayerState, isLocal: boolean) {
     const kit =
@@ -112,7 +117,7 @@ export class PlayerMesh {
     this.rightLeg.castShadow = true;
     this.bodyGroup.add(this.rightLeg);
 
-    // Tenis / suela: y = 0.00..0.08 (center -0.39 relativo al centro de pierna 0.43)
+    // Tenis / suela: y = 0.00..0.08
     const shoeGeo = new THREE.BoxGeometry(0.135, 0.08, 0.24);
     const lShoe = new THREE.Mesh(shoeGeo, shoeMat);
     lShoe.position.set(0, -0.39, -0.04);
@@ -145,7 +150,7 @@ export class PlayerMesh {
     neck.position.y = 1.38;
     this.bodyGroup.add(neck);
 
-    // Cabeza: y = 1.40..1.61 (0.21 m) -> línea de ojos ~1.53 m
+    // Cabeza: y = 1.40..1.61 (0.21 m)
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.21, 0.19), skinMat);
     head.position.y = 1.505;
     head.castShadow = true;
@@ -157,7 +162,7 @@ export class PlayerMesh {
     hair.castShadow = true;
     this.bodyGroup.add(hair);
 
-    // Brazo izquierdo (hombro a y = 1.32 m, longitud 0.48 m)
+    // Brazo izquierdo
     this.leftArm = new THREE.Group();
     this.leftArm.position.set(-0.25, 1.32, 0);
     const lArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.1), skinMat);
@@ -168,7 +173,7 @@ export class PlayerMesh {
 
     // Brazo derecho + Raqueta real de frontenis (0.68 m)
     this.rightArm = new THREE.Group();
-    this.rightArm.position.set(0.25, 1.32, 0);
+    this.rightArm.position.set(this.rightArmBaseX, 1.32, 0);
     const rArmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.1), skinMat);
     rArmMesh.position.y = -0.22;
     rArmMesh.castShadow = true;
@@ -178,10 +183,9 @@ export class PlayerMesh {
     racketGroup.position.set(0.03, -0.44, -0.09);
     racketGroup.rotation.x = Math.PI * 0.42;
 
-    // Mango de 0.28 m + garganta + aro ovalado de 0.26 x 0.34 m => total 0.68 m
-    const handleLen = RACKET_LENGTH * 0.41; // ~0.28 m
-    const headRadiusY = RACKET_LENGTH * 0.25; // ~0.17 m (altura cabeza 0.34 m)
-    const headRadiusX = 0.13; // ancho 0.26 m
+    const handleLen = RACKET_LENGTH * 0.41;
+    const headRadiusY = RACKET_LENGTH * 0.25;
+    const headRadiusX = 0.13;
 
     const handle = new THREE.Mesh(
       new THREE.CylinderGeometry(0.018, 0.022, handleLen, 8),
@@ -217,9 +221,26 @@ export class PlayerMesh {
     this.rightArm.add(racketGroup);
     this.bodyGroup.add(this.rightArm);
 
+    // Arco de estela 3D estilo Nintendo Sports para Derecha / Revés / Remate / Fallo
+    this.swooshMat = new THREE.MeshBasicMaterial({
+      color: '#d9ff3f',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.swooshArc = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.72, 20, 1, 0, Math.PI * 0.85),
+      this.swooshMat,
+    );
+    this.swooshArc.position.set(0, 1.15, -0.35);
+    this.swooshArc.rotation.x = -Math.PI / 2;
+    this.swooshArc.visible = false;
+    this.bodyGroup.add(this.swooshArc);
+
     this.root.add(this.bodyGroup);
 
-    // Etiqueta flotante sobre la cabeza (1.98 m para persona de 1.65 m)
     if (!isLocal) {
       const badge = makeNameBadge(player.nickname, ringHex);
       badge.position.set(0, 1.98, 0);
@@ -234,67 +255,179 @@ export class PlayerMesh {
     this.ring.visible = !hidden;
   }
 
-  public sync(player: PlayerState, dt: number): void {
-    // Interpolación suave para evitar saltos por latencia online
+  public sync(
+    player: PlayerState,
+    dt: number,
+    expectedReadySide: SwingSide | 'either' = 'either',
+  ): void {
     const lerp = Math.min(1, dt * 18);
     this.root.position.x += (player.x - this.root.position.x) * lerp;
     this.root.position.z += (player.z - this.root.position.z) * lerp;
-
-    const targetYaw = Math.atan2(player.facingX, -player.facingZ);
-    this.bodyGroup.rotation.y += (targetYaw - this.bodyGroup.rotation.y) * Math.min(1, dt * 14);
 
     // Animación de carrera
     const speed = Math.hypot(player.vx, player.vz);
     if (speed > 0.35) {
       this.animPhase += dt * (6.2 + speed * 0.95);
-      const swing = Math.sin(this.animPhase) * 0.58;
-      this.leftLeg.rotation.x = swing;
-      this.rightLeg.rotation.x = -swing;
-      this.leftArm.rotation.x = -swing * 0.55;
+      const runSwing = Math.sin(this.animPhase) * 0.58;
+      this.leftLeg.rotation.x = runSwing;
+      this.rightLeg.rotation.x = -runSwing;
+      if (player.swingTimer <= 0) {
+        this.leftArm.rotation.x = -runSwing * 0.55;
+      }
       this.bodyGroup.position.y = Math.abs(Math.cos(this.animPhase)) * 0.055;
     } else {
       this.leftLeg.rotation.x *= 0.82;
       this.rightLeg.rotation.x *= 0.82;
-      this.leftArm.rotation.x *= 0.82;
+      if (player.swingTimer <= 0) {
+        this.leftArm.rotation.x *= 0.82;
+      }
       this.bodyGroup.position.y *= 0.82;
     }
 
-    // Animación de swing de raqueta (derecha / revés / globo / remate / carga de saque)
+    let targetTorsoYaw = 0;
+    let targetTorsoLean = 0;
+    const isWhiff = player.wrongSideTimer > 0.55;
+
+    // Animaciones completas de Derecha / Revés / Remate / Fallo / Postura lista
     if (player.swingTimer > 0) {
-      const p = 1 - player.swingTimer / 0.28;
+      const p = clamp(1 - player.swingTimer / 0.28, 0, 1);
       const arc = Math.sin(p * Math.PI);
       const isBackhand = player.swingSide === 'backhand';
-      const isSmash = player.lastSwingQuality === 'remate';
+      const isAlta = player.swingType === 'alta';
+      const isSmash = player.lastSwingQuality === 'remate' && !isWhiff;
+
+      this.swooshArc.visible = true;
+
       if (isSmash) {
-        this.rightArm.rotation.x = -2.45 + p * 2.15;
-        this.rightArm.rotation.z = isBackhand ? -0.55 : 0.45;
-        this.racketGlow.opacity = 0.85;
+        targetTorsoYaw = (isBackhand ? 0.5 : -0.5) * (1 - 2 * p);
+        targetTorsoLean = (isBackhand ? -0.08 : 0.08) * arc;
+        this.rightArm.position.x = isBackhand ? 0.14 : 0.26;
+        this.rightArm.rotation.x = -2.65 + p * 2.55;
+        this.rightArm.rotation.y = isBackhand ? 0.25 : -0.25;
+        this.rightArm.rotation.z = isBackhand ? -0.45 : 0.45;
+        this.leftArm.rotation.x = -0.3 + p * 0.6;
+        this.leftArm.rotation.z = -0.25;
+
+        this.racketGlow.opacity = 0.88;
         this.racketGlow.color.set('#facc15');
+        this.swooshMat.color.set('#facc15');
+        this.swooshMat.opacity = 0.78 * arc;
+        this.swooshArc.scale.set(isBackhand ? -1.15 : 1.15, 1.15, 1);
+        this.swooshArc.rotation.z = (isBackhand ? 1 : -1) * (Math.PI * 0.15 + p * 1.1);
       } else if (isBackhand) {
-        this.rightArm.rotation.x = -0.65 - arc * (player.swingType === 'alta' ? 1.55 : 0.95);
-        this.rightArm.rotation.z = -0.85 + p * 1.45;
-        this.racketGlow.opacity = 0.4 + arc * 0.48;
-        this.racketGlow.color.set(player.effectActive ? '#67e8f9' : '#38bdf8');
+        // Revés en 2 fases: torsión izquierda + barrido hacia la derecha
+        if (p < 0.3) {
+          const w = p / 0.3;
+          targetTorsoYaw = 0.82 * w;
+          this.rightArm.position.x = this.rightArmBaseX + (0.04 - this.rightArmBaseX) * w;
+          this.rightArm.rotation.x = -0.22 + (-0.35 - -0.22) * w;
+          this.rightArm.rotation.y = 0.85 * w;
+          this.rightArm.rotation.z = -1.05 * w;
+          this.leftArm.rotation.x = -0.65 * w;
+          this.leftArm.rotation.z = 0.45 * w;
+        } else {
+          const k = (p - 0.3) / 0.7;
+          targetTorsoYaw = 0.82 + (-0.58 - 0.82) * k;
+          this.rightArm.position.x = 0.04 + (0.28 - 0.04) * k;
+          this.rightArm.rotation.x = -0.35 + (-(isAlta ? 1.8 : 1.15) - -0.35) * k;
+          this.rightArm.rotation.y = 0.85 + (-0.65 - 0.85) * k;
+          this.rightArm.rotation.z = -1.05 + (0.92 - -1.05) * k;
+          this.leftArm.rotation.x = -0.65 + (0.55 - -0.65) * k;
+          this.leftArm.rotation.z = 0.45 * (1 - k);
+        }
+        targetTorsoLean = isWhiff ? -0.14 * arc : -0.06 * arc;
+
+        this.racketGlow.color.set(isWhiff ? '#fb7185' : player.effectActive ? '#67e8f9' : '#38bdf8');
+        this.racketGlow.opacity = isWhiff ? 0.5 : 0.42 + arc * 0.48;
+        this.swooshMat.color.set(isWhiff ? '#fb7185' : '#38bdf8');
+        this.swooshMat.opacity = (isWhiff ? 0.38 : 0.68) * arc;
+        this.swooshArc.scale.set(-1, 1, 1);
+        this.swooshArc.rotation.z = Math.PI * 0.2 + p * 1.1;
       } else {
-        this.rightArm.rotation.x = -0.5 - arc * (player.swingType === 'alta' ? 1.85 : 1.15);
-        this.rightArm.rotation.z = 0.75 - p * 1.35;
-        this.racketGlow.opacity = 0.34 + arc * 0.46;
-        this.racketGlow.color.set(player.effectActive ? '#67e8f9' : '#d9ff3f');
+        // Derecha en 2 fases: apertura derecha + látigo hacia la izquierda
+        if (p < 0.3) {
+          const w = p / 0.3;
+          targetTorsoYaw = -0.68 * w;
+          this.rightArm.position.x = this.rightArmBaseX + (0.29 - this.rightArmBaseX) * w;
+          this.rightArm.rotation.x = -0.22 + (0.42 - -0.22) * w;
+          this.rightArm.rotation.y = -0.55 * w;
+          this.rightArm.rotation.z = 0.92 * w;
+          this.leftArm.rotation.x = -0.55 * w;
+          this.leftArm.rotation.z = -0.35 * w;
+        } else {
+          const k = (p - 0.3) / 0.7;
+          targetTorsoYaw = -0.68 + (0.58 - -0.68) * k;
+          this.rightArm.position.x = 0.29 + (0.12 - 0.29) * k;
+          this.rightArm.rotation.x = 0.42 + (-(isAlta ? 1.9 : 1.25) - 0.42) * k;
+          this.rightArm.rotation.y = -0.55 + (0.7 - -0.55) * k;
+          this.rightArm.rotation.z = 0.92 + (-0.72 - 0.92) * k;
+          this.leftArm.rotation.x = -0.55 + (0.3 - -0.55) * k;
+          this.leftArm.rotation.z = -0.35 * (1 - k);
+        }
+        targetTorsoLean = isWhiff ? 0.14 * arc : 0.06 * arc;
+
+        this.racketGlow.color.set(isWhiff ? '#fb7185' : player.effectActive ? '#67e8f9' : '#d9ff3f');
+        this.racketGlow.opacity = isWhiff ? 0.5 : 0.38 + arc * 0.48;
+        this.swooshMat.color.set(isWhiff ? '#fb7185' : '#d9ff3f');
+        this.swooshMat.opacity = (isWhiff ? 0.38 : 0.68) * arc;
+        this.swooshArc.scale.set(1, 1, 1);
+        this.swooshArc.rotation.z = -Math.PI * 0.2 - p * 1.1;
       }
     } else if (player.serveCharging) {
       const isBackhand = player.swingSide === 'backhand';
+      this.swooshArc.visible = false;
+      this.swooshMat.opacity = 0;
+      targetTorsoYaw = isBackhand ? 0.55 : -0.5;
+      this.rightArm.position.x = isBackhand ? 0.1 : 0.28;
       this.rightArm.rotation.x = 0.55;
-      this.rightArm.rotation.z = isBackhand ? -0.75 : 0.7;
+      this.rightArm.rotation.y = isBackhand ? 0.45 : -0.35;
+      this.rightArm.rotation.z = isBackhand ? -0.78 : 0.72;
+      this.leftArm.rotation.z = isBackhand ? 0.25 : -0.25;
       this.racketGlow.opacity = 0.62;
       this.racketGlow.color.set('#facc15');
     } else {
-      this.rightArm.rotation.x = -0.22;
-      this.rightArm.rotation.z = 0.14;
-      this.racketGlow.opacity = player.effectActive ? 0.65 : 0.32;
-      this.racketGlow.color.set(player.effectActive ? '#22d3ee' : '#ecfccb');
+      this.swooshArc.visible = false;
+      this.swooshMat.opacity = 0;
+      const poseLerp = Math.min(1, dt * 12);
+
+      if (expectedReadySide === 'backhand') {
+        targetTorsoYaw = 0.36;
+        this.rightArm.position.x += (0.11 - this.rightArm.position.x) * poseLerp;
+        this.rightArm.rotation.x += (-0.45 - this.rightArm.rotation.x) * poseLerp;
+        this.rightArm.rotation.y += (0.45 - this.rightArm.rotation.y) * poseLerp;
+        this.rightArm.rotation.z += (-0.58 - this.rightArm.rotation.z) * poseLerp;
+        this.leftArm.rotation.z += (0.28 - this.leftArm.rotation.z) * poseLerp;
+        this.racketGlow.opacity = 0.48;
+        this.racketGlow.color.set(player.effectActive ? '#22d3ee' : '#38bdf8');
+      } else if (expectedReadySide === 'forehand') {
+        targetTorsoYaw = -0.3;
+        this.rightArm.position.x += (0.28 - this.rightArm.position.x) * poseLerp;
+        this.rightArm.rotation.x += (-0.25 - this.rightArm.rotation.x) * poseLerp;
+        this.rightArm.rotation.y += (-0.25 - this.rightArm.rotation.y) * poseLerp;
+        this.rightArm.rotation.z += (0.48 - this.rightArm.rotation.z) * poseLerp;
+        this.leftArm.rotation.z += (-0.22 - this.leftArm.rotation.z) * poseLerp;
+        this.racketGlow.opacity = 0.46;
+        this.racketGlow.color.set(player.effectActive ? '#22d3ee' : '#d9ff3f');
+      } else {
+        targetTorsoYaw = 0;
+        this.rightArm.position.x += (this.rightArmBaseX - this.rightArm.position.x) * poseLerp;
+        this.rightArm.rotation.x += (-0.22 - this.rightArm.rotation.x) * poseLerp;
+        this.rightArm.rotation.y += (0 - this.rightArm.rotation.y) * poseLerp;
+        this.rightArm.rotation.z += (0.14 - this.rightArm.rotation.z) * poseLerp;
+        this.leftArm.rotation.z *= 0.85;
+        this.racketGlow.opacity = player.effectActive ? 0.65 : 0.32;
+        this.racketGlow.color.set(player.effectActive ? '#22d3ee' : '#ecfccb');
+      }
     }
 
-    // Pulso leve del aro si el jugador activa Efecto +
+    const bodyLerp = Math.min(1, dt * (player.swingTimer > 0 ? 22 : 12));
+    this.torsoYawOffset += (targetTorsoYaw - this.torsoYawOffset) * bodyLerp;
+    this.torsoLeanX += (targetTorsoLean - this.torsoLeanX) * bodyLerp;
+
+    const baseYaw = Math.atan2(player.facingX, -player.facingZ);
+    this.bodyGroup.rotation.y += (baseYaw + this.torsoYawOffset - this.bodyGroup.rotation.y) * Math.min(1, dt * 18);
+    this.bodyGroup.rotation.z = this.torsoLeanX;
+
     const pulse = player.effectActive ? 1.1 : 1.0;
     this.ring.scale.set(pulse, pulse, 1);
   }

@@ -13,6 +13,7 @@ import {
   GRAVITY,
   PHYSICS_SUBSTEPS,
   SIDE_WALL_RESTITUTION,
+  SWING_SIDE_CENTER_TOLERANCE,
   WALL_HEIGHT,
 } from './constants.js';
 import {
@@ -63,6 +64,19 @@ export function frontisPointToAim(x: number, y: number): { aimX: number; aimY: n
       ? clamp((y - FRONTIS_AIM_CENTER_Y) / (FRONTIS_AIM_CENTER_Y - FRONTIS_AIM_MIN_Y), -1, 0)
       : clamp((y - FRONTIS_AIM_CENTER_Y) / (FRONTIS_AIM_MAX_Y - FRONTIS_AIM_CENTER_Y), 0, 1);
   return { aimX, aimY };
+}
+
+/**
+ * Determina el lado obligatorio del golpe según la posición horizontal de la pelota respecto al jugador.
+ * - Pelota a la derecha (> +0.28 m): Derecha ('forehand')
+ * - Pelota a la izquierda (< -0.28 m): Revés ('backhand')
+ * - Centro (±0.28 m): cualquiera ('either')
+ */
+export function getRequiredSwingSide(ballX: number, playerX: number): SwingSide | 'either' {
+  const relX = ballX - playerX;
+  if (relX > SWING_SIDE_CENTER_TOLERANCE) return 'forehand';
+  if (relX < -SWING_SIDE_CENTER_TOLERANCE) return 'backhand';
+  return 'either';
 }
 
 export interface PhysicsStepResult {

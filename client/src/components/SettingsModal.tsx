@@ -59,7 +59,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Teclado + Mouse</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Mouse apunta 1:1 en el frontis · Clic Izq (Derecha) · Clic Der (Revés) · Apuntar arriba (Globo) · Shift/Espacio (Efecto +) · Mantén al sacar para barra de potencia
+                    WASD/Flechas moverte · Mouse apunta 1:1 en el frontis · Clic Izq (Revés / bola izq) · Clic Der (Derecha / bola der) · Apuntar arriba (Globo) · Shift/Espacio (Efecto +) · Mantén al sacar para barra de potencia
                   </div>
                 </div>
               </button>
@@ -77,7 +77,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Solo Teclado (estilo arcade)</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte y dirigir · J / 1 / Z (Derecha) · K / 2 / X (Revés) · U / 3 (Globo) · Shift / Espacio / L (Efecto +) · Mantén al sacar para potencia
+                    WASD/Flechas moverte y dirigir · J / 1 / Z (Revés / bola izq) · K / 2 / X (Derecha / bola der) · U / 3 (Globo) · Shift / Espacio / L (Efecto +) · Mantén al sacar para potencia
                   </div>
                 </div>
               </button>
@@ -97,7 +97,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                     <span className="font-bold text-sm">Mando / Gamepad (Xbox · PlayStation · PC)</span>
                   </div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    Stick Izq/D-Pad moverte · Stick Der apunta o gira 360° en 1P · RT/R2 o A (Derecha) · LT/L2 o X (Revés) · B/Y (Globo) · LB/RB (Efecto +) · L3 (Ver atrás) · R3 (Centrar 1P) · View (1P/3P)
+                    Stick Izq/D-Pad moverte · Stick Der apunta o gira 360° en 1P · LT/L2 o X (Revés / bola izq) · RT/R2 o A (Derecha / bola der) · B/Y (Globo) · LB/RB (Efecto +) · L3 (Ver atrás) · R3 (Centrar 1P) · View (1P/3P)
                   </div>
                   <div
                     className={`inline-flex items-center gap-1.5 mt-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -231,7 +231,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Music className="w-4 h-4 text-limefront" />
-                Música de fondo
+                Música de fondo (6 pistas aleatorias)
               </div>
               <button
                 type="button"

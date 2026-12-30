@@ -50,24 +50,24 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     tip: 'En modo Olímpico sacas desde Cuadro 5 y la bola debe botar entre Cuadro 3 (Falta) y Cuadro 5 (Pasa). Mantén el botón para controlar la barra de potencia.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'Mantén RT (Derecha) / LT (Revés) y suelta en la zona azul/lima'
+        ? 'Mantén LT (Revés) / RT (Derecha) y suelta en la zona azul/lima'
         : s === 'mouse-keyboard'
-          ? 'Mantén Clic Izq (Derecha) / Clic Der (Revés) y suelta para sacar'
-          : 'Mantén J/1 (Derecha) / K/2 (Revés) y suelta para sacar',
+          ? 'Mantén Clic Izq (Revés) / Clic Der (Derecha) y suelta para sacar'
+          : 'Mantén J/1 (Revés) / K/2 (Derecha) y suelta para sacar',
     check: (ctx) => ctx.validServes >= 1,
   },
   {
     id: 'rasante',
     index: 3,
     title: 'Derecha y Revés',
-    objective: 'Devuelve la pelota usando tu golpe de Derecha o Revés.',
-    tip: 'Golpear con el lado correcto (Derecha cuando viene a tu derecha, Revés a tu izquierda) y a buena altura genera golpes ¡BUENO!, ¡PERFECTO! y ¡REMATE!.',
+    objective: 'Devuelve la pelota usando Revés si viene a la izquierda o Derecha si viene a la derecha.',
+    tip: 'Si golpeas con el lado equivocado fallarás al aire. Usa el lado correcto y buen timing para sacar golpes ¡BUENO!, ¡PERFECTO! y ¡REMATE!.',
     keysHint: (s) =>
       s === 'gamepad'
-        ? 'RT / A (Derecha) · LT / X (Revés)'
+        ? 'LT / X (Revés · izq) · RT / A (Derecha · der)'
         : s === 'mouse-keyboard'
-          ? 'Clic Izquierdo (Derecha) · Clic Derecho (Revés)'
-          : 'J / 1 / Z (Derecha) · K / 2 / X (Revés)',
+          ? 'Clic Izquierdo (Revés · izq) · Clic Derecho (Derecha · der)'
+          : 'J / 1 / Z (Revés · izq) · K / 2 / X (Derecha · der)',
     check: (ctx) => ctx.rasanteHits >= 1,
   },
   {

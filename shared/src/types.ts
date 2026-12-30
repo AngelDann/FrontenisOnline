@@ -118,6 +118,8 @@ export interface PlayerState {
   swingSide: SwingSide;
   lastSwingQuality: ShotQuality;
   serveCharging: boolean;
+  wrongSideTimer: number; // > 0 tras fallar golpe por lado incorrecto
+  expectedSide: SwingSide | null;
   aimX: number;
   aimY: number;
   effectActive: boolean;
@@ -190,6 +192,7 @@ export type SfxKind =
   | 'hit_smash'
   | 'hit_perfect'
   | 'hit_weak'
+  | 'swing_miss'
   | 'wall_frontis'
   | 'wall_side'
   | 'wall_back'

@@ -13,6 +13,7 @@ class SoundEngine {
   private musicVolume = 0.45;
   private sfxVolume = 0.85;
   private desiredTrack: MusicTrack = 'menu';
+  private songListeners = new Set<(name: string) => void>();
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
@@ -47,6 +48,26 @@ class SoundEngine {
   public setMusicTrack(track: MusicTrack): void {
     this.desiredTrack = track;
     this.music.setTrack(track);
+  }
+
+  public randomizeMatchSong(excludeCurrent = true): string {
+    const song = this.music.selectRandomMatchSong(excludeCurrent);
+    for (const listener of this.songListeners) {
+      listener(song.name);
+    }
+    return song.name;
+  }
+
+  public getCurrentMatchSongName(): string {
+    return this.music.getCurrentMatchSong().name;
+  }
+
+  public subscribeMatchSong(listener: (name: string) => void): () => void {
+    this.songListeners.add(listener);
+    listener(this.getCurrentMatchSongName());
+    return () => {
+      this.songListeners.delete(listener);
+    };
   }
 
   private syncGains(): void {
@@ -187,6 +208,14 @@ class SoundEngine {
         gain.connect(out);
         osc.start(now);
         osc.stop(now + 0.1);
+        break;
+      }
+
+      case 'swing_miss': {
+        // Abanico al aire por lado incorrecto (Derecha / Revés)
+        this.noiseBurst(ctx, out, now, 0.11, 950, 0.18 * intensity);
+        this.tone(ctx, out, 210, now, 0.09, 0.11, 'triangle');
+        this.tone(ctx, out, 150, now + 0.06, 0.09, 0.1, 'sine');
         break;
       }
 

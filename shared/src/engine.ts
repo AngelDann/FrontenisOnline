@@ -21,6 +21,7 @@ import {
   computeShotVelocity,
   createInitialBall,
   evaluateShotQuality,
+  getRequiredSwingSide,
   predictNextBounce,
   speedToKmh,
   stepBallPhysics,
@@ -123,6 +124,8 @@ export class FrontenisMatchEngine {
         swingSide: 'forehand',
         lastSwingQuality: 'bueno',
         serveCharging: false,
+        wrongSideTimer: 0,
+        expectedSide: null,
         aimX: 0,
         aimY: 0,
         effectActive: false,
@@ -184,6 +187,16 @@ export class FrontenisMatchEngine {
         timer: SHOT_BUFFER_SECONDS,
         initialTimer: SHOT_BUFFER_SECONDS,
       });
+      // Disparar la animación visual de Derecha/Revés al instante aunque sea tiro anticipado o al aire
+      if (this.state.phase === 'rally') {
+        const player = this.state.players.find((pl) => pl.id === playerId);
+        if (player && player.hitCooldown <= 0) {
+          player.swingTimer = 0.28;
+          player.swingSide =
+            input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
+          player.swingType = input.shotRequest;
+        }
+      }
     } else if (prev.shotRequest && !this.shotBuffers.has(playerId)) {
       this.shotBuffers.set(playerId, {
         type: prev.shotRequest,
@@ -214,6 +227,8 @@ export class FrontenisMatchEngine {
       p.vz = 0;
       p.swingTimer = 0;
       p.serveCharging = false;
+      p.wrongSideTimer = 0;
+      p.expectedSide = null;
       p.hitCooldown = 0;
       if (p.id === state.serverPlayerId) {
         p.x = p.team === 'A' ? 3.8 : 6.2;
@@ -272,6 +287,10 @@ export class FrontenisMatchEngine {
     for (const player of state.players) {
       if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
       if (player.hitCooldown > 0) player.hitCooldown = Math.max(0, player.hitCooldown - dt);
+      if (player.wrongSideTimer > 0) {
+        player.wrongSideTimer = Math.max(0, player.wrongSideTimer - dt);
+        if (player.wrongSideTimer <= 0) player.expectedSide = null;
+      }
 
       let input: PlayerInput;
       if (player.isBot) {
@@ -355,7 +374,9 @@ export class FrontenisMatchEngine {
       const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
       // Animación suave de bote frente al sacador (escala jugador 1.65 m)
       const bouncePhase = Math.abs(Math.sin(this.serveElapsed * 4.2));
-      state.ball.x = server.x + 0.42;
+      const serveSideOffset =
+        server.serveCharging && server.swingSide === 'backhand' ? -0.42 : 0.42;
+      state.ball.x = server.x + serveSideOffset;
       state.ball.y = 0.22 + bouncePhase * 0.78;
       state.ball.z = server.z - 0.5;
       state.ball.vx = 0;
@@ -385,9 +406,33 @@ export class FrontenisMatchEngine {
         const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
         const canHitY = state.ball.y >= 0.06 && state.ball.y <= PLAYER_REACH_Y;
         if (state.ball.hitFrontis && distXZ <= PLAYER_REACH_XZ && canHitY) {
+          const requestedSide: SwingSide =
+            buffered.side ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
+          const requiredSide = getRequiredSwingSide(state.ball.x, player.x);
+
+          if (requiredSide !== 'either' && requestedSide !== requiredSide) {
+            // Mecánica principal: golpear con el lado equivocado falla al aire
+            this.shotBuffers.delete(player.id);
+            player.swingTimer = 0.26;
+            player.swingSide = requestedSide;
+            player.swingType = buffered.type;
+            player.lastSwingQuality = 'malo';
+            player.wrongSideTimer = 0.85;
+            player.expectedSide = requiredSide;
+            player.hitCooldown = 0.16;
+            this.callbacks.onSfx?.({
+              kind: 'swing_miss',
+              intensity: 0.85,
+              x: player.x,
+              y: state.ball.y,
+              z: player.z,
+            });
+            continue;
+          }
+
           const freshness = buffered.initialTimer > 0 ? buffered.timer / buffered.initialTimer : 1;
           this.shotBuffers.delete(player.id);
-          this.executeShot(player, buffered.type, false, buffered.side, buffered.servePower, freshness);
+          this.executeShot(player, buffered.type, false, requestedSide, buffered.servePower, freshness);
           break;
         }
       }
@@ -543,6 +588,8 @@ export class FrontenisMatchEngine {
     player.swingSide = swingSide;
     player.lastSwingQuality = quality;
     player.serveCharging = false;
+    player.wrongSideTimer = 0;
+    player.expectedSide = null;
     player.hitCooldown = 0.32;
 
     const sfxKind =

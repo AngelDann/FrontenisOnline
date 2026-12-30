@@ -308,3 +308,84 @@ test('Barra de potencia de saque: baja=falta, óptima=válida, sobrepotencia=pas
   const over = simulateServe(0.98);
   assert.equal(over.result, 'pasa', `Potencia 0.98 en Olímpico debería ser pasa, fue ${over.result} (z=${over.z})`);
 });
+
+test('Mecánica principal Derecha/Revés: lado incorrecto falla (swing_miss) y lado correcto golpea', () => {
+  const sfx: string[] = [];
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+    { onSfx: (e) => sfx.push(e.kind) },
+  );
+
+  const p1 = engine.state.players[0];
+  p1.x = 5.0;
+  p1.z = 16.0;
+  engine.state.phase = 'rally';
+  engine.state.activeTeam = 'A';
+  engine.state.ball.hitFrontis = true;
+  engine.state.ball.bouncesAfterFrontis = 1;
+  engine.state.ball.x = 6.0; // Lado derecho (+1.0 m) -> exige forehand
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 15.6;
+  engine.state.ball.vx = 0;
+  engine.state.ball.vy = 0;
+  engine.state.ball.vz = 10;
+
+  // Intentar Revés con pelota a la derecha -> debe fallar
+  engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: 'rasante', swingSide: 'backhand' });
+  engine.step(FIXED_DT);
+  assert.ok(p1.wrongSideTimer > 0, 'Debe activar wrongSideTimer al usar Revés con bola a la derecha');
+  assert.equal(p1.expectedSide, 'forehand');
+  assert.ok(sfx.includes('swing_miss'), 'Debe emitir swing_miss');
+  assert.ok(engine.state.ball.vz > 0, 'La pelota no debe ser golpeada al fallar de lado');
+
+  // Avanzar cooldown y golpear con Derecha -> debe conectar
+  p1.hitCooldown = 0;
+  engine.state.ball.x = 6.0;
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 15.6;
+  engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: 'rasante', swingSide: 'forehand' });
+  engine.step(FIXED_DT);
+  assert.ok(engine.state.ball.vz < 0, 'Derecha debe golpear hacia el frontis');
+  assert.equal(p1.wrongSideTimer, 0);
+
+  // Pelota a la izquierda -> Derecha falla, Revés golpea
+  sfx.length = 0;
+  p1.hitCooldown = 0;
+  engine.state.activeTeam = 'A';
+  engine.state.ball.hitFrontis = true;
+  engine.state.ball.x = 4.0; // -1.0 m -> exige backhand
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 15.6;
+  engine.state.ball.vz = 10;
+  engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: 'rasante', swingSide: 'forehand' });
+  engine.step(FIXED_DT);
+  assert.ok(p1.wrongSideTimer > 0, 'Debe activar wrongSideTimer al usar Derecha con bola a la izquierda');
+  assert.equal(p1.expectedSide, 'backhand');
+  assert.ok(sfx.includes('swing_miss'));
+
+  p1.hitCooldown = 0;
+  engine.state.ball.x = 4.0;
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 15.6;
+  engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: 'rasante', swingSide: 'backhand' });
+  engine.step(FIXED_DT);
+  assert.ok(engine.state.ball.vz < 0, 'Revés debe golpear hacia el frontis');
+
+  // Pelota en el centro (±0.28 m) -> ambos lados conectan
+  for (const side of ['forehand', 'backhand'] as const) {
+    p1.hitCooldown = 0;
+    engine.state.activeTeam = 'A';
+    engine.state.ball.hitFrontis = true;
+    engine.state.ball.x = 5.1;
+    engine.state.ball.y = 1.2;
+    engine.state.ball.z = 15.6;
+    engine.state.ball.vz = 10;
+    engine.setPlayerInput('p1', { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: 'rasante', swingSide: side });
+    engine.step(FIXED_DT);
+    assert.ok(engine.state.ball.vz < 0, `En el centro, ${side} debe conectar`);
+  }
+});

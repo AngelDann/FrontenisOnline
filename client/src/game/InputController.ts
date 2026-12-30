@@ -294,12 +294,12 @@ export class InputController {
       return;
     }
 
-    // Teclas de golpe: 1/J/Z = Derecha, 2/K/X = Revés, 3/U = Globo
+    // Teclas de golpe: 1/J/Z (izquierda) = Revés, 2/K/X (derecha) = Derecha, 3/U = Globo
     let shot: { type: ShotType; side: SwingSide } | null = null;
     if (code === 'Digit1' || code === 'KeyJ' || code === 'KeyZ') {
-      shot = { type: 'rasante', side: 'forehand' };
-    } else if (code === 'Digit2' || code === 'KeyK' || code === 'KeyX') {
       shot = { type: 'rasante', side: 'backhand' };
+    } else if (code === 'Digit2' || code === 'KeyK' || code === 'KeyX') {
+      shot = { type: 'rasante', side: 'forehand' };
     } else if (code === 'Digit3' || code === 'KeyU') {
       shot = { type: 'alta', side: 'forehand' };
     }
@@ -365,13 +365,13 @@ export class InputController {
 
     if (this.scheme !== 'mouse-keyboard') return;
 
-    // Clic izquierdo = Derecha (forehand) · Clic derecho = Revés (backhand)
+    // Clic izquierdo = Revés (pelota a la izquierda) · Clic derecho = Derecha (pelota a la derecha)
     let side: SwingSide | null = null;
     if (e.button === 0) {
-      side = 'forehand';
+      side = 'backhand';
     } else if (e.button === 2) {
       e.preventDefault();
-      side = 'backhand';
+      side = 'forehand';
     }
     if (!side) return;
 

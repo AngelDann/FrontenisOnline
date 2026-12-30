@@ -28,6 +28,7 @@ export const PLAYER_SPEED = 8.5; // m/s velocidad de carrera
 export const PLAYER_ACCEL = 42.0;
 export const PLAYER_REACH_XZ = 2.3; // Alcance lateral + brazo + raqueta de 0.68 m
 export const PLAYER_REACH_Y = 2.95; // Alcance vertical (1.65 m + brazo + raqueta + salto leve)
+export const SWING_SIDE_CENTER_TOLERANCE = 0.28; // Tolerancia central donde ambos lados conectan
 export const SHOT_BUFFER_SECONDS = 0.2;
 
 // Física de la pelota
