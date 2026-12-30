@@ -4,6 +4,7 @@ import {
   type Team,
 } from '@frontenis/shared';
 import {
+  FastForward,
   Flame,
   Gauge,
   Trophy,
@@ -20,6 +21,8 @@ export interface ReplayOverlayProps {
   activeCamera: Exclude<ReplayCameraAngle, 'auto'>;
   effectiveSpeed: number;
   localTeam: Team;
+  waitingForOthers?: boolean;
+  onSkip: () => void;
 }
 
 function formatTimecode(sec: number): string {
@@ -37,6 +40,8 @@ export function ReplayOverlay({
   activeCamera,
   effectiveSpeed,
   localTeam,
+  waitingForOthers = false,
+  onSkip,
 }: ReplayOverlayProps) {
   const reasonMeta = POINT_REASON_LABELS[clip.reason];
   const didIWin = clip.winner === localTeam;
@@ -177,14 +182,34 @@ export function ReplayOverlay({
         </div>
       </div>
 
-      {/* BARRA INFERIOR: Solo telemetría visual de cámara TV (sin controles) */}
-      <div className="relative flex items-end justify-between text-[10px] font-mono font-bold tracking-wider text-white/55">
+      {/* BARRA INFERIOR: Telemetría visual de cámara TV + botón Saltar */}
+      <div className="relative flex items-end justify-between gap-3 text-[10px] font-mono font-bold tracking-wider text-white/55">
         <div className="px-2 py-0.5 rounded bg-black/45 border border-white/10">
           F2.8 · 1/1000 · AF-C
         </div>
-        <div className="px-2.5 py-0.5 rounded bg-black/45 border border-white/10 text-white/70 uppercase">
-          TV BROADCAST · LIVE REPLAY
-        </div>
+
+        <button
+          type="button"
+          onClick={onSkip}
+          disabled={waitingForOthers}
+          className={`pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border font-sans text-xs font-bold tracking-normal transition backdrop-blur-md ${
+            waitingForOthers
+              ? 'bg-black/60 border-white/15 text-slate-300 cursor-default'
+              : 'bg-black/65 hover:bg-black/80 border-white/25 text-white shadow-hud'
+          }`}
+        >
+          {waitingForOthers ? (
+            'Esperando jugadores...'
+          ) : (
+            <>
+              Saltar
+              <span className="text-[10px] font-mono text-slate-300 bg-white/10 px-1.5 py-0.5 rounded">
+                Espacio
+              </span>
+              <FastForward className="w-3.5 h-3.5 text-limefront" />
+            </>
+          )}
+        </button>
       </div>
     </div>
   );

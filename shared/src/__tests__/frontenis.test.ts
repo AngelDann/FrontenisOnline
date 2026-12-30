@@ -740,14 +740,12 @@ test('Modo repetición: pasa de point_over a replay y solo quien hizo el punto p
   assert.equal(engine.state.phase, 'replay');
   assert.ok(engine.state.replayDuration >= 4.0);
 
-  // Solo a1 (quien anotó el punto) tiene permiso para saltar
-  assert.equal(engine.canPlayerSkipReplay('a1'), true);
-  assert.equal(engine.canPlayerSkipReplay('a2'), false);
-  assert.equal(engine.canPlayerSkipReplay('b1'), false);
-  assert.equal(engine.canPlayerSkipReplay('b2'), false);
-
-  // Al saltar, la partida vuelve inmediatamente a serve_ready
-  assert.equal(engine.skipReplay(), true);
+  // En online: requiere consenso de todos los jugadores humanos para saltar
+  assert.equal(engine.skipReplay('a1'), false);
+  assert.equal(engine.state.phase, 'replay');
+  assert.equal(engine.skipReplay('a2'), false);
+  assert.equal(engine.skipReplay('b1'), false);
+  assert.equal(engine.skipReplay('b2'), true);
   assert.equal(engine.state.phase, 'serve_ready');
 });
 

@@ -141,6 +141,7 @@ export class FrontenisMatchEngine {
   private replayEnabled = false;
   private introEnabled = false;
   private introSkippedBy = new Set<string>();
+  private replaySkippedBy = new Set<string>();
   private serverMode = false;
   private lastBouncePredShotId = -1;
   private bouncePredAgeTicks = 0;
@@ -356,6 +357,16 @@ export class FrontenisMatchEngine {
         this.resetForServe();
       }
     }
+    if (this.state.phase === 'replay' || this.state.phase === 'point_over') {
+      const remainingHumans = this.state.players.filter((pl) => !pl.isBot);
+      if (
+        remainingHumans.length === 0 ||
+        remainingHumans.every((pl) => this.replaySkippedBy.has(pl.id))
+      ) {
+        this.replaySkippedBy.clear();
+        this.resetForServe();
+      }
+    }
   }
 
   public setIntroEnabled(enabled: boolean): void {
@@ -417,10 +428,21 @@ export class FrontenisMatchEngine {
     return true;
   }
 
-  public skipReplay(): boolean {
+  public skipReplay(playerId?: string): boolean {
     if (this.state.phase !== 'replay' && this.state.phase !== 'point_over') return false;
-    this.resetForServe();
-    return true;
+    if (!playerId) {
+      this.replaySkippedBy.clear();
+      this.resetForServe();
+      return true;
+    }
+    this.replaySkippedBy.add(playerId);
+    const humans = this.state.players.filter((p) => !p.isBot);
+    if (humans.length === 0 || humans.every((p) => this.replaySkippedBy.has(p.id))) {
+      this.replaySkippedBy.clear();
+      this.resetForServe();
+      return true;
+    }
+    return false;
   }
 
   public resetForServe(): void {
@@ -490,6 +512,7 @@ export class FrontenisMatchEngine {
     this.shotBuffers.clear();
     this.jumpRequests.clear();
     this.diveRequests.clear();
+    this.replaySkippedBy.clear();
   }
 
   public step(dt: number): void {

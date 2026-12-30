@@ -350,7 +350,7 @@ export class GameRoom {
 
   public handleSkipReplay(playerId: string): void {
     if (this.status !== 'playing' || !this.engine) return;
-    if (this.engine.canPlayerSkipReplay(playerId) && this.engine.skipReplay()) {
+    if (this.engine.skipReplay(playerId)) {
       this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
     }
   }

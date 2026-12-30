@@ -270,9 +270,33 @@ export default function App() {
     effectiveSpeed: number;
   } | null>(null);
   const replayActiveRef = useRef(false);
+  const [replayWaitingOthers, setReplayWaitingOthers] = useState(false);
   useEffect(() => {
     replayActiveRef.current = replayUI !== null;
   }, [replayUI]);
+  const handleSkipReplay = useCallback(() => {
+    const rs = replaySessionRef.current;
+    if (!rs.active || !rs.clip) return;
+    soundEngine.playUiClick();
+    if (screenRef.current === 'playing_online') {
+      setReplayWaitingOthers(true);
+      socketRef.current?.emit('match:skip_replay');
+      return;
+    }
+    if (screenRef.current === 'playing_local') {
+      localEngineRef.current?.skipReplay();
+      rs.active = false;
+      rs.clip = null;
+      rs.time = 0;
+      rs.holdTimer = 0;
+      sceneRef.current?.resetBallTrail();
+      setReplayWaitingOthers(false);
+      setReplayUI(null);
+      if (localEngineRef.current) {
+        setMatchState(localEngineRef.current.getSnapshot());
+      }
+    }
+  }, []);
   const introActiveRef = useRef(false);
   const introTimeRef = useRef(0);
   const [introUI, setIntroUI] = useState<number | null>(null);
@@ -433,6 +457,15 @@ export default function App() {
         }
       }
 
+      // Atajo para saltar la repetición (en online requiere acuerdo de todos los jugadores)
+      if (replayActiveRef.current && inMatch && !isPausedRef.current) {
+        if (e.code === 'Space' || e.code === 'Enter') {
+          e.preventDefault();
+          handleSkipReplay();
+          return;
+        }
+      }
+
       const toggleCamBind = getBinding(
         settings.controlBindings,
         settings.controlScheme,
@@ -529,6 +562,7 @@ export default function App() {
     showRulesModal,
     showProfileModal,
     showSoloModal,
+    handleSkipReplay,
     handleSkipIntro,
     settings.controlBindings,
     settings.controlScheme,
@@ -1109,6 +1143,7 @@ export default function App() {
               rs.clip = clipToPlay;
               rs.time = 0;
               rs.holdTimer = 0;
+              setReplayWaitingOthers(false);
               scene.resetBallTrail();
             }
           } else if (state.phase !== 'replay' && rs.active) {
@@ -1116,6 +1151,7 @@ export default function App() {
             rs.clip = null;
             rs.time = 0;
             rs.holdTimer = 0;
+            setReplayWaitingOthers(false);
             scene.resetBallTrail();
             setReplayUI(null);
           }
@@ -1594,6 +1630,8 @@ export default function App() {
           activeCamera={replayUI.activeCamera}
           effectiveSpeed={replayUI.effectiveSpeed}
           localTeam={localTeam}
+          waitingForOthers={screen === 'playing_online' && replayWaitingOthers}
+          onSkip={handleSkipReplay}
         />
       )}
 
