@@ -1,8 +1,11 @@
 import {
   BALL_RADIUS,
+  COURT_WIDTH,
   SHOT_QUALITY_META,
   aimToFrontisPoint,
   clamp,
+  estimateLeftWallBankFrontisX,
+  type AimWall,
   type BallState,
   type BouncePrediction,
   type ShotQuality,
@@ -181,6 +184,10 @@ export class BallRenderer {
   private reticle: THREE.Mesh;
   private reticleTextures: Record<string, THREE.CanvasTexture>;
   private currentReticleKey = '';
+  private bankPreviewLine: THREE.Line;
+  private bankPreviewMat: THREE.LineBasicMaterial;
+  private bankFrontisDot: THREE.Mesh;
+  private bankFrontisDotMat: THREE.MeshBasicMaterial;
   private tutorialMarker: THREE.Group;
 
   // Anillo expansivo y etiqueta flotante 3D de calidad del golpe
@@ -347,6 +354,35 @@ export class BallRenderer {
     this.reticle.position.set(5, 2.6, 0.08);
     this.group.add(this.reticle);
 
+    // Línea de vista previa del rebote "Dos paredes" (pared izquierda -> frontis)
+    this.bankPreviewMat = new THREE.LineBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const bankGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0.08, 2.5, 4),
+      new THREE.Vector3(3.0, 2.5, 0.08),
+    ]);
+    this.bankPreviewLine = new THREE.Line(bankGeo, this.bankPreviewMat);
+    this.bankPreviewLine.visible = false;
+    this.group.add(this.bankPreviewLine);
+
+    this.bankFrontisDotMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.bankFrontisDot = new THREE.Mesh(
+      new THREE.RingGeometry(0.24, 0.42, 20),
+      this.bankFrontisDotMat,
+    );
+    this.bankFrontisDot.position.set(3.0, 2.5, 0.08);
+    this.bankFrontisDot.visible = false;
+    this.group.add(this.bankFrontisDot);
+
     // Marcador luminoso en piso para tutorial interactivo
     this.tutorialMarker = new THREE.Group();
     const tutRing = new THREE.Mesh(
@@ -388,6 +424,9 @@ export class BallRenderer {
     effectActive: boolean,
     showReticle: boolean,
     dt: number,
+    aimWall: AimWall = 'frontis',
+    aimWallZ = 0,
+    playerPos?: { x: number; z: number },
   ): void {
     const lerp = Math.min(1, dt * 36);
     this.ballMesh.position.lerp(new THREE.Vector3(ball.x, ball.y, ball.z), lerp);
@@ -528,30 +567,75 @@ export class BallRenderer {
       this.bounceInner.visible = false;
     }
 
-    // Mira dinámica en el frontis usando proyección canónica 1:1
+    // Mira dinámica en el frontis o sobre la pared izquierda ("Dos paredes")
     this.reticle.visible = showReticle;
     if (showReticle) {
       const targetPt = aimToFrontisPoint(aimX, aimY);
       const reticleLerp = Math.min(1, dt * 45);
-      this.reticle.position.x += (targetPt.x - this.reticle.position.x) * reticleLerp;
-      this.reticle.position.y += (targetPt.y - this.reticle.position.y) * reticleLerp;
 
-      const dir = effectActive
-        ? 'down-left'
-        : aimX < -0.25
-          ? 'left'
-          : aimX > 0.25
-            ? 'right'
-            : 'center';
-      const key = `${dir}_${effectActive ? 'true' : 'false'}`;
+      if (aimWall === 'left_wall') {
+        const wallZ = clamp(aimWallZ, 0.45, 36.0);
+        const wallY = clamp(targetPt.y, 1.35, 8.6);
+        this.reticle.rotation.y = Math.PI / 2;
+        this.reticle.position.x = 0.08;
+        this.reticle.position.y += (wallY - this.reticle.position.y) * reticleLerp;
+        this.reticle.position.z += (wallZ - this.reticle.position.z) * reticleLerp;
+
+        // Mostrar proyección del rebote pared izquierda -> frontis
+        if (playerPos) {
+          const projX = estimateLeftWallBankFrontisX(playerPos.x, playerPos.z, wallZ);
+          const isValidAngle = projX <= COURT_WIDTH - 0.15;
+          const beamColor = isValidAngle ? '#38bdf8' : '#fb7185';
+          const endX = clamp(projX, 0.2, COURT_WIDTH + 2.2);
+          const endY = clamp(wallY - 0.35, 1.15, 8.6);
+
+          const posAttr = this.bankPreviewLine.geometry.getAttribute(
+            'position',
+          ) as THREE.BufferAttribute;
+          posAttr.setXYZ(0, 0.09, wallY, wallZ);
+          posAttr.setXYZ(1, endX, endY, 0.09);
+          posAttr.needsUpdate = true;
+          this.bankPreviewMat.color.set(beamColor);
+          this.bankPreviewLine.visible = true;
+
+          this.bankFrontisDotMat.color.set(beamColor);
+          this.bankFrontisDot.position.set(endX, endY, 0.09);
+          this.bankFrontisDot.visible = true;
+        } else {
+          this.bankPreviewLine.visible = false;
+          this.bankFrontisDot.visible = false;
+        }
+      } else {
+        this.reticle.rotation.y = 0;
+        this.reticle.position.z = 0.08;
+        this.reticle.position.x += (targetPt.x - this.reticle.position.x) * reticleLerp;
+        this.reticle.position.y += (targetPt.y - this.reticle.position.y) * reticleLerp;
+        this.bankPreviewLine.visible = false;
+        this.bankFrontisDot.visible = false;
+      }
+
+      const dir =
+        aimWall === 'left_wall'
+          ? 'right'
+          : effectActive
+            ? 'down-left'
+            : aimX < -0.25
+              ? 'left'
+              : aimX > 0.25
+                ? 'right'
+                : 'center';
+      const key = `${dir}_${effectActive || aimWall === 'left_wall' ? 'true' : 'false'}`;
       if (key !== this.currentReticleKey) {
         this.currentReticleKey = key;
         const mat = this.reticle.material as THREE.MeshBasicMaterial;
         mat.map = this.reticleTextures[key];
         mat.needsUpdate = true;
       }
-      const rScale = effectActive ? 1.12 : 1.0;
+      const rScale = effectActive || aimWall === 'left_wall' ? 1.12 : 1.0;
       this.reticle.scale.set(rScale, rScale, 1);
+    } else {
+      this.bankPreviewLine.visible = false;
+      this.bankFrontisDot.visible = false;
     }
   }
 

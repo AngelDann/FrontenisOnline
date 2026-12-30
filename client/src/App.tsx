@@ -103,6 +103,7 @@ export default function App() {
   const [matchState, setMatchState] = useState<MatchState | null>(null);
   const [effectActiveUI, setEffectActiveUI] = useState(false);
   const [localAimXUI, setLocalAimXUI] = useState(0);
+  const [localAimWallUI, setLocalAimWallUI] = useState<'frontis' | 'left_wall'>('frontis');
   const [currentTrackName, setCurrentTrackName] = useState(() =>
     soundEngine.getCurrentMatchSongName(),
   );
@@ -115,6 +116,7 @@ export default function App() {
   const [fpLookUI, setFpLookUI] = useState<FirstPersonLookState>({
     yaw: 0,
     pitch: 0.06,
+    zoom: 10.5,
     pointerLocked: false,
     lookingBack: false,
   });
@@ -346,8 +348,10 @@ export default function App() {
     );
     inputCtrl.setCameraMode(settings.cameraMode);
     inputCtrl.setAimResolvers({
-      screenToAim: (ndcX, ndcY) => scene.projectScreenToFrontisAim(ndcX, ndcY),
-      centerToAim: () => scene.projectCameraCenterToFrontisAim(),
+      screenToAim: (ndcX, ndcY, playerZ, allowLeftWall) =>
+        scene.projectScreenToCourtAim(ndcX, ndcY, playerZ, allowLeftWall),
+      centerToAim: (playerZ, allowLeftWall) =>
+        scene.projectCameraCenterToCourtAim(playerZ, allowLeftWall),
     });
     inputCtrl.setActionCallbacks({
       onToggleCamera: () => {
@@ -390,6 +394,7 @@ export default function App() {
         curScreen === 'playing_online'
           ? onlineStateRef.current
           : localEngineRef.current?.state ?? null;
+      const localPlayerObj = activeState?.players.find((p) => p.id === pid);
       const canChargeServe = Boolean(
         activeState &&
           activeState.phase === 'serve_ready' &&
@@ -400,7 +405,7 @@ export default function App() {
           activeState.phase === 'rally' &&
           activeState.activeTeam === localTeamRef.current,
       );
-      inputCtrl.setChargeContext(canChargeServe, canChargeRally);
+      inputCtrl.setChargeContext(canChargeServe, canChargeRally, localPlayerObj?.z ?? 18.0);
 
       const sampled = inputCtrl.sample(dt);
       const fpLook = inputCtrl.getFirstPersonLook();
@@ -489,7 +494,17 @@ export default function App() {
           scene.setTutorialTarget(null);
         }
 
-        scene.syncAndRender(snap, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt, fpLook);
+        scene.syncAndRender(
+          snap,
+          pid,
+          sampled.aimX,
+          sampled.aimY,
+          sampled.effectHeld,
+          dt,
+          fpLook,
+          sampled.aimWall ?? 'frontis',
+          sampled.aimWallZ ?? 0,
+        );
 
         uiThrottle += dt;
         if (uiThrottle >= 0.04) {
@@ -497,6 +512,7 @@ export default function App() {
           setMatchState(engine.getSnapshot());
           setEffectActiveUI(sampled.effectHeld);
           setLocalAimXUI(sampled.aimX);
+          setLocalAimWallUI(sampled.aimWall ?? 'frontis');
           setServeChargeUI(serveCharge);
           setFpLookUI(fpLook);
         }
@@ -514,7 +530,17 @@ export default function App() {
             soundEngine.randomizeMatchSong(true);
           }
           prevPhaseRef.current = state.phase;
-          scene.syncAndRender(state, pid, sampled.aimX, sampled.aimY, sampled.effectHeld, dt, fpLook);
+          scene.syncAndRender(
+            state,
+            pid,
+            sampled.aimX,
+            sampled.aimY,
+            sampled.effectHeld,
+            dt,
+            fpLook,
+            sampled.aimWall ?? 'frontis',
+            sampled.aimWallZ ?? 0,
+          );
           uiThrottle += dt;
           if (uiThrottle >= 0.04) {
             uiThrottle = 0;
@@ -527,6 +553,7 @@ export default function App() {
             });
             setEffectActiveUI(sampled.effectHeld);
             setLocalAimXUI(sampled.aimX);
+            setLocalAimWallUI(sampled.aimWall ?? 'frontis');
             setServeChargeUI(serveCharge);
             setFpLookUI(fpLook);
           }
@@ -770,6 +797,7 @@ export default function App() {
             pingMs={pingMs}
             effectActive={effectActiveUI}
             localAimX={localAimXUI}
+            localAimWall={localAimWallUI}
             currentTrackName={currentTrackName}
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}

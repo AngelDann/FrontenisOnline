@@ -1,5 +1,6 @@
 import {
   clamp,
+  type AimWall,
   type CameraMode,
   type ControlScheme,
   type PlayerInput,
@@ -13,9 +14,21 @@ export interface InputActionCallbacks {
   onToggleSettings?: () => void;
 }
 
+export interface ProjectedCourtAim {
+  aimX: number;
+  aimY: number;
+  aimWall: AimWall;
+  aimWallZ: number;
+}
+
 export interface AimResolverCallbacks {
-  screenToAim?: (ndcX: number, ndcY: number) => { aimX: number; aimY: number } | null;
-  centerToAim?: () => { aimX: number; aimY: number } | null;
+  screenToAim?: (
+    ndcX: number,
+    ndcY: number,
+    playerZ: number,
+    allowLeftWall: boolean,
+  ) => ProjectedCourtAim | null;
+  centerToAim?: (playerZ: number, allowLeftWall: boolean) => ProjectedCourtAim | null;
 }
 
 export interface ServeChargeState {
@@ -28,6 +41,7 @@ export interface ServeChargeState {
 export interface FirstPersonLookState {
   yaw: number;
   pitch: number;
+  zoom: number;
   pointerLocked: boolean;
   lookingBack: boolean;
 }
@@ -46,12 +60,15 @@ export class InputController {
   private sensitivity = 1.0;
   private deadzone = 0.16;
 
-  // Apuntado exacto con mouse (NDC -1..1 proyectado en 3D sobre el frontis)
+  // Apuntado exacto con mouse (NDC -1..1 proyectado en 3D sobre frontis y pared izquierda)
   private mouseNdcX = 0;
   private mouseNdcY = 0;
   private hasMousePos = false;
   private mouseAimX = 0;
   private mouseAimY = 0;
+  private mouseAimWall: AimWall = 'frontis';
+  private mouseAimWallZ = 0;
+  private localPlayerZ = 18.0;
 
   // Solicitud de golpe pendiente
   private pendingShot: { type: ShotType; side?: SwingSide; shotPower?: number } | null = null;
@@ -74,17 +91,20 @@ export class InputController {
   private chargeKeyCode: string | null = null;
   private chargeMouseButton: number | null = null;
 
-  // Cámara libre 360° en primera persona
-  private fpYaw = 0;
-  private fpPitch = 0.06;
-  private fpLookBackBlend = 0;
+  // Cámara libre 360° (funciona tanto en 1P como orbitando en 3P)
+  private camYaw = 0;
+  private camPitch = 0.06;
+  private camZoom = 10.5;
+  private lookBackBlend = 0;
   private pointerLocked = false;
+  private middleDragging = false;
 
   private onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
   private onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
   private onMouseMoveBound = (e: MouseEvent) => this.handleMouseMove(e);
   private onMouseDownBound = (e: MouseEvent) => this.handleMouseDown(e);
   private onMouseUpBound = (e: MouseEvent) => this.handleMouseUp(e);
+  private onWheelBound = (e: WheelEvent) => this.handleWheel(e);
   private onContextMenuBound = (e: MouseEvent) => {
     if (this.enabled) {
       e.preventDefault();
@@ -95,6 +115,7 @@ export class InputController {
   };
   private onBlurBound = () => {
     this.keys.clear();
+    this.middleDragging = false;
     this.cancelCharge();
   };
 
@@ -112,7 +133,7 @@ export class InputController {
     if (this.cameraMode === mode) return;
     this.cameraMode = mode;
     this.resetFirstPersonLook();
-    if (mode !== 'first-person' && document.pointerLockElement === this.element) {
+    if (document.pointerLockElement === this.element) {
       try {
         document.exitPointerLock?.();
       } catch {
@@ -137,9 +158,10 @@ export class InputController {
     this.aimResolvers = resolvers;
   }
 
-  public setChargeContext(canChargeServe: boolean, canChargeRally: boolean): void {
+  public setChargeContext(canChargeServe: boolean, canChargeRally: boolean, playerZ = 18.0): void {
     this.canChargeServe = canChargeServe;
     this.canChargeRally = canChargeRally;
+    this.localPlayerZ = playerZ;
     if (this.charging) {
       if (this.chargeMode === 'serve' && !canChargeServe) {
         this.cancelCharge();
@@ -150,7 +172,7 @@ export class InputController {
   }
 
   public setServeContext(canChargeServe: boolean): void {
-    this.setChargeContext(canChargeServe, this.canChargeRally);
+    this.setChargeContext(canChargeServe, this.canChargeRally, this.localPlayerZ);
   }
 
   public getServeChargeState(): ServeChargeState {
@@ -163,13 +185,14 @@ export class InputController {
   }
 
   public resetFirstPersonLook(): void {
-    this.fpYaw = 0;
-    this.fpPitch = 0.06;
-    this.fpLookBackBlend = 0;
+    this.camYaw = 0;
+    this.camPitch = 0.06;
+    this.camZoom = 10.5;
+    this.lookBackBlend = 0;
   }
 
   public togglePointerLock(): void {
-    if (!this.element || this.cameraMode !== 'first-person') return;
+    if (!this.element) return;
     try {
       if (document.pointerLockElement === this.element) {
         document.exitPointerLock?.();
@@ -182,12 +205,13 @@ export class InputController {
   }
 
   public getFirstPersonLook(): FirstPersonLookState {
-    const effYaw = wrapAngle(this.fpYaw + this.fpLookBackBlend * Math.PI);
+    const effYaw = wrapAngle(this.camYaw + this.lookBackBlend * Math.PI);
     return {
       yaw: effYaw,
-      pitch: this.fpPitch,
+      pitch: this.camPitch,
+      zoom: this.camZoom,
       pointerLocked: this.pointerLocked,
-      lookingBack: this.fpLookBackBlend > 0.35 || Math.abs(effYaw) > Math.PI * 0.62,
+      lookingBack: this.lookBackBlend > 0.35 || Math.abs(effYaw) > Math.PI * 0.62,
     };
   }
 
@@ -196,6 +220,7 @@ export class InputController {
     if (!enabled) {
       this.keys.clear();
       this.pendingShot = null;
+      this.middleDragging = false;
       this.cancelCharge();
       if (this.element && document.pointerLockElement === this.element) {
         try {
@@ -216,6 +241,7 @@ export class InputController {
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     el.addEventListener('mousemove', this.onMouseMoveBound);
     el.addEventListener('mousedown', this.onMouseDownBound);
+    el.addEventListener('wheel', this.onWheelBound, { passive: false });
     el.addEventListener('contextmenu', this.onContextMenuBound);
   }
 
@@ -228,10 +254,12 @@ export class InputController {
     if (this.element) {
       this.element.removeEventListener('mousemove', this.onMouseMoveBound);
       this.element.removeEventListener('mousedown', this.onMouseDownBound);
+      this.element.removeEventListener('wheel', this.onWheelBound);
       this.element.removeEventListener('contextmenu', this.onContextMenuBound);
       this.element = null;
     }
     this.keys.clear();
+    this.middleDragging = false;
     this.cancelCharge();
   }
 
@@ -266,8 +294,6 @@ export class InputController {
 
   private releaseCharge(): void {
     if (!this.charging) return;
-    // Toque rápido (<0.08 s) ejecuta golpe firme estándar (0.56-0.58) para voleas rápidas;
-    // mantener pulsado controla con precisión desde dejada suave (0.16) hasta cañonazo (1.0).
     const quickTapPower = this.chargeMode === 'serve' ? 0.58 : 0.56;
     const power = this.chargeHoldSeconds < 0.08 ? quickTapPower : this.chargePower;
     const resolvedType =
@@ -292,6 +318,12 @@ export class InputController {
     this.chargeMouseButton = null;
   }
 
+  private handleWheel(e: WheelEvent): void {
+    if (!this.enabled || this.cameraMode !== 'third-person') return;
+    e.preventDefault();
+    this.camZoom = clamp(this.camZoom + Math.sign(e.deltaY) * 0.85, 6.8, 16.0);
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.enabled) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
@@ -312,16 +344,16 @@ export class InputController {
 
     if (e.repeat) return;
 
-    if (code === 'KeyF' && this.cameraMode === 'first-person') {
+    // Cámara libre 360° disponible en 1P y en 3P
+    if (code === 'KeyF') {
       this.togglePointerLock();
       return;
     }
-    if (code === 'KeyC' && this.cameraMode === 'first-person') {
+    if (code === 'KeyC') {
       this.resetFirstPersonLook();
       return;
     }
 
-    // Teclas de golpe: 1/J/Z (izquierda) = Revés, 2/K/X (derecha) = Derecha, 3/U = Globo
     let shot: { type: ShotType; side: SwingSide } | null = null;
     if (code === 'Digit1' || code === 'KeyJ' || code === 'KeyZ') {
       shot = { type: 'rasante', side: 'backhand' };
@@ -364,10 +396,14 @@ export class InputController {
   private handleMouseMove(e: MouseEvent): void {
     if (!this.enabled || !this.element) return;
 
-    if (this.pointerLocked && this.cameraMode === 'first-person') {
+    if (this.pointerLocked || this.middleDragging) {
       const rotSpeed = 0.0028 * this.sensitivity;
-      this.fpYaw = wrapAngle(this.fpYaw - e.movementX * rotSpeed);
-      this.fpPitch = clamp(this.fpPitch - e.movementY * rotSpeed, -1.15, 1.15);
+      this.camYaw = wrapAngle(this.camYaw - e.movementX * rotSpeed);
+      this.camPitch = clamp(
+        this.camPitch - e.movementY * rotSpeed,
+        this.cameraMode === 'first-person' ? -1.15 : -0.65,
+        this.cameraMode === 'first-person' ? 1.15 : 0.65,
+      );
       return;
     }
 
@@ -377,28 +413,42 @@ export class InputController {
     this.mouseNdcY = 1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2;
     this.hasMousePos = true;
 
-    const projected = this.aimResolvers.screenToAim?.(this.mouseNdcX, this.mouseNdcY);
+    const projected = this.aimResolvers.screenToAim?.(
+      this.mouseNdcX,
+      this.mouseNdcY,
+      this.localPlayerZ,
+      !this.canChargeServe,
+    );
     if (projected) {
       this.mouseAimX = projected.aimX;
       this.mouseAimY = projected.aimY;
+      this.mouseAimWall = projected.aimWall;
+      this.mouseAimWallZ = projected.aimWallZ;
     } else if (this.cameraMode !== 'first-person') {
       this.mouseAimX = clamp(this.mouseNdcX, -1, 1);
       this.mouseAimY = clamp(this.mouseNdcY, -1, 1);
+      this.mouseAimWall = 'frontis';
+      this.mouseAimWallZ = 0;
     }
   }
 
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
 
-    if (e.button === 1 && this.cameraMode === 'first-person') {
+    // Botón central: en 1P alterna cámara libre 360°; en 3P permite arrastrar la cámara libremente
+    if (e.button === 1) {
       e.preventDefault();
-      this.togglePointerLock();
+      if (this.cameraMode === 'first-person') {
+        this.togglePointerLock();
+      } else {
+        this.middleDragging = true;
+      }
       return;
     }
 
     if (this.scheme !== 'mouse-keyboard') return;
 
-    // Clic izquierdo = Revés (pelota a la izquierda) · Clic derecho = Derecha (pelota a la derecha)
+    // Clic izquierdo = Revés (lado izquierdo) · Clic derecho = Derecha (lado derecho)
     let side: SwingSide | null = null;
     if (e.button === 0) {
       side = 'backhand';
@@ -418,7 +468,6 @@ export class InputController {
       if (!this.charging) {
         this.startCharge('rally', 'mouse', shotType, side, undefined, e.button);
       } else if (this.chargeSource === 'mouse') {
-        // Permite cambiar rápidamente de Derecha a Revés mientras se carga en rally
         this.chargeSide = side;
         this.chargeType = shotType;
         this.chargeMouseButton = e.button;
@@ -429,6 +478,9 @@ export class InputController {
   }
 
   private handleMouseUp(e: MouseEvent): void {
+    if (e.button === 1) {
+      this.middleDragging = false;
+    }
     if (this.charging && this.chargeSource === 'mouse') {
       if (this.chargeMouseButton === null || e.button === this.chargeMouseButton) {
         this.releaseCharge();
@@ -445,6 +497,8 @@ export class InputController {
         moveZ: 0,
         aimX: 0,
         aimY: 0,
+        aimWall: 'frontis',
+        aimWallZ: 0,
         effectHeld: false,
         shotRequest: null,
         serveCharging: false,
@@ -459,50 +513,61 @@ export class InputController {
     if (pad.toggleSettingsPressed) {
       this.callbacks.onToggleSettings?.();
     }
-    if (pad.centerCameraPressed && this.cameraMode === 'first-person') {
+    if (pad.centerCameraPressed) {
       this.resetFirstPersonLook();
     }
 
-    // Actualizar rotación libre 360° en primera persona
+    // Cámara libre 360° activa tanto en 1P como en 3P
+    const lookBackActive = this.keys.has('KeyR') || pad.lookBackHeld;
+    const targetBlend = lookBackActive ? 1 : 0;
+    this.lookBackBlend += (targetBlend - this.lookBackBlend) * Math.min(1, dt * 12);
+
+    const turnLeft = this.keys.has('KeyQ') ? 1 : 0;
+    const turnRight = this.keys.has('KeyE') ? 1 : 0;
+    if (turnLeft !== turnRight) {
+      this.camYaw = wrapAngle(this.camYaw + (turnLeft - turnRight) * 2.45 * dt);
+    }
+
     if (this.cameraMode === 'first-person') {
-      const lookBackActive = this.keys.has('KeyR') || pad.lookBackHeld;
-      const targetBlend = lookBackActive ? 1 : 0;
-      this.fpLookBackBlend += (targetBlend - this.fpLookBackBlend) * Math.min(1, dt * 12);
-
-      const turnLeft = this.keys.has('KeyQ') ? 1 : 0;
-      const turnRight = this.keys.has('KeyE') ? 1 : 0;
-      if (turnLeft !== turnRight) {
-        this.fpYaw = wrapAngle(this.fpYaw + (turnLeft - turnRight) * 2.45 * dt);
-      }
-
       if (pad.connected && pad.hasRightStickAim) {
-        this.fpYaw = wrapAngle(this.fpYaw - pad.rawRightX * 2.8 * dt);
-        this.fpPitch = clamp(this.fpPitch + pad.rawRightY * 2.0 * dt, -1.15, 1.15);
+        this.camYaw = wrapAngle(this.camYaw - pad.rawRightX * 2.8 * dt);
+        this.camPitch = clamp(this.camPitch + pad.rawRightY * 2.0 * dt, -1.15, 1.15);
       }
 
       if (!this.pointerLocked && this.scheme === 'mouse-keyboard' && this.hasMousePos) {
-        const glanceLimitYaw = 0.55;
+        // Giro suave más amplio (±55°) para poder mirar y apuntar directo a la pared izquierda sin pulsar teclas extra
+        const glanceLimitYaw = 0.95;
         const targetYaw = -this.mouseNdcX * glanceLimitYaw;
-        const targetPitch = clamp(0.06 + this.mouseNdcY * 0.35, -0.45, 0.55);
-        if (Math.abs(this.fpYaw) < 0.72 && turnLeft === turnRight && !pad.hasRightStickAim) {
-          this.fpYaw += (targetYaw - this.fpYaw) * Math.min(1, dt * 7.5);
-          this.fpPitch += (targetPitch - this.fpPitch) * Math.min(1, dt * 7.5);
+        const targetPitch = clamp(0.06 + this.mouseNdcY * 0.42, -0.55, 0.65);
+        if (Math.abs(this.camYaw) < 1.05 && turnLeft === turnRight && !pad.hasRightStickAim) {
+          this.camYaw += (targetYaw - this.camYaw) * Math.min(1, dt * 7.5);
+          this.camPitch += (targetPitch - this.camPitch) * Math.min(1, dt * 7.5);
         }
       }
     }
 
-    // Re-proyectar puntero 3D en cada frame para correspondencia exacta 1:1
-    if (this.cameraMode === 'first-person' && this.pointerLocked) {
-      const centerAim = this.aimResolvers.centerToAim?.();
+    // Re-proyectar puntero 3D sobre frontis y pared izquierda en cada frame
+    const allowLeftWall = !this.canChargeServe;
+    if (this.pointerLocked) {
+      const centerAim = this.aimResolvers.centerToAim?.(this.localPlayerZ, allowLeftWall);
       if (centerAim) {
         this.mouseAimX = centerAim.aimX;
         this.mouseAimY = centerAim.aimY;
+        this.mouseAimWall = centerAim.aimWall;
+        this.mouseAimWallZ = centerAim.aimWallZ;
       }
     } else if (this.scheme === 'mouse-keyboard' && this.hasMousePos) {
-      const projected = this.aimResolvers.screenToAim?.(this.mouseNdcX, this.mouseNdcY);
+      const projected = this.aimResolvers.screenToAim?.(
+        this.mouseNdcX,
+        this.mouseNdcY,
+        this.localPlayerZ,
+        allowLeftWall,
+      );
       if (projected) {
         this.mouseAimX = projected.aimX;
         this.mouseAimY = projected.aimY;
+        this.mouseAimWall = projected.aimWall;
+        this.mouseAimWallZ = projected.aimWallZ;
       }
     }
 
@@ -512,7 +577,12 @@ export class InputController {
       if (pad.shotRequest && !this.charging) {
         this.startCharge(activeMode, 'pad', pad.shotRequest, pad.swingSide ?? 'forehand');
       } else if (this.charging && this.chargeSource === 'pad') {
-        if (pad.shotHeld && pad.shotHeldSide && pad.shotHeldSide !== this.chargeSide && activeMode === 'rally') {
+        if (
+          pad.shotHeld &&
+          pad.shotHeldSide &&
+          pad.shotHeldSide !== this.chargeSide &&
+          activeMode === 'rally'
+        ) {
           this.chargeSide = pad.shotHeldSide;
         }
         if (pad.shotJustReleased && !pad.shotHeld) {
@@ -532,7 +602,6 @@ export class InputController {
             this.chargeDir = 1;
           }
         } else {
-          // En rally: sube rápido a 100% en ~0.55 s y pulsa suavemente en zona alta (0.88..1.0)
           if (this.chargePower < 1.0 && this.chargeDir > 0) {
             this.chargePower = Math.min(1.0, this.chargePower + 1.52 * dt);
             if (this.chargePower >= 1.0) this.chargeDir = -1;
@@ -583,8 +652,9 @@ export class InputController {
         ? pad.moveZ
         : keyMoveZ;
 
-    if (this.cameraMode === 'first-person') {
-      const effYaw = wrapAngle(this.fpYaw + this.fpLookBackBlend * Math.PI);
+    // Orientar movimiento según cámara en 1P o cuando la cámara 3P está girada/orbitada
+    const effYaw = wrapAngle(this.camYaw + this.lookBackBlend * Math.PI);
+    if (this.cameraMode === 'first-person' || Math.abs(effYaw) > 0.15) {
       const cos = Math.cos(effYaw);
       const sin = Math.sin(effYaw);
       const worldMoveX = moveX * cos + moveZ * sin;
@@ -593,22 +663,37 @@ export class InputController {
       moveZ = clamp(worldMoveZ, -1, 1);
     }
 
-    const aimX =
-      this.cameraMode === 'first-person' && this.pointerLocked
-        ? this.mouseAimX
-        : usePadAim && this.cameraMode !== 'first-person'
-          ? pad.aimX
-          : this.scheme === 'mouse-keyboard'
-            ? this.mouseAimX
-            : clamp(moveX * 0.85, -1, 1);
-    const aimY =
-      this.cameraMode === 'first-person' && this.pointerLocked
-        ? this.mouseAimY
-        : usePadAim && this.cameraMode !== 'first-person'
-          ? pad.aimY
-          : this.scheme === 'mouse-keyboard'
-            ? this.mouseAimY
-            : clamp(-moveZ * 0.55, -0.7, 0.8);
+    let aimX: number;
+    let aimY: number;
+    let aimWall: AimWall = 'frontis';
+    let aimWallZ = 0;
+
+    if (this.pointerLocked) {
+      aimX = this.mouseAimX;
+      aimY = this.mouseAimY;
+      aimWall = this.mouseAimWall;
+      aimWallZ = this.mouseAimWallZ;
+    } else if (usePadAim && this.cameraMode !== 'first-person') {
+      aimX = pad.aimX;
+      aimY = pad.aimY;
+      // En mando, empujar el stick derecho a fondo a la izquierda apunta a la pared izquierda (dos paredes)
+      if (allowLeftWall && pad.rawRightX < -0.88 && this.localPlayerZ > 3.0) {
+        aimWall = 'left_wall';
+        aimWallZ = clamp(
+          2.2 + ((1 - clamp(pad.rawRightY, -1, 1)) * 0.5) * Math.min(10.0, this.localPlayerZ - 2.6),
+          1.2,
+          Math.max(1.6, this.localPlayerZ - 1.2),
+        );
+      }
+    } else if (this.scheme === 'mouse-keyboard') {
+      aimX = this.mouseAimX;
+      aimY = this.mouseAimY;
+      aimWall = this.mouseAimWall;
+      aimWallZ = this.mouseAimWallZ;
+    } else {
+      aimX = clamp(moveX * 0.85, -1, 1);
+      aimY = clamp(-moveZ * 0.55, -0.7, 0.8);
+    }
 
     const effectHeld = keyEffectHeld || pad.effectHeld;
 
@@ -630,6 +715,8 @@ export class InputController {
       moveZ,
       aimX,
       aimY,
+      aimWall: allowLeftWall ? aimWall : 'frontis',
+      aimWallZ: allowLeftWall ? aimWallZ : 0,
       effectHeld,
       shotRequest,
       swingSide,

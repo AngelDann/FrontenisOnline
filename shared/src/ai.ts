@@ -132,6 +132,8 @@ export function computeBotInput(
   let shotRequest: ShotType | null = null;
   let aimX = 0;
   let aimY = 0;
+  let aimWall: 'frontis' | 'left_wall' = 'frontis';
+  let aimWallZ = 0;
   let effectHeld = false;
 
   if (myTurn) {
@@ -169,6 +171,21 @@ export function computeBotInput(
         aimX = clamp(openSide * prof.aimSpread + (r2 - 0.5) * 0.45, -0.95, 0.95);
         aimY = shotRequest === 'alta' ? 0.35 : -0.25 + r2 * 0.4;
         effectHeld = r2 < prof.effectChance;
+        // En dificultades media/difícil, el bot busca ocasionalmente dos paredes táctico
+        if (
+          difficulty !== 'facil' &&
+          shotRequest === 'rasante' &&
+          bot.x >= 2.4 &&
+          bot.x <= 6.2 &&
+          bot.z >= 10.5 &&
+          bot.z <= 22.0 &&
+          r1 > 0.78
+        ) {
+          aimWall = 'left_wall';
+          aimWallZ = clamp(2.8 + r2 * 3.4, 2.2, bot.z - 4.0);
+          aimX = -1;
+          aimY = 0.05;
+        }
       }
     } else {
       // Cobertura táctica del compañero
@@ -223,6 +240,8 @@ export function computeBotInput(
     moveZ: clamp((dz / dist) * speedScale, -1, 1),
     aimX,
     aimY,
+    aimWall,
+    aimWallZ,
     effectHeld,
     shotRequest,
     swingSide: shotRequest ? botSide : undefined,

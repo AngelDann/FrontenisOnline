@@ -59,7 +59,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <div>
                   <div className="font-bold text-sm">Teclado + Mouse</div>
                   <div className="text-xs text-slate-300 mt-0.5">
-                    WASD/Flechas moverte · Mouse apunta 1:1 en el frontis · Mantén Clic Izq (Revés) o Clic Der (Derecha) para cargar fuerza y suelta para golpear · Apuntar arriba (Globo) · Shift/Espacio (Efecto +)
+                    WASD/Flechas moverte · Mouse apunta 1:1 en Frontis o Pared Izquierda (Dos paredes) · Mantén Clic Izq (Revés) o Clic Der (Derecha) para cargar fuerza · Q/E/F/R/C + Rueda controlan cámara libre 360°
                   </div>
                 </div>
               </button>
@@ -186,7 +186,7 @@ export function SettingsModal({ settings, gamepadInfo, onChange, onClose }: Sett
                 <Video className="w-4 h-4 shrink-0 mt-0.5 text-limefront" />
                 <div>
                   <div className="font-bold text-xs">Tercera persona (3P)</div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">Vista amplia detrás</div>
+                  <div className="text-[11px] text-slate-300 mt-0.5">Órbita libre 360° (Q/E/F/Rueda)</div>
                 </div>
               </button>
 

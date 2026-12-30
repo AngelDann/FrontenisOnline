@@ -451,3 +451,82 @@ test('Barra de carga en rally: golpe cargado al 100% sale mucho más rápido que
   const fullKmh = speedToKmh(full.vx, full.vy, full.vz);
   assert.ok(fullKmh > softKmh + 40, `Carga 100% (${fullKmh} km/h) debería superar por >40 km/h a carga 18% (${softKmh} km/h)`);
 });
+
+test('Dos paredes (pared izquierda -> frontis): tiro bien angulado rebota en pared izq y llega válido al frontis', () => {
+  const shot = computeShotVelocity({
+    x: 4.0,
+    y: 1.35,
+    z: 16.0,
+    shotType: 'rasante',
+    aimX: -1,
+    aimY: 0.1,
+    aimWall: 'left_wall',
+    aimWallZ: 4.5,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'backhand',
+    quality: 'perfecto',
+    shotPower: 0.85,
+  });
+
+  const ball = createInitialBall(4.0, 1.35, 16.0);
+  ball.vx = shot.vx;
+  ball.vy = shot.vy;
+  ball.vz = shot.vz;
+  ball.spinX = shot.spinX;
+  ball.spinY = shot.spinY;
+  ball.isServeBall = false;
+
+  let hitSideFirst = false;
+  let reachedFrontis = false;
+  for (let i = 0; i < 240; i++) {
+    const res = stepBallPhysics(ball, FIXED_DT, 'olimpico');
+    assert.equal(res.fault, null, `Dos paredes bien ejecutado no debería hacer falta: ${res.fault}`);
+    if (ball.touchedSideWall && !ball.hitFrontis) hitSideFirst = true;
+    if (ball.hitFrontis) {
+      reachedFrontis = true;
+      break;
+    }
+  }
+  assert.ok(hitSideFirst, 'La pelota debe tocar primero la pared izquierda');
+  assert.ok(reachedFrontis, 'Tras rebotar en la pared izquierda, la pelota debe impactar el frontis');
+});
+
+test('Dos paredes con ángulo demasiado cerrado a la pared izquierda sale fuera del frontis', () => {
+  const shot = computeShotVelocity({
+    x: 8.8,
+    y: 1.35,
+    z: 14.0,
+    shotType: 'rasante',
+    aimX: -1,
+    aimY: 0.15,
+    aimWall: 'left_wall',
+    aimWallZ: 12.2,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.9,
+  });
+
+  const ball = createInitialBall(8.8, 1.35, 14.0);
+  ball.vx = shot.vx;
+  ball.vy = shot.vy;
+  ball.vz = shot.vz;
+  ball.isServeBall = false;
+
+  let fault: string | null = null;
+  for (let i = 0; i < 240; i++) {
+    const res = stepBallPhysics(ball, FIXED_DT, 'olimpico');
+    if (res.fault) {
+      fault = res.fault;
+      break;
+    }
+  }
+  assert.ok(
+    fault === 'fuera_frontis' || fault === 'fuera_contracancha' || fault === 'no_llego',
+    `Un ángulo imposible en pared izquierda debería fallar, fue: ${fault}`,
+  );
+});

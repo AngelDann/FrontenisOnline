@@ -131,6 +131,8 @@ export class FrontenisMatchEngine {
         expectedSide: null,
         aimX: 0,
         aimY: 0,
+        aimWall: 'frontis',
+        aimWallZ: 0,
         effectActive: false,
         hitCooldown: 0,
       };
@@ -177,6 +179,8 @@ export class FrontenisMatchEngine {
       moveZ: clamp(input.moveZ, -1, 1),
       aimX: clamp(input.aimX, -1, 1),
       aimY: clamp(input.aimY, -1, 1),
+      aimWall: input.aimWall === 'left_wall' ? 'left_wall' : 'frontis',
+      aimWallZ: clamp(input.aimWallZ ?? 0, 0, 39),
       effectHeld: Boolean(input.effectHeld),
       shotRequest: null,
       swingSide: input.swingSide,
@@ -321,6 +325,8 @@ export class FrontenisMatchEngine {
 
       player.aimX = input.aimX;
       player.aimY = input.aimY;
+      player.aimWall = input.aimWall === 'left_wall' ? 'left_wall' : 'frontis';
+      player.aimWallZ = clamp(input.aimWallZ ?? 0, 0, 39);
       player.effectActive = input.effectHeld;
       player.serveCharging =
         state.phase === 'serve_ready' &&
@@ -567,6 +573,8 @@ export class FrontenisMatchEngine {
       shotType,
       aimX: player.aimX,
       aimY: player.aimY,
+      aimWall: isServe ? 'frontis' : player.aimWall,
+      aimWallZ: isServe ? 0 : player.aimWallZ,
       effectActive: player.effectActive,
       isServe,
       ruleSet: state.config.ruleSet,

@@ -25,6 +25,7 @@ interface GameHUDProps {
   pingMs: number | null;
   effectActive: boolean;
   localAimX: number;
+  localAimWall: 'frontis' | 'left_wall';
   currentTrackName: string;
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
@@ -60,6 +61,7 @@ export function GameHUD({
   pingMs,
   effectActive,
   localAimX,
+  localAimWall,
   currentTrackName,
   serveChargeState,
   fpLook,
@@ -136,8 +138,8 @@ export function GameHUD({
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 md:p-5">
-      {/* Crosshair sutil al centro cuando la mira libre 360° está activa en 1P */}
-      {cameraMode === 'first-person' && fpLook.pointerLocked && (
+      {/* Crosshair sutil al centro cuando la mira libre 360° está activa */}
+      {fpLook.pointerLocked && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
           <div className="w-2.5 h-2.5 rounded-full border-2 border-limefront bg-white/70 shadow-[0_0_8px_rgba(217,255,63,0.9)]" />
         </div>
@@ -185,36 +187,34 @@ export function GameHUD({
             </div>
           )}
 
-          {cameraMode === 'first-person' && (
-            <div className="flex items-center gap-2 pointer-events-auto">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
-                <Compass className="w-3.5 h-3.5" />
-                <span>{headingLabel}</span>
-              </div>
-              <button
-                type="button"
-                onClick={onTogglePointerLock}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold transition ${
-                  fpLook.pointerLocked
-                    ? 'text-limefront border-limefront/50'
-                    : 'text-white hover:border-cyan-400/50'
-                }`}
-                title="Alternar cámara libre 360° con mouse (tecla F)"
-              >
-                {fpLook.pointerLocked ? (
-                  <>
-                    <Lock className="w-3 h-3" />
-                    <span>360° Activo · Esc</span>
-                  </>
-                ) : (
-                  <>
-                    <Unlock className="w-3 h-3" />
-                    <span>Libre 360° (F)</span>
-                  </>
-                )}
-              </button>
+          <div className="flex items-center gap-2 pointer-events-auto">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
+              <Compass className="w-3.5 h-3.5" />
+              <span>{headingLabel}</span>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={onTogglePointerLock}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold transition ${
+                fpLook.pointerLocked
+                  ? 'text-limefront border-limefront/50'
+                  : 'text-white hover:border-cyan-400/50'
+              }`}
+              title="Alternar cámara libre 360° con mouse (tecla F)"
+            >
+              {fpLook.pointerLocked ? (
+                <>
+                  <Lock className="w-3 h-3" />
+                  <span>360° Activo · Esc</span>
+                </>
+              ) : (
+                <>
+                  <Unlock className="w-3 h-3" />
+                  <span>Cámara 360° (F)</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Sup. centro: Marcador principal + subcápsula SETS/MODO/PING */}
@@ -385,7 +385,9 @@ export function GameHUD({
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-slate-300">{serveDirLabel}</span>
+                <span className={localAimWall === 'left_wall' ? 'text-cyan-300 font-extrabold' : 'text-slate-300'}>
+                  {localAimWall === 'left_wall' ? '🧱 2 Paredes (Izq)' : serveDirLabel}
+                </span>
                 <span className="font-mono text-white tabular-nums">{rallyPowerPct}%</span>
               </div>
             </div>
@@ -591,13 +593,11 @@ export function GameHUD({
         {showControlsHint && (
           <div className="flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
             <div className="px-3 py-1 rounded-full bg-slate-950/70 border border-white/10 text-[11px] text-slate-300">
-              {cameraMode === 'first-person'
-                ? 'Q/E Girar 360° · R Ver atrás · C Centrar · F Libre 360° · '
-                : ''}
+              {'Q/E Girar cámara 360° · R Ver atrás · C Centrar · F Libre 360° · '}
               {controlScheme === 'gamepad'
-                ? 'Stick Izq Mover · Stick Der Mira · Mantén LT/RT Cargar Revés/Derecha · B/Y Globo · LB/RB Efecto+ · L3 Atrás · R3 Centrar'
+                ? 'Stick Izq Mover · Stick Der Mira (izq a fondo = 2 Paredes) · Mantén LT/RT Cargar Revés/Derecha · B/Y Globo · LB/RB Efecto+'
                 : controlScheme === 'mouse-keyboard'
-                  ? 'WASD Mover · Mouse Mira · Mantén Clic Izq (Revés) / Clic Der (Derecha) para cargar fuerza · Apuntar arriba Globo · Shift Efecto+ · V 1P/3P'
+                  ? 'WASD Mover · Mouse apunta Frontis o Pared Izq (2 Paredes) · Rueda Zoom · Mantén Clic Izq (Revés) / Clic Der (Derecha) · V 1P/3P'
                   : 'WASD Mover · Mantén J/1 (Revés) / K/2 (Derecha) cargar fuerza · U/3 Globo · L/Shift Efecto+ · V 1P/3P'}
             </div>
 

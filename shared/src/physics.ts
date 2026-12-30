@@ -20,6 +20,7 @@ import {
 } from './constants.js';
 import {
   SHOT_QUALITY_META,
+  type AimWall,
   type BallState,
   type BouncePrediction,
   type PointReason,
@@ -359,6 +360,97 @@ function solveDragCompensatedVelocity(params: {
   return { vx, vy, vz };
 }
 
+/**
+ * Resuelve la velocidad inicial (vx, vy, vz) hacia un punto en la PARED IZQUIERDA (x = BALL_RADIUS, y = targetY, z = targetZ)
+ * compensando el arrastre cuadrático, la gravedad y el efecto Magnus para tiros de "dos paredes" (pared lateral -> frontis).
+ */
+function solveDragCompensatedVelocityToLeftWall(params: {
+  x: number;
+  y: number;
+  z: number;
+  targetY: number;
+  targetZ: number;
+  launchSpeedXZ: number;
+  spinX: number;
+  spinY: number;
+}): { vx: number; vy: number; vz: number } {
+  const { x, y, z, targetY, targetZ, launchSpeedXZ, spinX, spinY } = params;
+  const dx = BALL_RADIUS - x;
+  const dz = targetZ - z;
+  const horizDist = Math.max(0.8, Math.hypot(dx, dz));
+  const dirX = dx / horizDist;
+  const dirZ = dz / horizDist;
+
+  let vx = dirX * launchSpeedXZ;
+  let vz = dirZ * launchSpeedXZ;
+
+  const avgDrag = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * launchSpeedXZ * 0.72;
+  const estT = (horizDist / launchSpeedXZ) * (1 + 0.5 * avgDrag * (horizDist / launchSpeedXZ));
+  let vy = (targetY - y + 0.5 * GRAVITY * estT * estT) / Math.max(0.06, estT);
+
+  const subDt = 1 / 120;
+  for (let iter = 0; iter < 4; iter++) {
+    let sx = x;
+    let sy = y;
+    let sz = z;
+    let svx = vx;
+    let svy = vy;
+    let svz = vz;
+    let spX = spinX;
+    let spY = spinY;
+    let t = 0;
+
+    for (let step = 0; step < 240; step++) {
+      const spd = Math.hypot(svx, svy, svz);
+      const drag = AIR_DRAG_LINEAR + AIR_DRAG_QUADRATIC * spd;
+      const mX = spX * Math.abs(svz) * 0.08;
+      const mY = spY * Math.abs(svz) * 0.045;
+      svx += (mX - svx * drag) * subDt;
+      svy += (-GRAVITY + mY - svy * drag * 0.85) * subDt;
+      svz += -svz * drag * subDt;
+      sx += svx * subDt;
+      sy += svy * subDt;
+      sz += svz * subDt;
+      spX *= Math.pow(0.84, subDt);
+      spY *= Math.pow(0.86, subDt);
+      t += subDt;
+      if (sx <= BALL_RADIUS || sz <= BALL_RADIUS || svx >= -0.25) break;
+    }
+
+    const safeT = Math.max(0.08, t);
+    const errZ = targetZ - sz;
+    const errY = targetY - sy;
+    vz += (errZ / safeT) * 0.95;
+    vy += (errY / safeT) * 1.05;
+    // Mantener la rapidez horizontal objetivo sin romper la geometría del rebote
+    const curHoriz = Math.hypot(vx, vz);
+    if (curHoriz > 1) {
+      const scale = launchSpeedXZ / curHoriz;
+      vx *= scale;
+      vz *= scale;
+    }
+    vy = clamp(vy, -3.0, 24.0);
+    if (Math.abs(errZ) < 0.05 && Math.abs(errY) < 0.04) break;
+  }
+
+  return { vx, vy, vz };
+}
+
+/**
+ * Estima en qué coordenada X del frontis (z = 0) impactará un tiro a la pared izquierda
+ * lanzado desde (playerX, playerZ) hacia (0, wallZ). Útil para la vista previa de "dos paredes".
+ */
+export function estimateLeftWallBankFrontisX(
+  playerX: number,
+  playerZ: number,
+  wallZ: number,
+): number {
+  const dx = Math.max(0.15, playerX - BALL_RADIUS);
+  const dz = Math.max(0.25, playerZ - wallZ);
+  // Tras el rebote: |vx_after / vz_after| ≈ (SIDE_WALL_RESTITUTION / 0.91) * (dx / dz)
+  return (SIDE_WALL_RESTITUTION / 0.91) * (dx / dz) * Math.max(0.1, wallZ);
+}
+
 export interface EvaluateShotQualityParams {
   isServe: boolean;
   servePower?: number;
@@ -501,6 +593,8 @@ export function computeShotVelocity(params: {
   shotType: ShotType;
   aimX: number;
   aimY: number;
+  aimWall?: AimWall;
+  aimWallZ?: number;
   effectActive: boolean;
   isServe: boolean;
   ruleSet: RuleSet;
@@ -517,6 +611,8 @@ export function computeShotVelocity(params: {
     shotType,
     aimX,
     aimY,
+    aimWall = 'frontis',
+    aimWallZ = 0,
     effectActive,
     isServe,
     ruleSet,
@@ -735,6 +831,47 @@ export function computeShotVelocity(params: {
   }
 
   launchSpeedZ = clamp(launchSpeedZ, 16.0, 68.0);
+
+  // Tiro a PARED IZQUIERDA ("Dos paredes" / carambola hacia el frontis)
+  if (aimWall === 'left_wall' && x > BALL_RADIUS + 0.25 && z > 1.2) {
+    const clampedWallZ = clamp(aimWallZ, 0.45, Math.max(0.8, z - 0.55));
+    const bankTargetY = clamp(
+      shotType === 'alta'
+        ? Math.max(aimPt.y, 4.6) + qc.yBias * 0.35
+        : aimPt.y + qc.yBias * 0.55 + 0.45,
+      1.65,
+      8.6,
+    );
+    // Velocidad diagonal ligeramente reforzada para cubrir pared izquierda + tramo al frontis
+    const bankSpeed = clamp(launchSpeedZ * 1.12, 18.0, 70.0);
+    const { vx, vy, vz } = solveDragCompensatedVelocityToLeftWall({
+      x,
+      y,
+      z,
+      targetY: bankTargetY,
+      targetZ: clampedWallZ,
+      launchSpeedXZ: bankSpeed,
+      spinX,
+      spinY,
+    });
+
+    const touchTag = shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+    const label = `Dos paredes · ${touchTag}${SHOT_QUALITY_META[resolvedQuality].short} · ${sideLabel}`;
+
+    return {
+      vx,
+      vy,
+      vz,
+      spinX,
+      spinY,
+      label,
+      dir: effectActive ? 'down-left' : 'left',
+      targetX: BALL_RADIUS,
+      targetY: bankTargetY,
+      quality: resolvedQuality,
+      swingSide,
+    };
+  }
 
   const { vx, vy, vz } = solveDragCompensatedVelocity({
     x,

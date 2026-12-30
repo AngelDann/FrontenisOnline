@@ -1,4 +1,6 @@
 import {
+  COURT_LENGTH,
+  COURT_WIDTH,
   CUADRO_3_Z,
   CUADRO_5_Z,
   FRONTIS_AIM_MAX_X,
@@ -9,6 +11,7 @@ import {
   clamp,
   frontisPointToAim,
   getRequiredSwingSide,
+  type AimWall,
   type CameraMode,
   type MatchState,
 } from '@frontenis/shared';
@@ -37,7 +40,9 @@ export class FrontenisScene {
   private fpBobPhase = 0;
   private raycaster = new THREE.Raycaster();
   private frontisPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-  private hitPoint = new THREE.Vector3();
+  private leftWallPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+  private frontisHit = new THREE.Vector3();
+  private leftWallHit = new THREE.Vector3();
   private ndcVec = new THREE.Vector2();
   private fpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private fpQuat = new THREE.Quaternion();
@@ -130,32 +135,100 @@ export class FrontenisScene {
   }
 
   /**
-   * Proyecta coordenadas NDC de pantalla (-1..1) directamente sobre el plano del frontis (z = 0).
-   * Garantiza apuntado exacto 1:1 bajo el cursor del mouse en todo el frontis.
+   * Proyecta coordenadas NDC de pantalla (-1..1) sobre AMBAS paredes jugables:
+   * el frontis (z = 0) y la pared izquierda (x = 0) para tiros de "dos paredes".
    */
-  public projectScreenToFrontisAim(
+  public projectScreenToCourtAim(
     ndcX: number,
     ndcY: number,
-  ): { aimX: number; aimY: number } | null {
+    playerZ = 18.0,
+    allowLeftWall = true,
+  ): { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null {
     this.camera.updateMatrixWorld();
     this.ndcVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
 
-    // Rechazar rayos que apuntan hacia atrás (opuestos al frontis)
-    if (this.raycaster.ray.direction.z >= -0.02) {
-      return null;
+    const origin = this.raycaster.ray.origin;
+    const dir = this.raycaster.ray.direction;
+
+    let bestDist = Infinity;
+    let best: { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null = null;
+
+    // 1) Intersección directa con la PARED IZQUIERDA (x = 0) para "dos paredes"
+    if (allowLeftWall && dir.x < -0.015) {
+      const hitL = this.raycaster.ray.intersectPlane(this.leftWallPlane, this.leftWallHit);
+      const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(1.8, playerZ - 0.55));
+      if (hitL && hitL.z >= 0.25 && hitL.z <= maxWallZ && hitL.y >= 0.4 && hitL.y <= 10.6) {
+        const dist = origin.distanceTo(hitL);
+        if (dist < bestDist) {
+          bestDist = dist;
+          const clampedY = clamp(hitL.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
+          const aim = frontisPointToAim(FRONTIS_AIM_MIN_X, clampedY);
+          best = {
+            aimX: -1,
+            aimY: aim.aimY,
+            aimWall: 'left_wall',
+            aimWallZ: clamp(hitL.z, 0.45, maxWallZ),
+          };
+        }
+      }
     }
 
-    const hit = this.raycaster.ray.intersectPlane(this.frontisPlane, this.hitPoint);
-    if (!hit) return null;
+    // 2) Intersección directa con el FRONTIS (z = 0)
+    if (dir.z < -0.015) {
+      const hitF = this.raycaster.ray.intersectPlane(this.frontisPlane, this.frontisHit);
+      if (hitF && hitF.x >= -0.1 && hitF.x <= COURT_WIDTH + 0.8 && hitF.y >= 0.2 && hitF.y <= 11.2) {
+        const dist = origin.distanceTo(hitF);
+        if (dist < bestDist) {
+          bestDist = dist;
+          const clampedX = clamp(hitF.x, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
+          const clampedY = clamp(hitF.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
+          const aim = frontisPointToAim(clampedX, clampedY);
+          best = {
+            aimX: aim.aimX,
+            aimY: aim.aimY,
+            aimWall: 'frontis',
+            aimWallZ: 0,
+          };
+        }
+      }
+    }
 
-    const clampedX = clamp(hit.x, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
-    const clampedY = clamp(hit.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
-    return frontisPointToAim(clampedX, clampedY);
+    if (best) return best;
+
+    // Respaldo suave si el cursor está ligeramente fuera del marco mirando hacia adelante
+    if (dir.z < -0.02) {
+      const hitF = this.raycaster.ray.intersectPlane(this.frontisPlane, this.frontisHit);
+      if (hitF) {
+        if (allowLeftWall && hitF.x < 0 && dir.x < -0.015) {
+          const hitL = this.raycaster.ray.intersectPlane(this.leftWallPlane, this.leftWallHit);
+          const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(1.8, playerZ - 0.55));
+          if (hitL && hitL.z > 0.25) {
+            const clampedY = clamp(hitL.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
+            const aim = frontisPointToAim(FRONTIS_AIM_MIN_X, clampedY);
+            return {
+              aimX: -1,
+              aimY: aim.aimY,
+              aimWall: 'left_wall',
+              aimWallZ: clamp(hitL.z, 0.45, maxWallZ),
+            };
+          }
+        }
+        const clampedX = clamp(hitF.x, FRONTIS_AIM_MIN_X, FRONTIS_AIM_MAX_X);
+        const clampedY = clamp(hitF.y, FRONTIS_AIM_MIN_Y, FRONTIS_AIM_MAX_Y);
+        const aim = frontisPointToAim(clampedX, clampedY);
+        return { aimX: aim.aimX, aimY: aim.aimY, aimWall: 'frontis', aimWallZ: 0 };
+      }
+    }
+
+    return null;
   }
 
-  public projectCameraCenterToFrontisAim(): { aimX: number; aimY: number } | null {
-    return this.projectScreenToFrontisAim(0, 0);
+  public projectCameraCenterToCourtAim(
+    playerZ = 18.0,
+    allowLeftWall = true,
+  ): { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null {
+    return this.projectScreenToCourtAim(0, 0, playerZ, allowLeftWall);
   }
 
   public renderIdleBackground(dt: number): void {
@@ -184,7 +257,9 @@ export class FrontenisScene {
     localAimY: number,
     localEffect: boolean,
     dt: number,
-    fpLook: { yaw: number; pitch: number } = { yaw: 0, pitch: 0.06 },
+    cameraLook: { yaw: number; pitch: number; zoom?: number } = { yaw: 0, pitch: 0.06, zoom: 10.5 },
+    localAimWall: AimWall = 'frontis',
+    localAimWallZ = 0,
   ): void {
     this.ballRenderer.group.visible = true;
 
@@ -252,6 +327,9 @@ export class FrontenisScene {
       localEffect,
       showReticle,
       dt,
+      state.phase === 'serve_ready' ? 'frontis' : localAimWall,
+      localAimWallZ,
+      localPlayer ? { x: localPlayer.x, z: localPlayer.z } : undefined,
     );
 
     if (state.ball.lastShotId !== this.lastShakeShotId) {
@@ -285,7 +363,7 @@ export class FrontenisScene {
       this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 24));
 
       // Rotación libre 360° horizontal (yaw) y ±66° vertical (pitch)
-      this.fpEuler.set(fpLook.pitch, fpLook.yaw, 0, 'YXZ');
+      this.fpEuler.set(cameraLook.pitch, cameraLook.yaw, 0, 'YXZ');
       this.fpQuat.setFromEuler(this.fpEuler);
       this.camera.quaternion.slerp(this.fpQuat, Math.min(1, dt * 26));
 
@@ -298,25 +376,62 @@ export class FrontenisScene {
           : 'either';
       this.fpRacket.sync(localPlayer, localEffect, dt, expectedReadySide);
     } else {
-      // Tercera persona equilibrada para jugador de 1.65 m frente a frontis de 10 m
+      // Tercera persona libre 360° alrededor del jugador + encuadre dinámico de pared izquierda y frontis
       this.fpRacket.setVisible(false);
 
       const shakeAmp = this.shakeTimer > 0 ? this.shakeTimer * 0.42 : 0;
       const shakeX = shakeAmp > 0 ? Math.sin(performance.now() * 0.08) * shakeAmp : 0;
       const shakeY = shakeAmp > 0 ? Math.cos(performance.now() * 0.11) * shakeAmp : 0;
 
-      const focusX = localPlayer ? localPlayer.x * 0.34 + state.ball.x * 0.14 + 3.2 : 5.6;
-      const focusZ = localPlayer ? Math.max(21.5, Math.min(44.0, localPlayer.z + 10.5)) : 31.0;
-      const focusY = localPlayer ? 5.2 + Math.max(0, (localPlayer.z - 14) * 0.065) : 5.8;
+      const orbitYaw = cameraLook.yaw;
+      const orbitZoom = clamp(cameraLook.zoom ?? 10.5, 6.8, 16.0);
+      const isFreeOrbited = Math.abs(orbitYaw) > 0.04;
 
-      this.camTargetPos.set(focusX + shakeX, focusY + shakeY, focusZ);
-      this.camLookTarget.set(
-        localPlayer ? localPlayer.x * 0.22 + state.ball.x * 0.18 + 2.6 : 4.8,
-        1.95 + Math.min(1.4, state.ball.y * 0.14),
-        2.4,
-      );
+      if (localPlayer && isFreeOrbited) {
+        // Órbita libre 360° alrededor del jugador (permite mirar pared izquierda, rebote trasero, contracancha y frontis)
+        const sinY = Math.sin(orbitYaw);
+        const cosY = Math.cos(orbitYaw);
+        const camHeight = clamp(4.6 - cameraLook.pitch * 3.8, 1.9, 10.5);
+        const rawCamX = localPlayer.x + sinY * orbitZoom;
+        const rawCamZ = localPlayer.z + cosY * orbitZoom;
 
-      const camLerp = Math.min(1, dt * 6.5);
+        // Mantener la cámara dentro de las paredes para no atravesar frontis ni pared izquierda
+        const clampedCamX = clamp(rawCamX, 0.9, 24.0);
+        const clampedCamZ = clamp(rawCamZ, 1.2, COURT_LENGTH + 6.5);
+
+        this.camTargetPos.set(clampedCamX + shakeX, camHeight + shakeY, clampedCamZ);
+        const lookAheadDist = 11.0;
+        const lookX = localPlayer.x - sinY * lookAheadDist;
+        const lookZ = localPlayer.z - cosY * lookAheadDist;
+        const lookY = clamp(2.1 + cameraLook.pitch * 5.0, 0.8, 7.5);
+        this.camLookTarget.set(lookX, lookY, lookZ);
+      } else {
+        // Encuadre táctico por defecto que se abre automáticamente hacia la pared izquierda cuando apuntas a "dos paredes"
+        const wallFocusBlend = localAimWall === 'left_wall' ? 1 : 0;
+        const zoomOffset = orbitZoom - 10.5;
+        const focusX = localPlayer
+          ? localPlayer.x * 0.36 + state.ball.x * 0.12 + 3.2 + wallFocusBlend * 1.65
+          : 5.6;
+        const focusZ = localPlayer
+          ? clamp(localPlayer.z + orbitZoom, 18.0, COURT_LENGTH + 6.0)
+          : 31.0;
+        const focusY = localPlayer
+          ? clamp(5.1 + Math.max(0, (localPlayer.z - 14) * 0.06) + zoomOffset * 0.18, 3.4, 9.2)
+          : 5.8;
+
+        this.camTargetPos.set(focusX + shakeX, focusY + shakeY, focusZ);
+        const baseLookX = localPlayer ? localPlayer.x * 0.24 + state.ball.x * 0.16 + 2.4 : 4.8;
+        const baseLookZ = 2.4;
+        const wallLookX = 0.85;
+        const wallLookZ = clamp(localAimWallZ * 0.65, 1.5, 18.0);
+        this.camLookTarget.set(
+          baseLookX + (wallLookX - baseLookX) * wallFocusBlend * 0.65,
+          1.95 + Math.min(1.6, state.ball.y * 0.14) + wallFocusBlend * 0.35,
+          baseLookZ + (wallLookZ - baseLookZ) * wallFocusBlend * 0.7,
+        );
+      }
+
+      const camLerp = Math.min(1, dt * (isFreeOrbited ? 11.0 : 6.8));
       this.camera.position.lerp(this.camTargetPos, camLerp);
       this.camera.lookAt(this.camLookTarget);
     }
