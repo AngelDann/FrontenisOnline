@@ -84,6 +84,7 @@ export function loadTempProfile(): PlayerProfile {
           kitColor: parsed.kitColor || 'dark',
           characterId: resolveCharacterId(parsed.characterId),
           racketId: resolveRacketId(parsed.racketId),
+          isGuest: true,
         };
         sessionStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
         return profile;
@@ -99,6 +100,7 @@ export function loadTempProfile(): PlayerProfile {
     kitColor: 'dark',
     characterId: 'pelotari',
     racketId: 'clasica',
+    isGuest: true,
   };
   saveTempProfile(fresh);
   return fresh;
@@ -113,6 +115,7 @@ export function saveTempProfile(profile: PlayerProfile): void {
       kitColor: profile.kitColor || 'dark',
       characterId: resolveCharacterId(profile.characterId),
       racketId: resolveRacketId(profile.racketId),
+      isGuest: true,
     };
     sessionStorage.setItem(PROFILE_KEY, JSON.stringify(clean));
     localStorage.setItem(PROFILE_KEY, JSON.stringify(clean));

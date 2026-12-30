@@ -11,6 +11,7 @@ import {
   type MatchConfig,
   type MatchFormat,
   type PlayerProfile,
+  type RoomChatMessage,
   type RoomState,
   type RoomSummary,
   type RuleSet,
@@ -22,6 +23,7 @@ import {
   Check,
   Copy,
   Crown,
+  Eye,
   Globe,
   Loader2,
   Play,
@@ -44,6 +46,7 @@ import { AvatarBadge } from './AvatarBadge';
 import { BallIcon, BallTypePicker } from './BallTypePicker';
 import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
+import { RoomChat } from './RoomChat';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
@@ -53,13 +56,23 @@ interface LobbyScreenProps {
   serverOnline: boolean;
   errorMsg: string | null;
   onRefreshRooms: () => void;
-  onCreateRoom: (config: MatchConfig, isPublic: boolean) => void;
+  onCreateRoom: (
+    config: MatchConfig,
+    isPublic: boolean,
+    allowQueue: boolean,
+    maxOccupancy: number,
+  ) => void;
   onJoinRoom: (code: string) => void;
   onQuickMatch: (mode: GameMode) => void;
   onLeaveRoom: () => void;
   onSwitchTeam: (targetSlot?: number) => void;
   onToggleBot: (slotIndex: number) => void;
   onUpdateConfig: (partial: Partial<MatchConfig>) => void;
+  onUpdateSettings: (settings: { allowQueue?: boolean; maxOccupancy?: number }) => void;
+  onMoveToQueue: () => void;
+  onToggleQueueStatus: () => void;
+  chatMessages: RoomChatMessage[];
+  onSendChat: (text: string) => void;
   onOpenLoadout: (tab?: LoadoutTab) => void;
   onStartMatch: () => void;
   onBack: () => void;
@@ -80,6 +93,11 @@ export function LobbyScreen({
   onSwitchTeam,
   onToggleBot,
   onUpdateConfig,
+  onUpdateSettings,
+  onMoveToQueue,
+  onToggleQueueStatus,
+  chatMessages,
+  onSendChat,
   onOpenLoadout,
   onStartMatch,
   onBack,
@@ -93,6 +111,8 @@ export function LobbyScreen({
   const [ballType, setBallType] = useState<BallType>('olimpica');
   const [format, setFormat] = useState<MatchFormat>('quick7');
   const [isPublic, setIsPublic] = useState(true);
+  const [allowQueue, setAllowQueue] = useState(true);
+  const [maxOccupancy, setMaxOccupancy] = useState(8);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -437,6 +457,154 @@ export function LobbyScreen({
             ))}
           </div>
 
+          {/* Gradas y cola de espera (cuando la sala permite cola o tiene espectadores) */}
+          {(room.allowQueue || isHost) && (
+            <div className="rounded-xl bg-slate-900/65 border border-cyan-400/25 p-3.5 mb-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Eye className="w-4 h-4 text-cyan-300" />
+                  <span className="font-display font-bold text-xs uppercase tracking-wider text-cyan-200">
+                    Gradas y Cola de Espera
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px] font-bold text-slate-200">
+                    {room.slots.filter((s) => !s.isBot && s.player).length + room.queue.length}/
+                    {room.maxOccupancy}
+                  </span>
+                </div>
+
+                {isHost && (
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                      <span>Cola</span>
+                      <ToggleSwitch
+                        checked={room.allowQueue}
+                        onChange={(checked) => onUpdateSettings({ allowQueue: checked })}
+                        ariaLabel="Permitir cola y espectadores"
+                      />
+                    </div>
+                    {room.allowQueue && (
+                      <div className="flex items-center gap-1">
+                        {[4, 6, 8, 10, 12]
+                          .filter((n) => n >= (room.config.mode === '2v2' ? 4 : 2))
+                          .map((cap) => (
+                            <button
+                              key={cap}
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                onUpdateSettings({ maxOccupancy: cap });
+                              }}
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition ${
+                                room.maxOccupancy === cap
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                              }`}
+                              title={`Máximo ${cap} personas en la sala`}
+                            >
+                              {cap}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {room.allowQueue && (
+                <>
+                  {room.queue.length === 0 ? (
+                    <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+                      <span>
+                        Nadie en gradas todavía. Otros jugadores podrán entrar a ver y esperar su turno.
+                      </span>
+                      {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onMoveToQueue();
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 shrink-0 transition"
+                        >
+                          Ir a gradas
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {room.queue.map((entry) => {
+                        const waiting = room.queue.filter((q) => q.inQueue);
+                        const pos = entry.inQueue
+                          ? waiting.findIndex((q) => q.player.id === entry.player.id) + 1
+                          : null;
+                        const isMe = entry.player.id === profile.id;
+                        return (
+                          <div
+                            key={entry.player.id}
+                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${
+                              isMe
+                                ? 'bg-cyan-500/15 border-cyan-400/40'
+                                : 'bg-white/5 border-white/10'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <AvatarBadge avatarId={entry.player.avatarId} size="sm" />
+                              <span className="text-xs font-bold text-white truncate">
+                                {entry.player.nickname}
+                              </span>
+                              {pos !== null ? (
+                                <span className="px-1.5 py-0.5 rounded bg-limefront/20 text-limefront font-mono text-[10px] font-bold">
+                                  Cola #{pos}
+                                </span>
+                              ) : (
+                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px] font-semibold">
+                                  Espectador
+                                </span>
+                              )}
+                            </div>
+                            {isMe && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playUiClick();
+                                  onToggleQueueStatus();
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white transition"
+                              >
+                                {entry.inQueue ? 'Solo ver' : 'Entrar a cola'}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
+                        <div className="flex justify-end pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playUiClick();
+                              onMoveToQueue();
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 transition"
+                          >
+                            Ir a gradas
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <RoomChat
+            messages={chatMessages}
+            localPlayerId={profile.id}
+            variant="embedded"
+            onSend={onSendChat}
+          />
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
@@ -648,11 +816,60 @@ export function LobbyScreen({
               />
             </div>
 
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span className="font-semibold flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                Permitir cola y espectadores
+              </span>
+              <ToggleSwitch
+                checked={allowQueue}
+                onChange={(checked) => {
+                  setAllowQueue(checked);
+                  if (checked && maxOccupancy < (mode === '2v2' ? 6 : 4)) {
+                    setMaxOccupancy(8);
+                  }
+                }}
+                ariaLabel="Permitir cola y espectadores"
+              />
+            </div>
+
+            {allowQueue && (
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                <span className="font-semibold">Límite de personas</span>
+                <div className="flex items-center gap-1">
+                  {[4, 6, 8, 10, 12]
+                    .filter((n) => n >= (mode === '2v2' ? 4 : 2))
+                    .map((cap) => (
+                      <button
+                        key={cap}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          setMaxOccupancy(cap);
+                        }}
+                        className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition ${
+                          maxOccupancy === cap
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                        }`}
+                      >
+                        {cap}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               disabled={!serverOnline}
               onClick={() =>
-                onCreateRoom({ mode, ruleSet, ballType, format, botDifficulty: 'medio' }, isPublic)
+                onCreateRoom(
+                  { mode, ruleSet, ballType, format, botDifficulty: 'medio' },
+                  isPublic,
+                  allowQueue,
+                  allowQueue ? Math.max(maxOccupancy, mode === '2v2' ? 4 : 2) : mode === '2v2' ? 4 : 2,
+                )
               }
               className="w-full py-2.5 rounded-xl bg-limefront disabled:opacity-40 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide hover:brightness-110 transition"
             >
@@ -739,8 +956,14 @@ export function LobbyScreen({
                           <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-limefront/20 text-limefront">
                             {r.code}
                           </span>
+                          {r.status === 'playing' && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300 text-[9px] font-extrabold uppercase">
+                              <Eye className="w-2.5 h-2.5" />
+                              En vivo
+                            </span>
+                          )}
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 font-mono">
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 font-mono flex-wrap">
                           <span className="uppercase">{r.mode}</span>
                           <span>{r.ruleSet === 'olimpico' ? 'C5' : 'C3'}</span>
                           <span className="inline-flex items-center gap-1 font-sans text-slate-300">
@@ -749,18 +972,33 @@ export function LobbyScreen({
                           </span>
                           <span className="inline-flex items-center gap-0.5 text-cyan-300">
                             <Users className="w-3 h-3" />
-                            {r.humanCount}/{r.maxPlayers}
+                            {r.allowQueue
+                              ? `${r.totalHumans}/${r.maxOccupancy}`
+                              : `${r.humanCount}/${r.maxPlayers}`}
                           </span>
+                          {r.allowQueue && (
+                            <span className="px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-sans text-[9px] font-bold">
+                              Cola{r.queueCount > 0 ? ` (${r.queueCount})` : ''}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => onJoinRoom(r.code)}
-                        className="w-8 h-8 rounded-lg bg-limefront text-slate-950 flex items-center justify-center hover:brightness-110 transition shrink-0"
-                        title="Unirse"
-                        aria-label="Unirse"
+                        className={`h-8 px-2.5 rounded-lg flex items-center justify-center gap-1 font-bold text-[11px] hover:brightness-110 transition shrink-0 ${
+                          r.status === 'playing'
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'bg-limefront text-slate-950'
+                        }`}
+                        title={r.status === 'playing' ? 'Ver partido / Entrar a cola' : 'Unirse'}
+                        aria-label={r.status === 'playing' ? 'Ver partido' : 'Unirse'}
                       >
-                        <Play className="w-3.5 h-3.5 fill-current" />
+                        {r.status === 'playing' ? (
+                          <Eye className="w-3.5 h-3.5" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        )}
                       </button>
                     </div>
                   ))}

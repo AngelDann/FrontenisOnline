@@ -1,11 +1,17 @@
 import { FrontenisMatchEngine, FIXED_DT, resolveBallType } from '@frontenis/shared';
 import type {
+  ChatSenderRole,
   EngineParticipant,
   MatchConfig,
   MatchPhase,
+  MatchState,
   PlayerInput,
+  PlayerMatchStats,
   PlayerProfile,
+  PlayerRankingUpdate,
   PlayerRole,
+  RoomChatMessage,
+  RoomQueueEntry,
   RoomSlot,
   RoomState,
   RoomSummary,
@@ -13,6 +19,19 @@ import type {
   ClientToServerEvents,
   Team,
 } from '@frontenis/shared';
+
+export interface OnlineMatchResult {
+  config: MatchConfig;
+  winner: Team;
+  setsWon: Record<Team, number>;
+  teamPoints: Record<Team, number>;
+  humanParticipants: Array<{ profile: PlayerProfile; team: Team }>;
+  playerStats: Record<string, PlayerMatchStats>;
+}
+
+export type OnOnlineMatchFinished = (
+  result: OnlineMatchResult,
+) => Record<string, PlayerRankingUpdate>;
 import { performance } from 'node:perf_hooks';
 import type { Server } from 'socket.io';
 
@@ -40,15 +59,25 @@ export class GameRoom {
   public code: string;
   public hostId: string;
   public isPublic: boolean;
+  public allowQueue: boolean;
+  public maxOccupancy: number;
   public config: MatchConfig;
   public status: 'lobby' | 'playing' | 'finished' = 'lobby';
   public slots: RoomSlot[] = [];
+  public queue: RoomQueueEntry[] = [];
+  public turnReadyIds: Set<string> = new Set();
+  public turnCountdownSec: number | null = null;
+  public chatHistory: RoomChatMessage[] = [];
   public createdAt: number = Date.now();
 
   private io: TypedIO;
+  private onMatchFinished?: OnOnlineMatchFinished;
   private engine: FrontenisMatchEngine | null = null;
   private interval: NodeJS.Timeout | null = null;
+  private turnTimer: NodeJS.Timeout | null = null;
   private tickCounter = 0;
+  private chatSeq = 0;
+  private lastChatAt = new Map<string, number>();
 
   constructor(
     io: TypedIO,
@@ -56,12 +85,25 @@ export class GameRoom {
     hostProfile: PlayerProfile,
     config: MatchConfig,
     isPublic: boolean,
+    onMatchFinished?: OnOnlineMatchFinished,
+    allowQueue = false,
+    maxOccupancy?: number,
   ) {
     this.io = io;
+    this.onMatchFinished = onMatchFinished;
     this.code = code;
     this.hostId = hostProfile.id;
     this.config = { ...config, ballType: resolveBallType(config.ballType) };
     this.isPublic = isPublic;
+    this.allowQueue = Boolean(allowQueue);
+    const minCap = this.maxPlayers;
+    const defaultCap = this.allowQueue ? Math.max(minCap + 4, 8) : minCap;
+    const requested = typeof maxOccupancy === 'number' && Number.isFinite(maxOccupancy)
+      ? Math.round(maxOccupancy)
+      : defaultCap;
+    this.maxOccupancy = this.allowQueue
+      ? Math.min(16, Math.max(minCap, requested))
+      : minCap;
     this.rebuildSlots(hostProfile);
   }
 
@@ -73,8 +115,27 @@ export class GameRoom {
     return this.slots.filter((s) => !s.isBot && s.player !== null).length;
   }
 
+  public get queueCount(): number {
+    return this.queue.filter((q) => q.inQueue).length;
+  }
+
+  public get totalHumans(): number {
+    return this.humanCount + this.queue.length;
+  }
+
   public hasPlayer(playerId: string): boolean {
+    return (
+      this.slots.some((s) => !s.isBot && s.player?.id === playerId) ||
+      this.queue.some((q) => q.player.id === playerId)
+    );
+  }
+
+  public isActivePlayer(playerId: string): boolean {
     return this.slots.some((s) => !s.isBot && s.player?.id === playerId);
+  }
+
+  public getCurrentMatchSnapshot(): MatchState | null {
+    return this.engine ? this.engine.getNetworkSnapshot() : null;
   }
 
   public rebuildSlots(preserveHost?: PlayerProfile): void {
@@ -99,8 +160,26 @@ export class GameRoom {
             { team: 'B', role: 'solo' },
           ];
 
+    // Si sobran humanos al bajar de 2v2 a 1v1 y la cola está activa, moverlos al frente de la cola
+    const overflowHumans = existingHumans.slice(defs.length);
+    if (overflowHumans.length > 0 && this.allowQueue) {
+      const now = Date.now();
+      for (let i = overflowHumans.length - 1; i >= 0; i--) {
+        const p = overflowHumans[i];
+        if (!this.queue.some((q) => q.player.id === p.id)) {
+          this.queue.unshift({ player: p, joinedAt: now, inQueue: true });
+        }
+      }
+    }
+
     this.slots = defs.map((def, idx) => {
-      const human = existingHumans[idx] ?? null;
+      let human = existingHumans[idx] ?? null;
+      if (!human && this.allowQueue) {
+        const nextIdx = this.queue.findIndex((q) => q.inQueue);
+        if (nextIdx >= 0) {
+          human = this.queue.splice(nextIdx, 1)[0].player;
+        }
+      }
       return {
         slotIndex: idx,
         team: def.team,
@@ -110,37 +189,114 @@ export class GameRoom {
         ready: human !== null,
       };
     });
+
+    if (this.allowQueue) {
+      this.maxOccupancy = Math.max(this.maxPlayers, this.maxOccupancy);
+    } else {
+      this.maxOccupancy = this.maxPlayers;
+    }
   }
 
-  public addPlayer(profile: PlayerProfile): boolean {
-    if (this.status !== 'lobby') return false;
-    if (this.hasPlayer(profile.id)) return true;
-    const empty = this.slots.find((s) => !s.isBot && s.player === null);
-    if (empty) {
-      empty.player = profile;
-      empty.ready = true;
-      return true;
+  public addPlayer(profile: PlayerProfile): { ok: boolean; asSpectator: boolean; error?: string } {
+    if (this.isActivePlayer(profile.id)) {
+      return { ok: true, asSpectator: false };
     }
-    // Si solo había bots en algún hueco, reemplazar un bot
-    const botSlot = this.slots.find((s) => s.isBot);
-    if (botSlot) {
-      botSlot.isBot = false;
-      botSlot.player = profile;
-      botSlot.ready = true;
-      return true;
+    if (this.queue.some((q) => q.player.id === profile.id)) {
+      return { ok: true, asSpectator: true };
     }
-    return false;
+
+    if (!this.allowQueue) {
+      if (this.status !== 'lobby') {
+        return { ok: false, asSpectator: false, error: 'Esa partida ya comenzó.' };
+      }
+      const empty = this.slots.find((s) => !s.isBot && s.player === null);
+      if (empty) {
+        empty.player = profile;
+        empty.ready = true;
+        return { ok: true, asSpectator: false };
+      }
+      const botSlot = this.slots.find((s) => s.isBot);
+      if (botSlot) {
+        botSlot.isBot = false;
+        botSlot.player = profile;
+        botSlot.ready = true;
+        return { ok: true, asSpectator: false };
+      }
+      return { ok: false, asSpectator: false, error: 'La sala está llena.' };
+    }
+
+    // Sala con cola y espectadores habilitados
+    if (this.totalHumans >= this.maxOccupancy) {
+      return {
+        ok: false,
+        asSpectator: false,
+        error: `La sala alcanzó el límite de ${this.maxOccupancy} personas.`,
+      };
+    }
+
+    if (this.status === 'lobby') {
+      const empty = this.slots.find((s) => !s.isBot && s.player === null);
+      if (empty) {
+        empty.player = profile;
+        empty.ready = true;
+        return { ok: true, asSpectator: false };
+      }
+      const botSlot = this.slots.find((s) => s.isBot);
+      if (botSlot) {
+        botSlot.isBot = false;
+        botSlot.player = profile;
+        botSlot.ready = true;
+        return { ok: true, asSpectator: false };
+      }
+    }
+
+    // Entrar a las gradas / cola de espera
+    this.queue.push({
+      player: { ...profile },
+      joinedAt: Date.now(),
+      inQueue: true,
+    });
+    return { ok: true, asSpectator: true };
   }
 
   public updatePlayerProfile(profile: PlayerProfile): boolean {
-    if (this.status !== 'lobby') return false;
+    let changed = false;
     const slot = this.slots.find((s) => !s.isBot && s.player?.id === profile.id);
-    if (!slot) return false;
-    slot.player = { ...profile };
+    if (slot && this.status !== 'playing') {
+      slot.player = { ...profile };
+      changed = true;
+    }
+    const qEntry = this.queue.find((q) => q.player.id === profile.id);
+    if (qEntry) {
+      qEntry.player = { ...profile };
+      changed = true;
+    }
+    return changed;
+  }
+
+  private promoteNextFromQueueIntoSlot(slot: RoomSlot): boolean {
+    if (!this.allowQueue) return false;
+    const nextIdx = this.queue.findIndex((q) => q.inQueue);
+    if (nextIdx < 0) return false;
+    const [next] = this.queue.splice(nextIdx, 1);
+    slot.isBot = false;
+    slot.player = next.player;
+    slot.ready = true;
     return true;
   }
 
   public removePlayer(playerId: string): boolean {
+    this.turnReadyIds.delete(playerId);
+
+    const qIdx = this.queue.findIndex((q) => q.player.id === playerId);
+    if (qIdx >= 0) {
+      this.queue.splice(qIdx, 1);
+      if (this.hostId === playerId) {
+        this.transferHost();
+      }
+      return true;
+    }
+
     const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
     if (!slot) return false;
 
@@ -153,22 +309,51 @@ export class GameRoom {
       slot.player = null;
       slot.isBot = false;
       slot.ready = false;
+      this.promoteNextFromQueueIntoSlot(slot);
     }
 
     if (this.hostId === playerId) {
-      const nextHuman = this.slots.find((s) => !s.isBot && s.player !== null);
-      if (nextHuman?.player) {
-        this.hostId = nextHuman.player.id;
-      }
+      this.transferHost();
     }
 
     return true;
   }
 
+  private transferHost(): void {
+    const nextHuman = this.slots.find((s) => !s.isBot && s.player !== null);
+    if (nextHuman?.player) {
+      this.hostId = nextHuman.player.id;
+      return;
+    }
+    if (this.queue.length > 0) {
+      this.hostId = this.queue[0].player.id;
+    }
+  }
+
   public switchTeam(playerId: string, targetSlot?: number): void {
     if (this.status !== 'lobby') return;
     const current = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
-    if (!current) return;
+
+    // También permitir que alguien en gradas/cola tome un hueco libre en lobby
+    if (!current) {
+      const qIdx = this.queue.findIndex((q) => q.player.id === playerId);
+      if (qIdx < 0) return;
+      let dest: RoomSlot | undefined;
+      if (typeof targetSlot === 'number') {
+        const candidate = this.slots[targetSlot];
+        if (candidate && candidate.player === null && !candidate.isBot) {
+          dest = candidate;
+        }
+      } else {
+        dest = this.slots.find((s) => !s.isBot && s.player === null);
+      }
+      if (!dest) return;
+      const [entry] = this.queue.splice(qIdx, 1);
+      dest.player = entry.player;
+      dest.isBot = false;
+      dest.ready = true;
+      return;
+    }
 
     let dest: RoomSlot | undefined;
     if (typeof targetSlot === 'number') {
@@ -188,6 +373,63 @@ export class GameRoom {
     current.player = null;
     current.isBot = false;
     current.ready = false;
+  }
+
+  public moveToQueue(playerId: string): void {
+    if (!this.allowQueue || this.status === 'playing') return;
+    const current = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
+    if (!current || !current.player) return;
+    const profile = current.player;
+    current.player = null;
+    current.isBot = false;
+    current.ready = false;
+    this.turnReadyIds.delete(playerId);
+
+    // Promover al siguiente en cola antes de mandar a este jugador a gradas
+    this.promoteNextFromQueueIntoSlot(current);
+    this.queue.push({
+      player: profile,
+      joinedAt: Date.now(),
+      inQueue: false, // Eligió ir a gradas a ver; puede activar cola cuando quiera
+    });
+  }
+
+  public toggleQueueStatus(playerId: string): void {
+    if (!this.allowQueue) return;
+    const entry = this.queue.find((q) => q.player.id === playerId);
+    if (!entry) return;
+    entry.inQueue = !entry.inQueue;
+    if (entry.inQueue) {
+      entry.joinedAt = Date.now();
+      // Si estamos en lobby y hay un hueco libre, entra directo a cancha
+      if (this.status === 'lobby') {
+        const empty = this.slots.find((s) => !s.isBot && s.player === null);
+        if (empty) {
+          this.promoteNextFromQueueIntoSlot(empty);
+        }
+      }
+    }
+  }
+
+  public updateSettings(
+    requesterId: string,
+    settings: { allowQueue?: boolean; maxOccupancy?: number },
+  ): void {
+    if (this.status !== 'lobby' || requesterId !== this.hostId) return;
+    if (typeof settings.allowQueue === 'boolean') {
+      this.allowQueue = settings.allowQueue;
+      if (this.allowQueue) {
+        if (this.maxOccupancy <= this.maxPlayers) {
+          this.maxOccupancy = Math.max(this.maxPlayers + 4, 8);
+        }
+      } else {
+        this.maxOccupancy = this.maxPlayers;
+      }
+    }
+    if (typeof settings.maxOccupancy === 'number' && Number.isFinite(settings.maxOccupancy)) {
+      const clamped = Math.min(16, Math.max(this.maxPlayers, Math.round(settings.maxOccupancy)));
+      this.maxOccupancy = this.allowQueue ? Math.max(clamped, this.totalHumans) : this.maxPlayers;
+    }
   }
 
   public toggleBot(slotIndex: number, requesterId: string): void {
@@ -222,6 +464,17 @@ export class GameRoom {
     if (this.status === 'playing') {
       return { ok: false, error: 'La partida ya está en curso.' };
     }
+    this.stopTurnTimer();
+    this.turnReadyIds.clear();
+
+    // Si hay cola activa, intentar llenar huecos vacíos o bots con personas en cola
+    if (this.allowQueue) {
+      for (const slot of this.slots) {
+        if (!slot.player || slot.isBot) {
+          this.promoteNextFromQueueIntoSlot(slot);
+        }
+      }
+    }
 
     // Rellenar cualquier espacio libre automáticamente con COM para poder iniciar
     for (const slot of this.slots) {
@@ -239,6 +492,10 @@ export class GameRoom {
       isBot: slot.isBot,
     }));
 
+    const humanParticipants = participants
+      .filter((p) => !p.isBot)
+      .map((p) => ({ profile: { ...p.profile }, team: p.team }));
+
     this.engine = new FrontenisMatchEngine(this.config, participants, {
       onSfx: (event) => {
         this.io.to(this.code).emit('match:sfx', event);
@@ -249,7 +506,28 @@ export class GameRoom {
       onMatchOver: (winner, setsWon) => {
         this.status = 'finished';
         this.stopLoop();
-        this.io.to(this.code).emit('match:over', { winner, setsWon });
+        const playerStats = this.engine?.getPlayerMatchStats() ?? {};
+        const teamPoints: Record<Team, number> = {
+          A: this.engine?.getTeamTotalPoints('A') ?? 0,
+          B: this.engine?.getTeamTotalPoints('B') ?? 0,
+        };
+        const rankingUpdates = this.onMatchFinished?.({
+          config: this.config,
+          winner,
+          setsWon,
+          teamPoints,
+          humanParticipants,
+          playerStats,
+        });
+        this.io.to(this.code).emit('match:over', {
+          winner,
+          setsWon,
+          playerStats,
+          rankingUpdates,
+        });
+        if (this.allowQueue) {
+          this.rotateQueueAfterMatch(winner);
+        }
         this.io.to(this.code).emit('room:updated', this.toState());
       },
     });
@@ -330,28 +608,209 @@ export class GameRoom {
     return { ok: true };
   }
 
+  private rotateQueueAfterMatch(winner: Team): void {
+    // Limpiar slots ocupados por bots (incl. desconectados) para que los humanos en cola puedan entrar
+    for (const slot of this.slots) {
+      if (slot.isBot) {
+        slot.isBot = false;
+        slot.player = null;
+        slot.ready = false;
+      }
+    }
+
+    const waitingCount = this.queue.filter((q) => q.inQueue).length;
+    if (waitingCount === 0) {
+      return;
+    }
+
+    const loserTeam: Team = winner === 'A' ? 'B' : 'A';
+    const loserHumanSlots = this.slots.filter(
+      (s) => s.team === loserTeam && !s.isBot && s.player !== null,
+    );
+
+    // Rotar fuera tantos perdedores como retadores esperando en cola (hasta el tamaño del equipo)
+    const rotateOutCount = Math.min(loserHumanSlots.length, waitingCount);
+    const now = Date.now();
+    for (let i = 0; i < rotateOutCount; i++) {
+      const slot = loserHumanSlots[i];
+      if (slot.player) {
+        this.queue.push({
+          player: slot.player,
+          joinedAt: now + i,
+          inQueue: true,
+        });
+        slot.player = null;
+        slot.isBot = false;
+        slot.ready = false;
+      }
+    }
+
+    // Llenar primero los huecos del equipo retador (perdedor) y luego cualquier hueco libre del ganador
+    const orderedEmptySlots = [
+      ...this.slots.filter((s) => s.team === loserTeam && s.player === null),
+      ...this.slots.filter((s) => s.team === winner && s.player === null),
+    ];
+    for (const slot of orderedEmptySlots) {
+      this.promoteNextFromQueueIntoSlot(slot);
+    }
+
+    this.turnReadyIds.clear();
+    this.startTurnCountdown(15);
+  }
+
+  private startTurnCountdown(seconds: number): void {
+    this.stopTurnTimer();
+    this.turnCountdownSec = seconds;
+    this.turnTimer = setInterval(() => {
+      if (this.status !== 'finished') {
+        this.stopTurnTimer();
+        return;
+      }
+      if (this.turnCountdownSec === null) {
+        this.stopTurnTimer();
+        return;
+      }
+      this.turnCountdownSec -= 1;
+      if (this.turnCountdownSec <= 0) {
+        this.stopTurnTimer();
+        this.startMatch();
+        return;
+      }
+      this.io.to(this.code).emit('room:updated', this.toState());
+    }, 1000);
+  }
+
+  private stopTurnTimer(): void {
+    if (this.turnTimer) {
+      clearInterval(this.turnTimer);
+      this.turnTimer = null;
+    }
+    this.turnCountdownSec = null;
+  }
+
+  public markTurnReady(playerId: string): void {
+    if (this.status !== 'finished' || !this.isActivePlayer(playerId)) return;
+    this.turnReadyIds.add(playerId);
+    const activeHumans = this.slots.filter((s) => !s.isBot && s.player !== null);
+    if (activeHumans.length > 0 && activeHumans.every((s) => this.turnReadyIds.has(s.player!.id))) {
+      this.stopTurnTimer();
+      this.startMatch();
+      return;
+    }
+    this.io.to(this.code).emit('room:updated', this.toState());
+  }
+
+  public passTurn(playerId: string): void {
+    if (!this.allowQueue || this.status !== 'finished') return;
+    const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
+    if (!slot || !slot.player) return;
+    const profile = slot.player;
+    slot.player = null;
+    slot.isBot = false;
+    slot.ready = false;
+    this.turnReadyIds.delete(playerId);
+
+    this.promoteNextFromQueueIntoSlot(slot);
+    this.queue.push({
+      player: profile,
+      joinedAt: Date.now(),
+      inQueue: true,
+    });
+    if (this.turnCountdownSec !== null) {
+      this.startTurnCountdown(15);
+    }
+    this.io.to(this.code).emit('room:updated', this.toState());
+  }
+
   public rematch(): void {
     if (this.status !== 'finished' && this.status !== 'playing') return;
+    this.stopTurnTimer();
     this.stopLoop();
     this.status = 'lobby';
-    // Quitar bots que reemplazaron desconectados si exceden? Dejar config intacta
     this.startMatch();
   }
 
+  public sendChatMessage(playerId: string, rawText: string): RoomChatMessage | null {
+    if (typeof rawText !== 'string') return null;
+    const text = rawText.replace(/\s+/g, ' ').trim().slice(0, 220);
+    if (!text) return null;
+
+    const now = Date.now();
+    const prev = this.lastChatAt.get(playerId) ?? 0;
+    if (now - prev < 350) return null;
+    this.lastChatAt.set(playerId, now);
+
+    let sender: PlayerProfile | null = null;
+    let role: ChatSenderRole = 'spectator';
+
+    const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
+    if (slot?.player) {
+      sender = slot.player;
+      role = slot.team;
+    } else {
+      const qEntry = this.queue.find((q) => q.player.id === playerId);
+      if (qEntry) {
+        sender = qEntry.player;
+        role = 'spectator';
+      }
+    }
+    if (!sender) return null;
+
+    this.chatSeq += 1;
+    const msg: RoomChatMessage = {
+      id: `${this.code}-${this.chatSeq}-${now}`,
+      senderId: sender.id,
+      senderName: sender.nickname,
+      avatarId: sender.avatarId,
+      role,
+      isHost: sender.id === this.hostId,
+      text,
+      timestamp: now,
+    };
+
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > 60) {
+      this.chatHistory.splice(0, this.chatHistory.length - 60);
+    }
+    this.io.to(this.code).emit('room:chat_message', msg);
+    return msg;
+  }
+
+  public pushSystemMessage(text: string): void {
+    const clean = text.trim().slice(0, 220);
+    if (!clean) return;
+    const now = Date.now();
+    this.chatSeq += 1;
+    const msg: RoomChatMessage = {
+      id: `${this.code}-sys-${this.chatSeq}-${now}`,
+      senderId: 'system',
+      senderName: 'Sala',
+      avatarId: 0,
+      role: 'system',
+      text: clean,
+      timestamp: now,
+    };
+    this.chatHistory.push(msg);
+    if (this.chatHistory.length > 60) {
+      this.chatHistory.splice(0, this.chatHistory.length - 60);
+    }
+    this.io.to(this.code).emit('room:chat_message', msg);
+  }
+
   public handleInput(playerId: string, input: PlayerInput): void {
-    if (this.status !== 'playing' || !this.engine) return;
+    if (this.status !== 'playing' || !this.engine || !this.isActivePlayer(playerId)) return;
     this.engine.setPlayerInput(playerId, input);
   }
 
   public handleSkipIntro(playerId: string): void {
-    if (this.status !== 'playing' || !this.engine) return;
+    if (this.status !== 'playing' || !this.engine || !this.isActivePlayer(playerId)) return;
     if (this.engine.skipIntro(playerId)) {
       this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
     }
   }
 
   public handleSkipReplay(playerId: string): void {
-    if (this.status !== 'playing' || !this.engine) return;
+    if (this.status !== 'playing' || !this.engine || !this.isActivePlayer(playerId)) return;
     if (this.engine.skipReplay(playerId)) {
       this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
     }
@@ -365,6 +824,7 @@ export class GameRoom {
   }
 
   public destroy(): void {
+    this.stopTurnTimer();
     this.stopLoop();
     this.engine = null;
   }
@@ -374,18 +834,30 @@ export class GameRoom {
       code: this.code,
       hostId: this.hostId,
       isPublic: this.isPublic,
+      allowQueue: this.allowQueue,
+      maxOccupancy: this.maxOccupancy,
       config: { ...this.config },
       status: this.status,
       slots: this.slots.map((s) => ({
         ...s,
         player: s.player ? { ...s.player } : null,
       })),
+      queue: this.queue.map((q) => ({
+        player: { ...q.player },
+        joinedAt: q.joinedAt,
+        inQueue: q.inQueue,
+      })),
+      turnReadyIds: Array.from(this.turnReadyIds),
+      turnCountdownSec: this.turnCountdownSec,
+      chatHistory: this.chatHistory.slice(-50),
       createdAt: this.createdAt,
     };
   }
 
   public toSummary(): RoomSummary {
-    const host = this.slots.find((s) => s.player?.id === this.hostId)?.player;
+    const host =
+      this.slots.find((s) => s.player?.id === this.hostId)?.player ??
+      this.queue.find((q) => q.player.id === this.hostId)?.player;
     return {
       code: this.code,
       hostName: host?.nickname ?? 'Anfitrión',
@@ -395,6 +867,10 @@ export class GameRoom {
       ballType: resolveBallType(this.config.ballType),
       humanCount: this.humanCount,
       maxPlayers: this.maxPlayers,
+      allowQueue: this.allowQueue,
+      totalHumans: this.totalHumans,
+      maxOccupancy: this.maxOccupancy,
+      queueCount: this.queueCount,
       status: this.status,
     };
   }

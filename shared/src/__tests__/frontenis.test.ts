@@ -41,7 +41,13 @@ import {
   getCombinedModifiers,
   getLoadoutSynergy,
   getRacketModifiers,
+  getRankForPoints,
+  getRankProgress,
   getSetTarget,
+  RANK_TIERS,
+  buildRankingUpdate,
+  calculateMatchPoints,
+  createEmptyPlayerMatchStats,
   speedToKmh,
   stepBallPhysics,
 } from '../index.js';
@@ -1626,4 +1632,80 @@ test('Saques calibrados y rallies con bots funcionan correctamente con las 3 pel
     }
     assert.ok(maxRally >= 2, `Bots con pelota ${ballType} deberían lograr rally >= 2 (fue ${maxRally})`);
   }
+});
+
+test('Sistema de 4 rangos de Rookie a Maestro cubre umbrales correctamente', () => {
+  assert.equal(RANK_TIERS.length, 4);
+  assert.equal(RANK_TIERS[0].name, 'Rookie');
+  assert.equal(RANK_TIERS[3].name, 'Maestro');
+
+  assert.equal(getRankForPoints(0).id, 'rookie');
+  assert.equal(getRankForPoints(999).id, 'rookie');
+  assert.equal(getRankForPoints(1000).id, 'competidor');
+  assert.equal(getRankForPoints(2499).id, 'competidor');
+  assert.equal(getRankForPoints(2500).id, 'veterano');
+  assert.equal(getRankForPoints(4999).id, 'veterano');
+  assert.equal(getRankForPoints(5000).id, 'maestro');
+  assert.equal(getRankForPoints(12000).id, 'maestro');
+
+  const prog = getRankProgress(500);
+  assert.equal(prog.current.id, 'rookie');
+  assert.equal(prog.next?.id, 'competidor');
+  assert.equal(prog.pointsToNext, 500);
+  assert.equal(prog.progressPct, 50);
+
+  const maxProg = getRankProgress(6200);
+  assert.equal(maxProg.current.id, 'maestro');
+  assert.equal(maxProg.next, null);
+  assert.equal(maxProg.progressPct, 100);
+});
+
+test('Cálculo de puntos de partida y detección de ascenso de rango', () => {
+  const stats = createEmptyPlayerMatchStats('u1', 'A');
+  stats.shotsTotal = 18;
+  stats.shotsGood = 14;
+  stats.shotsPerfect = 4;
+  stats.shotsSmash = 2;
+  stats.winners = 6;
+  stats.unforcedErrors = 2;
+  stats.maxSpeedKmh = 138;
+
+  const breakdown = calculateMatchPoints({
+    won: true,
+    isOnline: true,
+    format: 'set15',
+    setsWon: 1,
+    currentPoints: 920,
+    stats,
+  });
+  assert.ok(breakdown.totalDelta > 150, `Victoria destacada online debería dar >150 pts (fue ${breakdown.totalDelta})`);
+
+  const update = buildRankingUpdate('u1', 920, breakdown);
+  assert.equal(update.previousRank, 'rookie');
+  assert.equal(update.newRank, 'competidor');
+  assert.equal(update.promoted, true);
+  assert.equal(update.demoted, false);
+
+  const soloBreakdown = calculateMatchPoints({
+    won: true,
+    isOnline: false,
+    format: 'set15',
+    botDifficulty: 'medio',
+    setsWon: 1,
+    currentPoints: 0,
+    stats,
+  });
+  assert.equal(soloBreakdown.totalDelta, 0, 'VS COM no debe otorgar puntos de ELO');
+});
+
+test('FrontenisMatchEngine registra estadísticas por jugador durante el partido', () => {
+  const engine = createTestEngine({ mode: '1v1', ruleSet: 'olimpico', format: 'quick7' });
+  for (let i = 0; i < 60 * 10; i++) {
+    engine.step(FIXED_DT);
+  }
+  const stats = engine.getPlayerMatchStats();
+  const totalShots = Object.values(stats).reduce((acc, s) => acc + s.shotsTotal, 0);
+  const maxSpeed = Math.max(...Object.values(stats).map((s) => s.maxSpeedKmh));
+  assert.ok(totalShots >= 2, `Debería registrar al menos 2 tiros en 10s (fue ${totalShots})`);
+  assert.ok(maxSpeed > 20, `Debería registrar velocidad máxima > 20 km/h (fue ${maxSpeed})`);
 });

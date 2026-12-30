@@ -77,6 +77,7 @@ interface GameHUDProps {
   onPrevTrack: () => void;
   onNextTrack: () => void;
   onOpenSoundtrack: () => void;
+  onOpenLeaderboard: () => void;
   onOpenControls: () => void;
   onOpenPause: () => void;
 }
@@ -119,6 +120,7 @@ export function GameHUD({
   onPrevTrack,
   onNextTrack,
   onOpenSoundtrack,
+  onOpenLeaderboard,
   onOpenControls,
   onOpenPause,
 }: GameHUDProps) {
@@ -567,6 +569,16 @@ export function GameHUD({
               <Video className="w-4 h-4" />
             )}
             <span>{cameraMode === 'first-person' ? '1P' : '3P'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenLeaderboard}
+            className="w-9 h-9 rounded-xl hud-glass flex items-center justify-center text-amber-300 hover:text-amber-200 hover:border-amber-400/50 transition"
+            title="Tabla del partido (mantén Tab)"
+            aria-label="Ver tabla del partido"
+          >
+            <Trophy className="w-4 h-4" />
           </button>
 
           <button

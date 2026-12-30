@@ -1,5 +1,5 @@
 import type { GameMode, MatchConfig, PlayerProfile, RoomSummary } from '@frontenis/shared';
-import { GameRoom, type TypedIO } from './gameRoom.js';
+import { GameRoom, type OnOnlineMatchFinished, type TypedIO } from './gameRoom.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -16,12 +16,14 @@ function generateCode(existing: Set<string>): string {
 
 export class RoomManager {
   private io: TypedIO;
+  private onMatchFinished?: OnOnlineMatchFinished;
   private rooms = new Map<string, GameRoom>();
   private socketToRoom = new Map<string, string>();
   private socketToPlayerId = new Map<string, string>();
 
-  constructor(io: TypedIO) {
+  constructor(io: TypedIO, onMatchFinished?: OnOnlineMatchFinished) {
     this.io = io;
+    this.onMatchFinished = onMatchFinished;
   }
 
   public getRoomCount(): number {
@@ -31,11 +33,18 @@ export class RoomManager {
   public listPublicRooms(): RoomSummary[] {
     const out: RoomSummary[] = [];
     for (const room of this.rooms.values()) {
-      if (room.isPublic && room.status === 'lobby' && room.humanCount < room.maxPlayers) {
+      if (!room.isPublic) continue;
+      const canJoinLobby = room.status === 'lobby' && room.humanCount < room.maxPlayers;
+      const canJoinQueue = room.allowQueue && room.totalHumans < room.maxOccupancy;
+      if (canJoinLobby || canJoinQueue) {
         out.push(room.toSummary());
       }
     }
-    return out.sort((a, b) => b.humanCount - a.humanCount);
+    return out.sort((a, b) => {
+      if (a.status === 'lobby' && b.status !== 'lobby') return -1;
+      if (a.status !== 'lobby' && b.status === 'lobby') return 1;
+      return b.totalHumans - a.totalHumans;
+    });
   }
 
   public createRoom(
@@ -43,10 +52,21 @@ export class RoomManager {
     profile: PlayerProfile,
     config: MatchConfig,
     isPublic: boolean,
+    allowQueue = false,
+    maxOccupancy?: number,
   ): GameRoom {
     this.leaveCurrentRoom(socketId);
     const code = generateCode(new Set(this.rooms.keys()));
-    const room = new GameRoom(this.io, code, profile, config, isPublic);
+    const room = new GameRoom(
+      this.io,
+      code,
+      profile,
+      config,
+      isPublic,
+      this.onMatchFinished,
+      allowQueue,
+      maxOccupancy,
+    );
     this.rooms.set(code, room);
     this.socketToRoom.set(socketId, code);
     this.socketToPlayerId.set(socketId, profile.id);
@@ -57,23 +77,23 @@ export class RoomManager {
     socketId: string,
     codeRaw: string,
     profile: PlayerProfile,
-  ): { ok: boolean; room?: GameRoom; error?: string } {
+  ): { ok: boolean; room?: GameRoom; asSpectator?: boolean; error?: string } {
     const code = codeRaw.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) return { ok: false, error: `No existe la sala "${code}".` };
-    if (room.status !== 'lobby') {
+    if (room.status !== 'lobby' && !room.allowQueue) {
       return { ok: false, error: 'Esa partida ya comenzó.' };
     }
 
     this.leaveCurrentRoom(socketId);
     const added = room.addPlayer(profile);
-    if (!added) {
-      return { ok: false, error: 'La sala está llena.' };
+    if (!added.ok) {
+      return { ok: false, error: added.error ?? 'La sala está llena.' };
     }
 
     this.socketToRoom.set(socketId, code);
     this.socketToPlayerId.set(socketId, profile.id);
-    return { ok: true, room };
+    return { ok: true, room, asSpectator: added.asSpectator };
   }
 
   public quickMatch(socketId: string, mode: GameMode, profile: PlayerProfile): GameRoom {
@@ -122,7 +142,7 @@ export class RoomManager {
 
     room.removePlayer(playerId);
 
-    if (room.humanCount === 0) {
+    if (room.totalHumans === 0) {
       room.destroy();
       this.rooms.delete(code);
       return null;

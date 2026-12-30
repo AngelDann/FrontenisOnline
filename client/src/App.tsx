@@ -9,29 +9,38 @@ import {
   resolveBallType,
   resolveCharacterId,
   resolveRacketId,
+  type AuthUser,
   type BallType,
   type BotDifficulty,
   type EngineParticipant,
   type GameMode,
+  type LeaderboardEntry,
   type MatchConfig,
   type MatchState,
+  type PlayerMatchStats,
   type PlayerProfile,
+  type PlayerRankingUpdate,
   type ReplayCameraAngle,
+  type RoomChatMessage,
   type RoomState,
   type RoomSummary,
   type RuleSet,
   type SfxEvent,
   type SfxKind,
+  type SpectatorCameraMode,
   type Team,
 } from '@frontenis/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ControlsOverlay } from './components/ControlsOverlay';
 import { GameHUD } from './components/GameHUD';
+import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoadoutScreen, type LoadoutPreviewState, type LoadoutTab } from './components/LoadoutScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MainMenu } from './components/MainMenu';
 import { MATCH_INTRO_DURATION, MatchIntroOverlay } from './components/MatchIntroOverlay';
 import { MatchOverModal } from './components/MatchOverModal';
+import { MatchScoreboard } from './components/MatchScoreboard';
 import { PauseModal } from './components/PauseModal';
 import {
   PracticeOverlay,
@@ -40,11 +49,13 @@ import {
 } from './components/PracticeOverlay';
 import { ProfileSetupModal } from './components/ProfileSetupModal';
 import { ReplayOverlay } from './components/ReplayOverlay';
+import { RoomChat } from './components/RoomChat';
 import { RulesModal } from './components/RulesModal';
 import { ScreenTransitionOverlay } from './components/ScreenTransitionOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { SoloSetupModal } from './components/SoloSetupModal';
 import { SoundtrackModal, type MusicPlaybackSnapshot } from './components/SoundtrackModal';
+import { SpectatorHUD } from './components/SpectatorHUD';
 import { TouchControls } from './components/TouchControls';
 import { TouchLayoutEditor } from './components/TouchLayoutEditor';
 import { TutorialOverlay } from './components/TutorialOverlay';
@@ -64,7 +75,16 @@ import {
   sampleReplayState,
   type PointReplayClip,
 } from './game/ReplaySystem';
+import {
+  authUserToProfile,
+  clearAuthSession,
+  fetchCurrentUser,
+  loadAuthToken,
+  loadCachedAuthUser,
+  updateAccountProfile,
+} from './lib/auth';
 import { getSocket, type TypedSocket } from './lib/network';
+import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
 import { getBinding } from './lib/controls';
 import { getCourtThemeInfo } from './lib/courtThemes';
 import { shouldShowTouchControls, useIsTouchDevice } from './lib/mobile';
@@ -184,7 +204,17 @@ export default function App() {
   const screenRef = useRef<Screen>('menu');
 
   const [screen, setScreen] = useState<Screen>('menu');
-  const [profile, setProfile] = useState<PlayerProfile>(() => loadTempProfile());
+  const [authToken, setAuthToken] = useState<string | null>(() => loadAuthToken());
+  const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
+    loadAuthToken() ? loadCachedAuthUser() : null,
+  );
+  const authTokenRef = useRef<string | null>(authToken);
+  authTokenRef.current = authToken;
+  const [profile, setProfile] = useState<PlayerProfile>(() => {
+    const token = loadAuthToken();
+    const cached = token ? loadCachedAuthUser() : null;
+    return cached ? authUserToProfile(cached) : loadTempProfile();
+  });
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const { transitionState, runTransition, flashRevealTransition } = useScreenTransition(
     settings.screenTransitions,
@@ -196,6 +226,8 @@ export default function App() {
   const isTouchDevice = useIsTouchDevice();
   const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
 
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSoloModal, setShowSoloModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
@@ -203,7 +235,16 @@ export default function App() {
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showControlsOverlay, setShowControlsOverlay] = useState(false);
   const [showSoundtrackModal, setShowSoundtrackModal] = useState(false);
+  const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
+  const [showScoreboardHeld, setShowScoreboardHeld] = useState(false);
+  const [showScoreboardTouch, setShowScoreboardTouch] = useState(false);
   const [showTouchEditor, setShowTouchEditor] = useState(false);
+  const [myRanking, setMyRanking] = useState<LeaderboardEntry | null>(() =>
+    getCachedMyRanking(profile.id),
+  );
+  const [lastMatchStats, setLastMatchStats] = useState<PlayerMatchStats | null>(null);
+  const [allMatchStats, setAllMatchStats] = useState<Record<string, PlayerMatchStats> | null>(null);
+  const [lastRankingUpdate, setLastRankingUpdate] = useState<PlayerRankingUpdate | null>(null);
   const [soundtrackTab, setSoundtrackTab] = useState<'tracks' | 'credits'>('tracks');
   const [lockerInitialTab, setLockerInitialTab] = useState<LoadoutTab>('character');
   const lockerReturnRef = useRef<'menu' | 'lobby'>('menu');
@@ -228,6 +269,16 @@ export default function App() {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [publicRooms, setPublicRooms] = useState<RoomSummary[]>([]);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
+  const [spectatorCameraMode, setSpectatorCameraMode] = useState<SpectatorCameraMode>('auto');
+  const [activeSpectatorAutoAngle, setActiveSpectatorAutoAngle] =
+    useState<Exclude<SpectatorCameraMode, 'auto'>>('stands');
+  const spectatorCameraModeRef = useRef<SpectatorCameraMode>('auto');
+  spectatorCameraModeRef.current = spectatorCameraMode;
 
   const [matchState, setMatchState] = useState<MatchState | null>(null);
   const [effectActiveUI, setEffectActiveUI] = useState(false);
@@ -494,6 +545,7 @@ export default function App() {
     showRulesModal ||
     showControlsOverlay ||
     showSoundtrackModal ||
+    showLeaderboardModal ||
     showTouchEditor;
 
   useEffect(() => {
@@ -518,7 +570,7 @@ export default function App() {
         !isIntroActive &&
         !isTransitionCovering,
     );
-    if ((isReplayActive || isIntroActive) && document.pointerLockElement) {
+    if ((isReplayActive || isIntroActive || isMatchOverlayOpen) && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
     if (!isPlaying) {
@@ -526,6 +578,8 @@ export default function App() {
       soundEngine.setChargeAudio(false, 0);
       setShowPauseModal(false);
       setShowControlsOverlay(false);
+      setShowScoreboardHeld(false);
+      setShowScoreboardTouch(false);
       replaySessionRef.current.active = false;
       replaySessionRef.current.clip = null;
       setReplayUI(null);
@@ -656,12 +710,88 @@ export default function App() {
         return;
       }
 
+      const scoreboardBind = getBinding(
+        settings.controlBindings,
+        settings.controlScheme,
+        'scoreboard',
+      );
+      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
+        if (
+          inMatch &&
+          !showPauseModal &&
+          !showSettingsModal &&
+          !showRulesModal &&
+          !showSoundtrackModal &&
+          !showLeaderboardModal &&
+          !showControlsOverlay
+        ) {
+          e.preventDefault();
+          setShowScoreboardHeld(true);
+          return;
+        }
+      }
+
       if (e.code === 'KeyM') {
         soundEngine.unlock();
         soundEngine.playUiClick();
         setSoundtrackTab('tracks');
         setShowSoundtrackModal((open) => !open);
         return;
+      }
+
+      // Atajo T para abrir el chat de sala en partidas online (jugadores y espectadores)
+      if (
+        cur === 'playing_online' &&
+        e.code === 'KeyT' &&
+        !showPauseModal &&
+        !showSettingsModal &&
+        !showControlsOverlay &&
+        !showRulesModal &&
+        !showSoundtrackModal &&
+        !showLeaderboardModal
+      ) {
+        e.preventDefault();
+        soundEngine.playUiClick();
+        setChatOpen(true);
+        setChatUnread(0);
+        return;
+      }
+
+      // Atajos de cámara para espectadores en partida online
+      if (
+        cur === 'playing_online' &&
+        onlineStateRef.current &&
+        !onlineStateRef.current.players.some((p) => p.id === profileRef.current.id) &&
+        !showPauseModal &&
+        !showSettingsModal &&
+        !showControlsOverlay
+      ) {
+        const order: SpectatorCameraMode[] = [
+          'auto',
+          'stands',
+          'tv',
+          'frontis',
+          'behind',
+          'aerial',
+          'ball',
+        ];
+        if (e.code === 'KeyC') {
+          soundEngine.playUiClick();
+          setSpectatorCameraMode((prev) => {
+            const idx = order.indexOf(prev);
+            return order[(idx + 1) % order.length];
+          });
+          return;
+        }
+        const digitMatch = /^Digit([1-7])$/.exec(e.code);
+        if (digitMatch) {
+          const idx = Number(digitMatch[1]) - 1;
+          if (order[idx]) {
+            soundEngine.playUiClick();
+            setSpectatorCameraMode(order[idx]);
+            return;
+          }
+        }
       }
 
       const helpBind = getBinding(settings.controlBindings, settings.controlScheme, 'help');
@@ -673,6 +803,10 @@ export default function App() {
 
       if (e.code === 'Escape') {
         if (document.pointerLockElement) return;
+        if (chatOpenRef.current) {
+          setChatOpen(false);
+          return;
+        }
         if (showTouchEditor) {
           setShowTouchEditor(false);
           setShowSettingsModal(true);
@@ -680,6 +814,10 @@ export default function App() {
         }
         if (showSoundtrackModal) {
           setShowSoundtrackModal(false);
+          return;
+        }
+        if (showLeaderboardModal) {
+          setShowLeaderboardModal(false);
           return;
         }
         if (showControlsOverlay) {
@@ -692,6 +830,10 @@ export default function App() {
         }
         if (showRulesModal) {
           setShowRulesModal(false);
+          return;
+        }
+        if (showAuthModal) {
+          setShowAuthModal(false);
           return;
         }
         if (showProfileModal) {
@@ -716,21 +858,91 @@ export default function App() {
         }
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const scoreboardBind = getBinding(
+        settings.controlBindings,
+        settings.controlScheme,
+        'scoreboard',
+      );
+      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
+        setShowScoreboardHeld(false);
+      }
+    };
+    const onWindowBlur = () => {
+      setShowScoreboardHeld(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [
     showTouchEditor,
     showSoundtrackModal,
+    showLeaderboardModal,
     showControlsOverlay,
     showSettingsModal,
     showRulesModal,
+    showAuthModal,
     showProfileModal,
     showSoloModal,
+    showPauseModal,
     handleSkipReplay,
     handleSkipIntro,
     settings.controlBindings,
     settings.controlScheme,
   ]);
+
+  // Soporte de mantener presionado el botón de tabla en mando (gamepad)
+  useEffect(() => {
+    if (!gamepadInfo.connected) return;
+    const isPlaying =
+      screen === 'playing_local' ||
+      screen === 'playing_practice' ||
+      screen === 'playing_tutorial' ||
+      screen === 'playing_online';
+    if (!isPlaying) return;
+    const bind = getBinding(settings.controlBindings, 'gamepad', 'scoreboard');
+    if (!bind) return;
+
+    let raf = 0;
+    let lastHeld = false;
+    const poll = () => {
+      const pads = navigator.getGamepads?.() ?? [];
+      let held = false;
+      for (const pad of pads) {
+        if (!pad) continue;
+        if (bind.kind === 'padButton') {
+          if (pad.buttons[bind.index]?.pressed) {
+            held = true;
+            break;
+          }
+        } else if (bind.kind === 'padCombo') {
+          if (pad.buttons[bind.mod]?.pressed && pad.buttons[bind.index]?.pressed) {
+            held = true;
+            break;
+          }
+        }
+      }
+      if (held !== lastHeld) {
+        lastHeld = held;
+        if (!isPausedRef.current) {
+          setShowScoreboardHeld(held);
+        } else if (!held) {
+          setShowScoreboardHeld(false);
+        }
+      }
+      raf = requestAnimationFrame(poll);
+    };
+    raf = requestAnimationFrame(poll);
+    return () => {
+      cancelAnimationFrame(raf);
+      setShowScoreboardHeld(false);
+    };
+  }, [gamepadInfo.connected, screen, settings.controlBindings]);
 
   // Desbloqueo automático de AudioContext + arranque de música en primera interacción del usuario
   useEffect(() => {
@@ -771,8 +983,39 @@ export default function App() {
     const onRoomUpdated = (nextRoom: RoomState) => {
       setRoom(nextRoom);
       setLobbyError(null);
+      if (Array.isArray(nextRoom.chatHistory)) {
+        setChatMessages((prev) => {
+          if (prev.length === 0) return nextRoom.chatHistory;
+          const seen = new Set(prev.map((m) => m.id));
+          const merged = [...prev];
+          for (const m of nextRoom.chatHistory) {
+            if (!seen.has(m.id)) {
+              seen.add(m.id);
+              merged.push(m);
+            }
+          }
+          return merged.slice(-60);
+        });
+      }
+    };
+    const onRoomChatMessage = (msg: RoomChatMessage) => {
+      setChatMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        return [...prev, msg].slice(-60);
+      });
+      if (
+        screenRef.current === 'playing_online' &&
+        !chatOpenRef.current &&
+        msg.senderId !== profileRef.current.id
+      ) {
+        setChatUnread((c) => c + 1);
+      }
     };
     const onMatchStarted = (state: MatchState) => {
+      const isSpec = !state.players.some((p) => p.id === profileRef.current.id);
+      setLastMatchStats(null);
+      setAllMatchStats(null);
+      setLastRankingUpdate(null);
       onlineStateRef.current = state;
       onlinePredictorRef.current.reset();
       onlinePredictorRef.current.onServerState(state, profileRef.current.id);
@@ -784,11 +1027,21 @@ export default function App() {
       sceneRef.current?.resetBallTrail();
       sceneRef.current?.clearPlayerMeshes();
       setMatchState(state);
-      startMatchIntro();
+      if (state.phase === 'intro') {
+        startMatchIntro();
+      } else {
+        introActiveRef.current = false;
+        introTimeRef.current = 0;
+        setIntroUI(null);
+        if (state.phase === 'match_over') {
+          matchOverRevealedRef.current = true;
+          setMatchOverRevealed(true);
+        }
+      }
       setScreen('playing_online');
       soundEngine.unlock();
       flashRevealRef.current('match_start', {
-        title: 'PARTIDO ONLINE',
+        title: isSpec ? 'ESPECTANDO EN VIVO' : 'PARTIDO ONLINE',
         subtitle: `${state.config.mode.toUpperCase()} · ${state.config.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(state.config.ballType).name.toUpperCase()}`,
       });
     };
@@ -803,21 +1056,51 @@ export default function App() {
       triggerEventVibration(ev, vibrationRef.current);
     };
     const onMatchPoint = ({ winner }: { winner: Team }) => {
-      const won = winner === localTeamRef.current;
+      const isSpec = Boolean(
+        onlineStateRef.current &&
+          !onlineStateRef.current.players.some((p) => p.id === profileRef.current.id),
+      );
+      const won = isSpec ? true : winner === localTeamRef.current;
       const ev = won ? 'point_win' : 'point_lose';
       soundEngine.play(ev);
       sceneRef.current?.onGameEvent(ev);
-      gamepadManager.rumble(won ? 0.45 : 0.65, won ? 110 : 180, vibrationRef.current);
+      if (!isSpec) {
+        gamepadManager.rumble(won ? 0.45 : 0.65, won ? 110 : 180, vibrationRef.current);
+      }
     };
-    const onMatchOver = ({ winner }: { winner: Team }) => {
-      const won = winner === localTeamRef.current;
+    const onMatchOver = ({
+      winner,
+      playerStats,
+      rankingUpdates,
+    }: {
+      winner: Team;
+      setsWon: Record<Team, number>;
+      playerStats?: Record<string, PlayerMatchStats>;
+      rankingUpdates?: Record<string, PlayerRankingUpdate>;
+    }) => {
+      const isSpec = Boolean(
+        onlineStateRef.current &&
+          !onlineStateRef.current.players.some((p) => p.id === profileRef.current.id),
+      );
+      const won = isSpec ? true : winner === localTeamRef.current;
       soundEngine.playMatchOver(won);
       sceneRef.current?.onGameEvent(won ? 'match_over' : 'point_lose');
+      const pid = profileRef.current.id;
+      setLastMatchStats(playerStats?.[pid] ?? null);
+      setAllMatchStats(playerStats ?? null);
+      const upd = rankingUpdates?.[pid] ?? null;
+      setLastRankingUpdate(upd);
+      if (!isSpec) {
+        void fetchMyRanking(pid, authTokenRef.current).then((entry) => {
+          if (entry) setMyRanking(entry);
+        });
+      }
     };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:updated', onRoomUpdated);
+    socket.on('room:chat_message', onRoomChatMessage);
     socket.on('match:started', onMatchStarted);
     socket.on('match:state', onMatchState);
     socket.on('match:sfx', onMatchSfx);
@@ -839,6 +1122,7 @@ export default function App() {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:updated', onRoomUpdated);
+      socket.off('room:chat_message', onRoomChatMessage);
       socket.off('match:started', onMatchStarted);
       socket.off('match:state', onMatchState);
       socket.off('match:sfx', onMatchSfx);
@@ -846,6 +1130,17 @@ export default function App() {
       socket.off('match:over', onMatchOver);
     };
   }, []);
+
+  // Sincronizar rango y puntos actuales del jugador para el menú principal
+  useEffect(() => {
+    let active = true;
+    void fetchMyRanking(profile.id, authToken).then((entry) => {
+      if (active) setMyRanking(entry);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile.id, authToken, serverOnline]);
 
   // Montar escena 3D Three.js + bucle principal de render y simulación
   useEffect(() => {
@@ -1406,7 +1701,9 @@ export default function App() {
             if (!matchOverRevealedRef.current) {
               if (!matchOverTransitioningRef.current) {
                 matchOverTransitioningRef.current = true;
-                const won = (state.matchWinner ?? 'A') === localTeamRef.current;
+                const isSpecOver = !state.players.some((p) => p.id === pid);
+                const winnerTeamOver = state.matchWinner ?? 'A';
+                const won = isSpecOver ? true : winnerTeamOver === localTeamRef.current;
                 runTransitionRef.current(
                   won ? 'match_victory' : 'match_defeat',
                   () => {
@@ -1422,6 +1719,7 @@ export default function App() {
                     });
                   },
                   {
+                    ...(isSpecOver ? { title: `¡EQUIPO ${winnerTeamOver} GANÓ!` } : {}),
                     subtitle: `${state.scores.A} – ${state.scores.B} · SETS ${state.setsWon.A}–${state.setsWon.B}`,
                   },
                 );
@@ -1540,46 +1838,74 @@ export default function App() {
             return;
           }
 
-          netSendThrottle += dt;
-          if (sock?.connected) {
-            const qInput = quantizePlayerInput(sampled);
-            if (shouldSendInputNow(qInput, lastSentInput, netSendThrottle)) {
-              netSendThrottle = 0;
-              lastSentInput = qInput;
-              sock.emit('match:input', qInput);
+          const isSpectatingNow = !state.players.some((p) => p.id === pid);
+
+          if (!isSpectatingNow) {
+            netSendThrottle += dt;
+            if (sock?.connected) {
+              const qInput = quantizePlayerInput(sampled);
+              if (shouldSendInputNow(qInput, lastSentInput, netSendThrottle)) {
+                netSendThrottle = 0;
+                lastSentInput = qInput;
+                sock.emit('match:input', qInput);
+              }
             }
+          } else {
+            soundEngine.setChargeAudio(false, 0);
           }
 
           // Render 3D a 60–144 FPS con predicción local (0 ms al moverse) y dead-reckoning de pelota
           const predictedState =
             onlinePredictorRef.current.sampleRenderState(dt, pid, sampled) ?? state;
 
-          scene.syncAndRender(
-            predictedState,
-            pid,
-            sampled.aimX,
-            sampled.aimY,
-            sampled.effectHeld,
-            dt,
-            fpLook,
-            sampled.aimWall ?? 'frontis',
-            sampled.aimWallZ ?? 0,
-          );
-          uiThrottle += dt;
-          if (uiThrottle >= 0.055) {
-            uiThrottle = 0;
-            setMatchState({
-              ...predictedState,
-              scores: { ...predictedState.scores },
-              setsWon: { ...predictedState.setsWon },
-              players: predictedState.players.map((p) => ({ ...p })),
-              ball: { ...predictedState.ball },
-            });
-            setEffectActiveUI(sampled.effectHeld);
-            setLocalAimXUI(sampled.aimX);
-            setLocalAimWallUI(sampled.aimWall ?? 'frontis');
-            setServeChargeUI(serveCharge);
-            setFpLookUI(fpLook);
+          if (isSpectatingNow) {
+            const resolvedAngle = scene.syncSpectatorAndRender(
+              predictedState,
+              spectatorCameraModeRef.current,
+              dt,
+            );
+            uiThrottle += dt;
+            if (uiThrottle >= 0.06) {
+              uiThrottle = 0;
+              setMatchState({
+                ...predictedState,
+                scores: { ...predictedState.scores },
+                setsWon: { ...predictedState.setsWon },
+                players: predictedState.players.map((p) => ({ ...p })),
+                ball: { ...predictedState.ball },
+              });
+              setActiveSpectatorAutoAngle((prev) =>
+                prev === resolvedAngle ? prev : resolvedAngle,
+              );
+            }
+          } else {
+            scene.syncAndRender(
+              predictedState,
+              pid,
+              sampled.aimX,
+              sampled.aimY,
+              sampled.effectHeld,
+              dt,
+              fpLook,
+              sampled.aimWall ?? 'frontis',
+              sampled.aimWallZ ?? 0,
+            );
+            uiThrottle += dt;
+            if (uiThrottle >= 0.055) {
+              uiThrottle = 0;
+              setMatchState({
+                ...predictedState,
+                scores: { ...predictedState.scores },
+                setsWon: { ...predictedState.setsWon },
+                players: predictedState.players.map((p) => ({ ...p })),
+                ball: { ...predictedState.ball },
+              });
+              setEffectActiveUI(sampled.effectHeld);
+              setLocalAimXUI(sampled.aimX);
+              setLocalAimWallUI(sampled.aimWall ?? 'frontis');
+              setServeChargeUI(serveCharge);
+              setFpLookUI(fpLook);
+            }
           }
         } else {
           scene.renderIdleBackground(dt);
@@ -1599,12 +1925,98 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Validar sesión guardada al iniciar la aplicación
+  useEffect(() => {
+    const token = loadAuthToken();
+    if (!token) return;
+    let cancelled = false;
+    void fetchCurrentUser(token).then((res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        setAuthUser(res.user);
+        const synced = authUserToProfile(res.user);
+        profileRef.current = synced;
+        setProfile(synced);
+        socketRef.current?.emit('profile:set', synced);
+      } else if (!loadAuthToken()) {
+        // Token expirado o inválido (401): volver a invitado
+        setAuthToken(null);
+        setAuthUser(null);
+        const guest = loadTempProfile();
+        profileRef.current = guest;
+        setProfile(guest);
+        socketRef.current?.emit('profile:set', guest);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleSaveProfile = useCallback((next: PlayerProfile) => {
     profileRef.current = next;
     setProfile(next);
-    saveTempProfile(next);
     socketRef.current?.emit('profile:set', next);
+    const token = authTokenRef.current;
+    if (token) {
+      void updateAccountProfile(token, {
+        avatarId: next.avatarId,
+        kitColor: next.kitColor,
+        characterId: next.characterId,
+        racketId: next.racketId,
+      }).then((res) => {
+        if (res.ok) {
+          setAuthUser(res.user);
+        }
+      });
+    } else {
+      saveTempProfile(next);
+    }
   }, []);
+
+  const handleOpenAuth = useCallback((mode: AuthModalMode = 'login') => {
+    setAuthModalMode(mode);
+    setShowProfileModal(false);
+    setShowAuthModal(true);
+  }, []);
+
+  const handleAuthSuccess = useCallback(
+    (token: string, user: AuthUser) => {
+      authTokenRef.current = token;
+      setAuthToken(token);
+      setAuthUser(user);
+      const nextProfile = authUserToProfile(user);
+      runTransition(
+        'profile_save',
+        () => {
+          profileRef.current = nextProfile;
+          setProfile(nextProfile);
+          socketRef.current?.emit('profile:set', nextProfile);
+          setShowAuthModal(false);
+        },
+        { subtitle: user.username.toUpperCase() },
+      );
+    },
+    [runTransition],
+  );
+
+  const handleLogout = useCallback(() => {
+    clearAuthSession();
+    authTokenRef.current = null;
+    setAuthToken(null);
+    setAuthUser(null);
+    const guest = loadTempProfile();
+    runTransition(
+      'profile_save',
+      () => {
+        profileRef.current = guest;
+        setProfile(guest);
+        socketRef.current?.emit('profile:set', guest);
+        setShowProfileModal(false);
+      },
+      { subtitle: 'MODO INVITADO' },
+    );
+  }, [runTransition]);
 
   const handleSaveProfileWithTransition = useCallback(
     (next: PlayerProfile) => {
@@ -1668,6 +2080,9 @@ export default function App() {
     (config: MatchConfig, isTutorial = false) => {
       soundEngine.unlock();
       if (!isTutorial) setLastSoloConfig(config);
+      setLastMatchStats(null);
+      setAllMatchStats(null);
+      setLastRankingUpdate(null);
       const participants = makeLocalParticipants(profileRef.current, config.mode);
       const engine = new FrontenisMatchEngine(config, participants, {
         onSfx: (ev) => {
@@ -1688,6 +2103,15 @@ export default function App() {
           const won = winner === 'A';
           soundEngine.playMatchOver(won);
           sceneRef.current?.onGameEvent(won ? 'match_over' : 'point_lose');
+          if (!isTutorial) {
+            const p = profileRef.current;
+            const statsMap = engine.getPlayerMatchStats();
+            const myStats = statsMap[p.id] ?? null;
+            setLastMatchStats(myStats);
+            setAllMatchStats(statsMap);
+            // Las partidas VS COM no cuentan para puntos de ELO ni ranking
+            setLastRankingUpdate(null);
+          }
         },
       });
       engine.setReplayEnabled(!isTutorial);
@@ -1899,6 +2323,9 @@ export default function App() {
       if (screenRef.current === 'playing_online') {
         socketRef.current?.emit('room:leave');
         setRoom(null);
+        setChatMessages([]);
+        setChatOpen(false);
+        setChatUnread(0);
         onlineStateRef.current = null;
       }
       localEngineRef.current = null;
@@ -1918,23 +2345,34 @@ export default function App() {
     });
   }, []);
 
-  const handleCreateRoom = useCallback((config: MatchConfig, isPublic: boolean) => {
-    setLobbyError(null);
-    socketRef.current?.emit(
-      'room:create',
-      { config, isPublic, profile: profileRef.current },
-      (res) => {
-        if (!res.ok) setLobbyError(res.error ?? 'Error al crear la sala.');
-        else if (res.room) setRoom(res.room);
-      },
-    );
-  }, []);
+  const handleCreateRoom = useCallback(
+    (config: MatchConfig, isPublic: boolean, allowQueue: boolean, maxOccupancy: number) => {
+      setLobbyError(null);
+      socketRef.current?.emit(
+        'room:create',
+        { config, isPublic, allowQueue, maxOccupancy, profile: profileRef.current },
+        (res) => {
+          if (!res.ok) setLobbyError(res.error ?? 'Error al crear la sala.');
+          else if (res.room) {
+            setChatMessages(res.room.chatHistory ?? []);
+            setChatUnread(0);
+            setRoom(res.room);
+          }
+        },
+      );
+    },
+    [],
+  );
 
   const handleJoinRoom = useCallback((code: string) => {
     setLobbyError(null);
     socketRef.current?.emit('room:join', { code, profile: profileRef.current }, (res) => {
       if (!res.ok) setLobbyError(res.error ?? 'No se pudo entrar.');
-      else if (res.room) setRoom(res.room);
+      else if (res.room) {
+        setChatMessages(res.room.chatHistory ?? []);
+        setChatUnread(0);
+        setRoom(res.room);
+      }
     });
   }, []);
 
@@ -1942,14 +2380,25 @@ export default function App() {
     setLobbyError(null);
     socketRef.current?.emit('room:quick_match', { mode, profile: profileRef.current }, (res) => {
       if (!res.ok) setLobbyError(res.error ?? 'No se encontró partida.');
-      else if (res.room) setRoom(res.room);
+      else if (res.room) {
+        setChatMessages(res.room.chatHistory ?? []);
+        setChatUnread(0);
+        setRoom(res.room);
+      }
     });
   }, []);
 
   const handleLeaveRoom = useCallback(() => {
     socketRef.current?.emit('room:leave');
     setRoom(null);
+    setChatMessages([]);
+    setChatOpen(false);
+    setChatUnread(0);
     setLobbyError(null);
+  }, []);
+
+  const handleSendChat = useCallback((text: string) => {
+    socketRef.current?.emit('room:chat_send', { text });
   }, []);
 
   const handleStartOnlineMatch = useCallback(() => {
@@ -1984,6 +2433,17 @@ export default function App() {
   }, [screen, lastSoloConfig, startLocalMatch, startPracticeSession, handleStartTutorial, runTransition]);
 
   const isHostOnline = room ? room.hostId === profile.id : false;
+  const isSpectatingOnline = Boolean(
+    screen === 'playing_online' &&
+      matchState &&
+      !matchState.players.some((p) => p.id === profile.id),
+  );
+  const canStartNextOnlineMatch = Boolean(
+    isHostOnline ||
+      (room?.allowQueue &&
+        room.status === 'finished' &&
+        room.slots.some((s) => !s.isBot && s.player?.id === profile.id)),
+  );
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-950">
@@ -1998,6 +2458,8 @@ export default function App() {
       {screen === 'menu' && (
         <MainMenu
           profile={profile}
+          authUser={authUser}
+          myRanking={myRanking}
           courtTheme={settings.courtTheme}
           serverOnline={serverOnline}
           pingMs={pingMs}
@@ -2042,7 +2504,9 @@ export default function App() {
           onTutorial={handleStartTutorialWithTransition}
           onRules={() => setShowRulesModal(true)}
           onSettings={() => setShowSettingsModal(true)}
+          onLeaderboard={() => setShowLeaderboardModal(true)}
           onEditProfile={() => setShowProfileModal(true)}
+          onOpenAuth={handleOpenAuth}
         />
       )}
 
@@ -2082,17 +2546,67 @@ export default function App() {
           onSwitchTeam={(targetSlot) => socketRef.current?.emit('room:switch_team', { targetSlot })}
           onToggleBot={(slotIndex) => socketRef.current?.emit('room:toggle_bot', { slotIndex })}
           onUpdateConfig={(config) => socketRef.current?.emit('room:update_config', { config })}
+          onUpdateSettings={(s) => socketRef.current?.emit('room:update_settings', s)}
+          onMoveToQueue={() => socketRef.current?.emit('room:move_to_queue')}
+          onToggleQueueStatus={() => socketRef.current?.emit('room:toggle_queue_status')}
+          chatMessages={chatMessages}
+          onSendChat={handleSendChat}
           onOpenLoadout={(tab) => handleOpenLoadout(tab, 'lobby')}
           onStartMatch={handleStartOnlineMatch}
           onBack={() => runTransition('nav_back', () => setScreen('menu'))}
         />
       )}
 
+      {screen === 'playing_online' && room && (
+        <RoomChat
+          messages={chatMessages}
+          localPlayerId={profile.id}
+          variant="floating"
+          open={chatOpen}
+          onOpenChange={(nextOpen) => {
+            setChatOpen(nextOpen);
+            if (nextOpen) setChatUnread(0);
+          }}
+          unreadCount={chatUnread}
+          bottomOffsetClass={
+            isSpectatingOnline
+              ? 'bottom-20 sm:bottom-20'
+              : touchControlsActive
+                ? 'bottom-44 sm:bottom-20'
+                : 'bottom-3 sm:bottom-4'
+          }
+          onSend={handleSendChat}
+        />
+      )}
+
+      {isSpectatingOnline &&
+        matchState &&
+        !replayUI &&
+        introUI === null &&
+        matchState.phase !== 'match_over' && (
+          <SpectatorHUD
+            state={matchState}
+            room={room}
+            localPlayerId={profile.id}
+            pingMs={pingMs}
+            cameraMode={spectatorCameraMode}
+            activeAutoAngle={activeSpectatorAutoAngle}
+            onSelectCamera={setSpectatorCameraMode}
+            onToggleQueueStatus={() => socketRef.current?.emit('room:toggle_queue_status')}
+            onOpenPause={() => {
+              soundEngine.playUiClick();
+              setShowPauseModal(true);
+            }}
+            onLeave={handleExitToMenu}
+          />
+        )}
+
       {(screen === 'playing_local' ||
         screen === 'playing_practice' ||
         screen === 'playing_tutorial' ||
         screen === 'playing_online') &&
         matchState &&
+        !isSpectatingOnline &&
         !replayUI &&
         introUI === null &&
         matchState.phase !== 'match_over' && (
@@ -2144,6 +2658,10 @@ export default function App() {
               setSoundtrackTab('tracks');
               setShowSoundtrackModal(true);
             }}
+            onOpenLeaderboard={() => {
+              soundEngine.playUiClick();
+              setShowScoreboardTouch((open) => !open);
+            }}
             onOpenControls={() => {
               soundEngine.playUiClick();
               setShowControlsOverlay(true);
@@ -2156,6 +2674,7 @@ export default function App() {
         )}
 
       {touchControlsActive &&
+        !isSpectatingOnline &&
         (screen === 'playing_local' ||
           screen === 'playing_practice' ||
           screen === 'playing_tutorial' ||
@@ -2372,21 +2891,87 @@ export default function App() {
         />
       )}
 
+      {matchState &&
+        (showScoreboardHeld || showScoreboardTouch) &&
+        (screen === 'playing_local' ||
+          screen === 'playing_practice' ||
+          screen === 'playing_tutorial' ||
+          screen === 'playing_online') &&
+        matchState.phase !== 'match_over' && (
+          <MatchScoreboard
+            state={matchState}
+            playerStats={matchState.playerStats}
+            localPlayerId={profile.id}
+            isOnline={screen === 'playing_online'}
+            pingMs={pingMs}
+            mode="overlay"
+            controlScheme={settings.controlScheme}
+            controlBindings={settings.controlBindings}
+            onDismiss={
+              showScoreboardTouch ? () => setShowScoreboardTouch(false) : undefined
+            }
+            dismissLabel={
+              showScoreboardTouch ? 'Toca para cerrar la tabla' : undefined
+            }
+          />
+        )}
+
       {matchState?.phase === 'match_over' && matchOverRevealed && (
         <MatchOverModal
           state={matchState}
           localTeam={localTeam}
-          canRematch={screen !== 'playing_online' || isHostOnline}
+          canRematch={screen !== 'playing_online' || canStartNextOnlineMatch}
+          isSpectator={isSpectatingOnline}
+          isOnline={screen === 'playing_online'}
+          pingMs={pingMs}
+          room={screen === 'playing_online' ? room : null}
+          localPlayerId={profile.id}
+          localStats={isSpectatingOnline ? null : lastMatchStats}
+          allMatchStats={allMatchStats ?? matchState.playerStats}
+          rankingUpdate={isSpectatingOnline ? null : lastRankingUpdate}
           onRematch={handleRematch}
+          onTurnReady={() => socketRef.current?.emit('room:turn_ready')}
+          onPassTurn={() => socketRef.current?.emit('room:pass_turn')}
+          onOpenLeaderboard={() => setShowLeaderboardModal(true)}
           onExit={handleExitToMenu}
+        />
+      )}
+
+      {showLeaderboardModal && (
+        <LeaderboardModal
+          profile={profile}
+          authToken={authToken}
+          onOpenProfile={() => {
+            setShowLeaderboardModal(false);
+            setShowProfileModal(true);
+          }}
+          onClose={() => setShowLeaderboardModal(false)}
+        />
+      )}
+
+      {showAuthModal && (
+        <AuthModal
+          initialMode={authModalMode}
+          currentProfile={profile}
+          serverOnline={serverOnline}
+          onSuccess={handleAuthSuccess}
+          onContinueAsGuest={() => setShowAuthModal(false)}
+          onClose={() => setShowAuthModal(false)}
         />
       )}
 
       {showProfileModal && (
         <ProfileSetupModal
           profile={profile}
+          authUser={authUser}
+          authToken={authToken}
+          myRanking={myRanking}
           courtTheme={settings.courtTheme}
+          onRankingLoaded={(entry) => setMyRanking(entry)}
           onOpenLoadout={handleOpenLoadout}
+          onOpenLeaderboard={() => setShowLeaderboardModal(true)}
+          onOpenAuth={handleOpenAuth}
+          onLogout={handleLogout}
           onSave={handleSaveProfileWithTransition}
           onClose={() => setShowProfileModal(false)}
         />

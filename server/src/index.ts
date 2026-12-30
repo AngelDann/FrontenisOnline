@@ -5,8 +5,16 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents } from '@frontenis/shared';
+import type {
+  ClientToServerEvents,
+  LeaderboardFilter,
+  LeaderboardSort,
+  PlayerRankingUpdate,
+  ServerToClientEvents,
+} from '@frontenis/shared';
+import { LeaderboardStore } from './leaderboardStore.js';
 import { RoomManager } from './roomManager.js';
+import { UserStore, type ProfilePatch } from './userStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,14 +44,166 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
   pingTimeout: 8000,
 });
 
-const roomManager = new RoomManager(io);
+const dataDir = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(__dirname, '../data');
+const userStore = new UserStore(dataDir);
+const leaderboardStore = new LeaderboardStore(dataDir);
+
+const roomManager = new RoomManager(io, (result) => {
+  const updates: Record<string, PlayerRankingUpdate> = {};
+  // No contar puntos de ELO si el equipo rival está compuesto únicamente por COM bots
+  const teamsWithHumans = new Set(result.humanParticipants.map((hp) => hp.team));
+  if (teamsWithHumans.size < 2) {
+    return updates;
+  }
+  for (const hp of result.humanParticipants) {
+    const pStats = result.playerStats[hp.profile.id];
+    if (!pStats) continue;
+    const isRegistered = hp.profile.isGuest === false || hp.profile.id.startsWith('usr_');
+    const { update } = leaderboardStore.recordPlayerMatch({
+      playerId: hp.profile.id,
+      nickname: hp.profile.nickname,
+      avatarId: hp.profile.avatarId,
+      characterId: hp.profile.characterId,
+      racketId: hp.profile.racketId,
+      isRegistered,
+      won: hp.team === result.winner,
+      isOnline: true,
+      format: result.config.format,
+      botDifficulty: result.config.botDifficulty,
+      setsWon: result.setsWon[hp.team],
+      pointsScored: result.teamPoints[hp.team],
+      stats: pStats,
+    });
+    updates[hp.profile.id] = update;
+  }
+  return updates;
+});
+
+function extractBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice(7).trim() || null;
+}
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'frontenis-online-server',
     rooms: roomManager.getRoomCount(),
+    users: userStore.getUserCount(),
     uptimeSec: Math.round(process.uptime()),
+  });
+});
+
+app.get('/api/auth/check-username', (req, res) => {
+  const username = typeof req.query.username === 'string' ? req.query.username : '';
+  res.json(userStore.checkUsername(username));
+});
+
+app.post('/api/auth/register', async (req, res) => {
+  const { username, password, profile } = (req.body ?? {}) as {
+    username?: unknown;
+    password?: unknown;
+    profile?: ProfilePatch;
+  };
+  const result = await userStore.register(username, password, profile);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, error: result.error });
+    return;
+  }
+  res.status(201).json({ ok: true, token: result.token, user: result.user });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = (req.body ?? {}) as {
+    username?: unknown;
+    password?: unknown;
+  };
+  const result = userStore.login(username, password);
+  if (!result.ok) {
+    res.status(result.status).json({ ok: false, error: result.error });
+    return;
+  }
+  res.json({ ok: true, token: result.token, user: result.user });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = userStore.verifyToken(extractBearerToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
+    return;
+  }
+  res.json({ ok: true, user });
+});
+
+app.put('/api/auth/profile', async (req, res) => {
+  const user = userStore.verifyToken(extractBearerToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
+    return;
+  }
+  const patch = (req.body ?? {}) as ProfilePatch;
+  const updated = await userStore.updateProfile(user.id, patch);
+  if (!updated) {
+    res.status(404).json({ ok: false, error: 'Usuario no encontrado.' });
+    return;
+  }
+  leaderboardStore.syncProfileMeta({
+    playerId: updated.id,
+    nickname: updated.username,
+    avatarId: updated.avatarId,
+    characterId: updated.characterId,
+    racketId: updated.racketId,
+    isRegistered: true,
+  });
+  res.json({ ok: true, user: updated });
+});
+
+app.get('/api/leaderboard', (req, res) => {
+  const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : 'points';
+  const filterRaw = typeof req.query.filter === 'string' ? req.query.filter : 'all';
+  const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
+  const authUser = userStore.verifyToken(extractBearerToken(req));
+  const queryPlayerId = typeof req.query.playerId === 'string' ? req.query.playerId : null;
+  const playerId = authUser?.id ?? queryPlayerId;
+
+  const sort: LeaderboardSort =
+    sortRaw === 'efficiency' || sortRaw === 'records' ? sortRaw : 'points';
+  const filter: LeaderboardFilter = filterRaw === 'online' ? 'online' : 'all';
+
+  res.json(
+    leaderboardStore.getLeaderboard({
+      sort,
+      filter,
+      limit: Number.isFinite(limitRaw) ? limitRaw : 50,
+      playerId,
+    }),
+  );
+});
+
+app.get('/api/leaderboard/me', (req, res) => {
+  const authUser = userStore.verifyToken(extractBearerToken(req));
+  const queryPlayerId = typeof req.query.playerId === 'string' ? req.query.playerId : null;
+  const playerId = authUser?.id ?? queryPlayerId;
+  if (!playerId) {
+    res.json({ ok: true, entry: null });
+    return;
+  }
+  const board = leaderboardStore.getLeaderboard({
+    sort: 'points',
+    filter: 'all',
+    limit: 1,
+    playerId,
+  });
+  res.json({ ok: true, entry: board.myEntry, totalPlayers: board.totalPlayers });
+});
+
+app.post('/api/leaderboard/report-solo', (_req, res) => {
+  res.status(400).json({
+    ok: false,
+    error: 'Las partidas contra COM no cuentan para puntos de ELO ni ranking.',
   });
 });
 
@@ -87,9 +247,16 @@ io.on('connection', (socket) => {
     cb(roomManager.listPublicRooms());
   });
 
-  socket.on('room:create', ({ config, isPublic, profile }, cb) => {
+  socket.on('room:create', ({ config, isPublic, allowQueue, maxOccupancy, profile }, cb) => {
     try {
-      const room = roomManager.createRoom(socket.id, profile, config, isPublic);
+      const room = roomManager.createRoom(
+        socket.id,
+        profile,
+        config,
+        isPublic,
+        allowQueue,
+        maxOccupancy,
+      );
       socket.join(room.code);
       const state = room.toState();
       io.to(room.code).emit('room:updated', state);
@@ -109,6 +276,20 @@ io.on('connection', (socket) => {
     const state = res.room.toState();
     io.to(res.room.code).emit('room:updated', state);
     cb({ ok: true, room: state });
+
+    res.room.pushSystemMessage(
+      res.asSpectator
+        ? `${profile.nickname} entró a las gradas.`
+        : `${profile.nickname} se unió a la sala.`,
+    );
+
+    // Si la partida ya está en curso o recién terminó, enviar snapshot inmediato al espectador
+    if (res.room.status === 'playing' || res.room.status === 'finished') {
+      const snap = res.room.getCurrentMatchSnapshot();
+      if (snap) {
+        socket.emit('match:started', snap);
+      }
+    }
   });
 
   socket.on('room:quick_match', ({ mode, profile }, cb) => {
@@ -148,6 +329,45 @@ io.on('connection', (socket) => {
     io.to(entry.room.code).emit('room:updated', entry.room.toState());
   });
 
+  socket.on('room:update_settings', ({ allowQueue, maxOccupancy }) => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.updateSettings(entry.playerId, { allowQueue, maxOccupancy });
+    io.to(entry.room.code).emit('room:updated', entry.room.toState());
+  });
+
+  socket.on('room:move_to_queue', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.moveToQueue(entry.playerId);
+    io.to(entry.room.code).emit('room:updated', entry.room.toState());
+  });
+
+  socket.on('room:toggle_queue_status', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.toggleQueueStatus(entry.playerId);
+    io.to(entry.room.code).emit('room:updated', entry.room.toState());
+  });
+
+  socket.on('room:turn_ready', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.markTurnReady(entry.playerId);
+  });
+
+  socket.on('room:pass_turn', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.passTurn(entry.playerId);
+  });
+
+  socket.on('room:chat_send', ({ text }) => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.sendChatMessage(entry.playerId, text);
+  });
+
   socket.on('room:start', (cb) => {
     const entry = roomManager.getRoomForSocket(socket.id);
     if (!entry) {
@@ -164,7 +384,12 @@ io.on('connection', (socket) => {
   socket.on('room:rematch', () => {
     const entry = roomManager.getRoomForSocket(socket.id);
     if (!entry) return;
-    if (entry.room.hostId !== entry.playerId) return;
+    const canTrigger =
+      entry.room.hostId === entry.playerId ||
+      (entry.room.allowQueue &&
+        entry.room.status === 'finished' &&
+        entry.room.isActivePlayer(entry.playerId));
+    if (!canTrigger) return;
     entry.room.rematch();
   });
 

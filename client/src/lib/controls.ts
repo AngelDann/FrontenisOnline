@@ -18,6 +18,7 @@ export type ControlAction =
   | 'freelook'
   | 'centerCam'
   | 'toggleCam'
+  | 'scoreboard'
   | 'help'
   | 'pause';
 
@@ -50,6 +51,7 @@ export const DEFAULT_CONTROL_BINDINGS: ControlBindings = {
     freelook: { kind: 'key', code: 'KeyF' },
     centerCam: { kind: 'key', code: 'KeyY' },
     toggleCam: { kind: 'key', code: 'KeyV' },
+    scoreboard: { kind: 'key', code: 'Tab' },
     help: { kind: 'key', code: 'KeyH' },
   },
   'keyboard-only': {
@@ -70,6 +72,7 @@ export const DEFAULT_CONTROL_BINDINGS: ControlBindings = {
     freelook: { kind: 'key', code: 'KeyF' },
     centerCam: { kind: 'key', code: 'KeyY' },
     toggleCam: { kind: 'key', code: 'KeyV' },
+    scoreboard: { kind: 'key', code: 'Tab' },
     help: { kind: 'key', code: 'KeyH' },
   },
   gamepad: {
@@ -83,6 +86,7 @@ export const DEFAULT_CONTROL_BINDINGS: ControlBindings = {
     lookBack: { kind: 'padButton', index: 10 },
     centerCam: { kind: 'padButton', index: 11 },
     toggleCam: { kind: 'padButton', index: 8 },
+    scoreboard: { kind: 'padButton', index: 2 },
     pause: { kind: 'padButton', index: 9 },
   },
 };

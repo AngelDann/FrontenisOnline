@@ -20,6 +20,7 @@ import {
   type ReplayCameraAngle,
   type SfxEvent,
   type SfxKind,
+  type SpectatorCameraMode,
   getCharacterDef,
   resolveCharacterId,
   resolveRacketId,
@@ -99,6 +100,10 @@ export class FrontenisScene {
   private lastReplayCamAngle: Exclude<ReplayCameraAngle, 'auto'> | null = null;
   private replayOrbitClock = 0;
   private cinematicClock = 0;
+  private spectatorAutoClock = 0;
+  private spectatorAutoAngle: Exclude<SpectatorCameraMode, 'auto'> = 'stands';
+  private lastSpectatorCamAngle: Exclude<SpectatorCameraMode, 'auto'> | null = null;
+  private lastSpectatorShotId = 0;
 
   // Escaparate 3D en vivo para selección de Personajes, Raquetas y Canchas
   private showcaseGroup = new THREE.Group();
@@ -1098,7 +1103,232 @@ export class FrontenisScene {
     }
 
     this.lastReplayCamAngle = null;
+    this.lastSpectatorCamAngle = null;
     this.renderWithPostProcessing(dt, this.sprintCameraBlend);
+  }
+
+  /**
+   * Renderiza el partido en vivo desde la perspectiva de un espectador en gradas
+   * o desde cualquiera de las cámaras de transmisión / director automático.
+   */
+  public syncSpectatorAndRender(
+    state: MatchState,
+    requestedMode: SpectatorCameraMode,
+    dt: number,
+  ): Exclude<SpectatorCameraMode, 'auto'> {
+    this.ballRenderer.group.visible = true;
+    this.frontisServeZoneMesh.visible = state.phase === 'serve_ready';
+    this.fpRacket.setVisible(false);
+    this.sprintWindLines.visible = false;
+    this.sprintWindMat.opacity = 0;
+    this.sprintCameraBlend = 0;
+    this.chargeFocusBlend = 0;
+    this.impactBlurKick = Math.max(0, this.impactBlurKick - dt * 3.5);
+    this.lastBallPos.set(state.ball.x, state.ball.y, state.ball.z);
+    this.replayOrbitClock += dt;
+
+    this.ensurePlayerMeshes(state, null);
+
+    for (const p of state.players) {
+      const mesh = this.playerMeshes.get(p.id);
+      if (!mesh) continue;
+      mesh.setFirstPersonHidden(false);
+      mesh.sync(p, dt, 'either', state.ball);
+
+      const speed = Math.hypot(p.vx, p.vz);
+      if (!p.isJumping && (speed > 4.2 || p.sprinting)) {
+        const nextT = (this.footstepTimers.get(p.id) ?? 0) - dt;
+        if (nextT <= 0) {
+          this.particles.emitFootstepDust(p.x, p.z, p.vx, p.vz, p.sprinting);
+          this.footstepTimers.set(p.id, p.sprinting ? 0.08 : 0.16);
+        } else {
+          this.footstepTimers.set(p.id, nextT);
+        }
+      }
+    }
+
+    this.ballRenderer.sync(
+      state.ball,
+      null,
+      0,
+      0,
+      false,
+      false,
+      dt,
+      'frontis',
+      0,
+      undefined,
+      state.config.ballType,
+    );
+
+    // Resolver ángulo activo (director automático o cámara fija elegida)
+    let activeAngle: Exclude<SpectatorCameraMode, 'auto'>;
+    if (requestedMode !== 'auto') {
+      activeAngle = requestedMode;
+      this.spectatorAutoClock = 0;
+    } else {
+      this.spectatorAutoClock += dt;
+      const pointSum = state.scores.A + state.scores.B;
+      const cycle: Array<Exclude<SpectatorCameraMode, 'auto'>> = [
+        'stands',
+        'tv',
+        'behind',
+        'frontis',
+        'aerial',
+      ];
+
+      if (state.phase === 'serve_ready') {
+        const servePref: Exclude<SpectatorCameraMode, 'auto'> =
+          pointSum % 2 === 0 ? 'stands' : 'behind';
+        if (this.spectatorAutoClock > 1.2 || this.lastSpectatorCamAngle === null) {
+          this.spectatorAutoAngle = servePref;
+          this.spectatorAutoClock = 0;
+        }
+      } else if (state.phase === 'rally') {
+        const isNewSmash =
+          state.ball.lastShotId !== this.lastSpectatorShotId &&
+          state.ball.lastShotQuality === 'remate';
+        if (isNewSmash) {
+          this.lastSpectatorShotId = state.ball.lastShotId;
+          if (this.spectatorAutoClock >= 2.2) {
+            this.spectatorAutoAngle =
+              this.spectatorAutoAngle === 'frontis' ? 'tv' : 'frontis';
+            this.spectatorAutoClock = 0;
+          }
+        } else if (this.spectatorAutoClock >= 6.8) {
+          const curIdx = cycle.indexOf(this.spectatorAutoAngle);
+          this.spectatorAutoAngle = cycle[(curIdx + 1) % cycle.length];
+          this.spectatorAutoClock = 0;
+        }
+      }
+      activeAngle = this.spectatorAutoAngle;
+    }
+
+    const bx = state.ball.x;
+    const by = state.ball.y;
+    const bz = state.ball.z;
+    const focusPlayer =
+      (state.ball.lastHitterId
+        ? state.players.find((p) => p.id === state.ball.lastHitterId)
+        : undefined) ??
+      state.players.find((p) => p.id === state.serverPlayerId) ??
+      state.players[0];
+
+    let targetFov = 48;
+    switch (activeAngle) {
+      case 'stands': {
+        // Vista real desde las gradas derechas (detrás de la reja lateral) siguiendo la acción
+        targetFov = 48;
+        const camZ = clamp(bz * 0.34 + 12.2, 11.2, 25.5);
+        this.camTargetPos.set(17.55, 3.25, camZ);
+        this.camLookTarget.set(
+          clamp(bx * 0.46 + 2.4, 2.0, 8.2),
+          clamp(by * 0.48 + 1.15, 1.0, 4.3),
+          clamp(bz * 0.68 + 1.6, 2.2, 26.8),
+        );
+        break;
+      }
+      case 'tv': {
+        targetFov = 44;
+        const camZ = clamp(bz * 0.44 + 14.0, 13.5, 30.0);
+        this.camTargetPos.set(18.2, 7.2, camZ);
+        this.camLookTarget.set(
+          clamp(bx * 0.45 + 2.2, 2.0, 7.5),
+          clamp(by * 0.52 + 1.05, 1.0, 4.4),
+          clamp(bz * 0.72 + 1.4, 2.0, 27.5),
+        );
+        break;
+      }
+      case 'frontis': {
+        targetFov = 50;
+        this.camTargetPos.set(12.8, 2.85, 2.7);
+        this.camLookTarget.set(
+          clamp(bx * 0.52 + (focusPlayer?.x ?? 5) * 0.36, 1.5, 9.5),
+          clamp(by * 0.48 + 1.05, 0.9, 3.8),
+          clamp(Math.max(bz, (focusPlayer?.z ?? 16) * 0.65), 6.0, 28.0),
+        );
+        break;
+      }
+      case 'behind': {
+        targetFov = 50;
+        this.camTargetPos.set(
+          clamp(bx * 0.22 + 4.6, 3.2, 7.8),
+          5.35,
+          COURT_LENGTH + 5.2,
+        );
+        this.camLookTarget.set(
+          clamp(bx * 0.32 + 3.8, 2.2, 8.2),
+          clamp(2.0 + by * 0.16, 1.4, 4.2),
+          clamp(bz * 0.35 + 3.5, 2.5, 16.0),
+        );
+        break;
+      }
+      case 'aerial': {
+        targetFov = 52;
+        const camZ = clamp(bz * 0.35 + 15.5, 15.0, 25.0);
+        this.camTargetPos.set(12.2, 18.6, camZ);
+        this.camLookTarget.set(
+          clamp(bx * 0.3 + 3.6, 2.5, 7.5),
+          0.35,
+          clamp(bz * 0.6 + 5.5, 8.0, 26.5),
+        );
+        break;
+      }
+      case 'ball': {
+        targetFov = 54;
+        const vx = state.ball.vx;
+        const vz = state.ball.vz;
+        const hSpeed = Math.hypot(vx, vz);
+        const backX = hSpeed > 1.2 ? -vx / hSpeed : 0.25;
+        const backZ = hSpeed > 1.2 ? -vz / hSpeed : 0.96;
+        const rawX = bx + backX * 4.8 + 2.5;
+        const rawZ = bz + backZ * 5.0 + 1.8;
+        this.camTargetPos.set(
+          clamp(rawX, 1.5, 18.5),
+          clamp(by + 2.15, 1.55, 8.2),
+          clamp(rawZ, 1.8, COURT_LENGTH + 4.2),
+        );
+        this.camLookTarget.set(
+          clamp(bx, 0.6, 11.5),
+          clamp(by, 0.4, 7.5),
+          clamp(bz, 0.6, COURT_LENGTH - 0.5),
+        );
+        break;
+      }
+    }
+
+    const angleChanged = this.lastSpectatorCamAngle !== activeAngle;
+    this.lastSpectatorCamAngle = activeAngle;
+    this.lastReplayCamAngle = null;
+
+    if (angleChanged) {
+      this.camera.position.copy(this.camTargetPos);
+      this.camera.fov = targetFov;
+      this.camera.near = 0.25;
+      this.camera.updateProjectionMatrix();
+    } else {
+      this.camera.position.lerp(this.camTargetPos, Math.min(1, dt * 5.8));
+      if (Math.abs(this.camera.fov - targetFov) > 0.08) {
+        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 7);
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    const shake = this.sampleCameraShake(dt, 0.22);
+    this.camera.position.x += shake.x;
+    this.camera.position.y += shake.y;
+    this.camera.lookAt(this.camLookTarget);
+    if (Math.abs(shake.roll) > 0.0002) {
+      this.camera.rotateZ(shake.roll * 0.65);
+    }
+    soundEngine.setListenerPosition(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+    );
+
+    this.renderWithPostProcessing(dt, 0);
+    return activeAngle;
   }
 
   /**

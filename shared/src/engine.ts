@@ -71,6 +71,10 @@ import {
   getSetTarget,
   otherTeam,
 } from './rules.js';
+import {
+  createEmptyPlayerMatchStats,
+  type PlayerMatchStats,
+} from './ranking.js';
 import type {
   MatchConfig,
   MatchState,
@@ -148,6 +152,8 @@ export class FrontenisMatchEngine {
   private practiceWallOnly = false;
   private lastBouncePredShotId = -1;
   private bouncePredAgeTicks = 0;
+  private playerStats = new Map<string, PlayerMatchStats>();
+  private teamTotalPoints: Record<Team, number> = { A: 0, B: 0 };
   private callbacks: EngineCallbacks;
 
   constructor(
@@ -213,6 +219,10 @@ export class FrontenisMatchEngine {
 
     const firstServer =
       players.find((p) => p.team === 'A' && p.role !== 'zaguero') ?? players[0];
+
+    for (const p of players) {
+      this.playerStats.set(p.id, createEmptyPlayerMatchStats(p.id, p.team));
+    }
 
     this.state = {
       tick: 0,
@@ -526,6 +536,18 @@ export class FrontenisMatchEngine {
    */
   public setServerMode(enabled: boolean): void {
     this.serverMode = enabled;
+  }
+
+  public getPlayerMatchStats(): Record<string, PlayerMatchStats> {
+    const out: Record<string, PlayerMatchStats> = {};
+    for (const [id, st] of this.playerStats.entries()) {
+      out[id] = { ...st };
+    }
+    return out;
+  }
+
+  public getTeamTotalPoints(team: Team): number {
+    return this.teamTotalPoints[team];
   }
 
   public canPlayerSkipReplay(playerId: string): boolean {
@@ -1262,6 +1284,12 @@ export class FrontenisMatchEngine {
         }
         const pasaRes = applyPasa(state);
         if (pasaRes.isDoublePasa && pasaRes.winner) {
+          this.teamTotalPoints[pasaRes.winner] += 1;
+          const faultPlayerId = state.ball.lastHitterId ?? state.serverPlayerId;
+          const faultStats = faultPlayerId ? this.playerStats.get(faultPlayerId) : undefined;
+          if (faultStats) {
+            faultStats.unforcedErrors += 1;
+          }
           state.lastPointScorerId = null;
           this.pointFollowThrough = 0;
           state.phaseTimer = this.replayEnabled ? 0.85 : POINT_BANNER_SECONDS;
@@ -1320,6 +1348,16 @@ export class FrontenisMatchEngine {
             ? state.ball.lastHitterId
             : null;
         const outcome = applyPoint(state, winner, res.fault);
+        this.teamTotalPoints[winner] += 1;
+        if (res.fault === 'doble_bote' || res.fault === 'salio_tras_bote') {
+          if (scorerId) {
+            const scorerStats = this.playerStats.get(scorerId);
+            if (scorerStats) scorerStats.winners += 1;
+          }
+        } else if (state.ball.lastHitterId) {
+          const faultStats = this.playerStats.get(state.ball.lastHitterId);
+          if (faultStats) faultStats.unforcedErrors += 1;
+        }
         state.lastPointScorerId = scorerId;
         this.pointFollowThrough = 0;
         if (!outcome.matchEnded) {
@@ -1493,6 +1531,35 @@ export class FrontenisMatchEngine {
     if (this.practiceMode && state.rallyCount > state.longestRally) {
       state.longestRally = state.rallyCount;
     }
+
+    if (!this.practiceMode) {
+      const pStats = this.playerStats.get(player.id);
+      if (pStats) {
+        pStats.shotsTotal += 1;
+        if (quality === 'bueno' || quality === 'perfecto' || quality === 'remate') {
+          pStats.shotsGood += 1;
+        }
+        if (quality === 'perfecto') {
+          pStats.shotsPerfect += 1;
+        }
+        if (quality === 'remate') {
+          pStats.shotsSmash += 1;
+        }
+        if (!isServe && isAirborne && quality === 'remate') {
+          pStats.jumpSmashes += 1;
+        }
+        if (!isServe && isDiveSave) {
+          pStats.diveSaves += 1;
+        }
+        const roundedKmh = Math.round(kmh);
+        if (roundedKmh > pStats.maxSpeedKmh) {
+          pStats.maxSpeedKmh = roundedKmh;
+        }
+        if (state.rallyCount > pStats.longestRally) {
+          pStats.longestRally = state.rallyCount;
+        }
+      }
+    }
     state.activeTeam = this.practiceWallOnly ? player.team : otherTeam(player.team);
     state.phase = 'rally';
     state.statusBanner = computed.label;
@@ -1574,6 +1641,7 @@ export class FrontenisMatchEngine {
       players: this.state.players.map((p) => ({ ...p })),
       ball: { ...this.state.ball },
       predictedBounce: this.state.predictedBounce ? { ...this.state.predictedBounce } : null,
+      playerStats: this.getPlayerMatchStats(),
     };
   }
 
@@ -1641,6 +1709,7 @@ export class FrontenisMatchEngine {
             time: r2(pb.time),
           }
         : null,
+      playerStats: this.getPlayerMatchStats(),
     };
   }
 }

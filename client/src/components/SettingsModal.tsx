@@ -92,6 +92,7 @@ const KEYBOARD_REMAP_ITEMS: RemapItem[] = [
   { action: 'freelook', label: 'Cámara libre', icon: Crosshair, tone: 'text-slate-300' },
   { action: 'centerCam', label: 'Centrar vista', icon: Crosshair, tone: 'text-slate-300' },
   { action: 'toggleCam', label: 'Cambiar 1P / 3P', icon: Eye, tone: 'text-slate-300' },
+  { action: 'scoreboard', label: 'Tabla del partido', icon: Layers, tone: 'text-amber-300' },
   { action: 'help', label: 'Mapa controles', icon: HelpCircle, tone: 'text-cyan-300' },
 ];
 
@@ -106,6 +107,7 @@ const GAMEPAD_REMAP_ITEMS: RemapItem[] = [
   { action: 'lookBack', label: 'Ver atrás 180°', icon: RotateCcw, tone: 'text-amber-300' },
   { action: 'centerCam', label: 'Centrar vista', icon: Crosshair, tone: 'text-slate-300' },
   { action: 'toggleCam', label: 'Cambiar 1P / 3P', icon: Eye, tone: 'text-slate-300' },
+  { action: 'scoreboard', label: 'Tabla del partido', icon: Layers, tone: 'text-amber-300' },
   { action: 'pause', label: 'Pausa / Ajustes', icon: Pause, tone: 'text-slate-300' },
 ];
 

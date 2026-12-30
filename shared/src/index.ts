@@ -3,6 +3,7 @@ export * from './balls.js';
 export * from './rackets.js';
 export * from './characters.js';
 export * from './types.js';
+export * from './ranking.js';
 export * from './physics.js';
 export * from './rules.js';
 export * from './ai.js';

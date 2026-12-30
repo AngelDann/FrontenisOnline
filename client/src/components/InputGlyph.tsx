@@ -23,6 +23,7 @@ export type GlyphAction =
   | 'lookBack'
   | 'centerCam'
   | 'toggleCam'
+  | 'scoreboard'
   | 'pause'
   | 'help';
 
@@ -314,6 +315,9 @@ export function ActionGlyph({
 
     case 'toggleCam':
       return renderBound('toggleCam');
+
+    case 'scoreboard':
+      return renderBound('scoreboard', 'amber');
 
     case 'pause':
       return scheme === 'gamepad' ? (

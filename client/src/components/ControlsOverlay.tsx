@@ -42,6 +42,7 @@ const CONTROL_ITEMS: Array<{
   { action: 'effect', label: 'Efecto +', icon: Sparkles, tone: 'text-cyan-300' },
   { action: 'aim', label: 'Apuntar', icon: Crosshair, tone: 'text-slate-200' },
   { action: 'toggleCam', label: '1P / 3P', icon: Eye, tone: 'text-slate-200' },
+  { action: 'scoreboard', label: 'Tabla (mantener)', icon: Crosshair, tone: 'text-amber-300' },
   { action: 'camera', label: 'Girar 360°', icon: Compass, tone: 'text-slate-200' },
   { action: 'lookBack', label: 'Ver atrás', icon: RotateCcw, tone: 'text-amber-300' },
 ];
@@ -62,6 +63,7 @@ const TOUCH_ITEMS: Array<{
   { label: 'Salvar', hint: 'Botón rosa (50%)', icon: Shield, tone: 'text-rose-300' },
   { label: 'Efecto +', hint: 'Toggle cian', icon: Sparkles, tone: 'text-cyan-300' },
   { label: 'Ver atrás 1P', hint: 'Botón 180° (mantén)', icon: RotateCcw, tone: 'text-amber-300' },
+  { label: 'Tabla partido', hint: 'Botón trofeo (HUD)', icon: Compass, tone: 'text-amber-300' },
 ];
 
 export function ControlsOverlay({

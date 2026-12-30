@@ -1,6 +1,7 @@
 import type { BallType } from './balls.js';
 import type { CharacterId } from './characters.js';
 import type { RacketId } from './rackets.js';
+import type { PlayerMatchStats, PlayerRankingUpdate } from './ranking.js';
 
 export type Team = 'A' | 'B';
 export type PlayerRole = 'solo' | 'delantero' | 'zaguero';
@@ -14,6 +15,14 @@ export type ShotQuality = 'malo' | 'regular' | 'bueno' | 'perfecto' | 'remate';
 export type BotDifficulty = 'facil' | 'medio' | 'dificil';
 export type ControlScheme = 'mouse-keyboard' | 'keyboard-only' | 'gamepad';
 export type CameraMode = 'third-person' | 'first-person';
+export type SpectatorCameraMode =
+  | 'auto'
+  | 'stands'
+  | 'tv'
+  | 'frontis'
+  | 'behind'
+  | 'aerial'
+  | 'ball';
 
 export interface ShotQualityMeta {
   label: string;
@@ -91,6 +100,30 @@ export interface PlayerProfile {
   kitColor: string;
   characterId?: CharacterId;
   racketId?: RacketId;
+  isGuest?: boolean;
+}
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  avatarId: number;
+  kitColor: string;
+  characterId: CharacterId;
+  racketId: RacketId;
+  createdAt: number;
+}
+
+export type AuthResponse =
+  | { ok: true; token: string; user: AuthUser }
+  | { ok: false; error: string };
+
+export type AuthMeResponse =
+  | { ok: true; user: AuthUser }
+  | { ok: false; error: string };
+
+export interface CheckUsernameResponse {
+  available: boolean;
+  reason?: string;
 }
 
 export interface MatchConfig {
@@ -231,6 +264,7 @@ export interface MatchState {
   ball: BallState;
   predictedBounce: BouncePrediction | null;
   serveZoneWarning: 'ok' | 'falta' | 'pasa';
+  playerStats?: Record<string, PlayerMatchStats>;
 }
 
 export type SfxKind =
@@ -285,13 +319,47 @@ export interface RoomSlot {
   ready: boolean;
 }
 
+export interface RoomQueueEntry {
+  player: PlayerProfile;
+  joinedAt: number;
+  /** true = esperando turno en la cola; false = solo espectador en gradas */
+  inQueue: boolean;
+}
+
+export type ChatSenderRole = 'A' | 'B' | 'spectator' | 'system';
+
+export interface RoomChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  avatarId: number;
+  role: ChatSenderRole;
+  isHost?: boolean;
+  text: string;
+  timestamp: number;
+}
+
+export interface RoomSettings {
+  allowQueue: boolean;
+  /** Máximo total de personas en la sala (jugadores en cancha + espectadores/cola) */
+  maxOccupancy: number;
+}
+
 export interface RoomState {
   code: string;
   hostId: string;
   isPublic: boolean;
+  allowQueue: boolean;
+  maxOccupancy: number;
   config: MatchConfig;
   status: 'lobby' | 'playing' | 'finished';
   slots: RoomSlot[];
+  queue: RoomQueueEntry[];
+  /** Jugadores en los nuevos slots que ya confirmaron su turno tras terminar un partido */
+  turnReadyIds: string[];
+  /** Segundos restantes para iniciar automáticamente el siguiente turno (null si no aplica) */
+  turnCountdownSec: number | null;
+  chatHistory: RoomChatMessage[];
   createdAt: number;
 }
 
@@ -304,6 +372,10 @@ export interface RoomSummary {
   ballType?: BallType;
   humanCount: number;
   maxPlayers: number;
+  allowQueue: boolean;
+  totalHumans: number;
+  maxOccupancy: number;
+  queueCount: number;
   status: 'lobby' | 'playing' | 'finished';
 }
 
@@ -311,7 +383,13 @@ export interface ClientToServerEvents {
   'profile:set': (profile: PlayerProfile) => void;
   'room:list': (cb: (rooms: RoomSummary[]) => void) => void;
   'room:create': (
-    payload: { config: MatchConfig; isPublic: boolean; profile: PlayerProfile },
+    payload: {
+      config: MatchConfig;
+      isPublic: boolean;
+      allowQueue?: boolean;
+      maxOccupancy?: number;
+      profile: PlayerProfile;
+    },
     cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
   ) => void;
   'room:join': (
@@ -326,6 +404,12 @@ export interface ClientToServerEvents {
   'room:switch_team': (payload: { targetSlot?: number }) => void;
   'room:toggle_bot': (payload: { slotIndex: number }) => void;
   'room:update_config': (payload: { config: Partial<MatchConfig> }) => void;
+  'room:update_settings': (payload: { allowQueue?: boolean; maxOccupancy?: number }) => void;
+  'room:move_to_queue': () => void;
+  'room:toggle_queue_status': () => void;
+  'room:turn_ready': () => void;
+  'room:pass_turn': () => void;
+  'room:chat_send': (payload: { text: string }) => void;
   'room:start': (cb: (res: { ok: boolean; error?: string }) => void) => void;
   'room:rematch': () => void;
   'match:input': (input: PlayerInput) => void;
@@ -337,11 +421,17 @@ export interface ClientToServerEvents {
 export interface ServerToClientEvents {
   'room:updated': (room: RoomState) => void;
   'room:closed': (reason: string) => void;
+  'room:chat_message': (message: RoomChatMessage) => void;
   'match:started': (state: MatchState) => void;
   'match:state': (state: MatchState) => void;
   'match:sfx': (event: SfxEvent) => void;
   'match:point': (payload: { winner: Team; reason: PointReason; scores: Record<Team, number> }) => void;
-  'match:over': (payload: { winner: Team; setsWon: Record<Team, number> }) => void;
+  'match:over': (payload: {
+    winner: Team;
+    setsWon: Record<Team, number>;
+    playerStats?: Record<string, PlayerMatchStats>;
+    rankingUpdates?: Record<string, PlayerRankingUpdate>;
+  }) => void;
 }
 
 export interface PointReasonMeta {
