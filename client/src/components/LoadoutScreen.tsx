@@ -208,7 +208,7 @@ export function LoadoutScreen({
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Menú</span>
           </button>
-          <h1 className="hidden md:block font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
+          <h1 className="hidden md:block [@media(max-height:520px)]:hidden font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
             EQUIPAMIENTO
           </h1>
         </div>
@@ -256,7 +256,7 @@ export function LoadoutScreen({
                 <span className="sm:hidden truncate">{shortLabel}</span>
                 <span className="hidden sm:inline">{label}</span>
                 <span
-                  className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold leading-none ${
+                  className={`hidden sm:inline-flex [@media(max-height:520px)]:hidden px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold leading-none ${
                     active ? 'bg-slate-950/20 text-slate-950' : 'bg-white/10 text-slate-300'
                   }`}
                 >
@@ -299,14 +299,22 @@ export function LoadoutScreen({
       </div>
 
       {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
-      <div className="flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid [@media(max-height:520px)]:grid-cols-[248px_1fr] lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2.5 items-stretch overflow-hidden">
-        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba; en móvil horizontal a la derecha) */}
+      <div
+        className={`flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2.5 items-stretch overflow-hidden ${
+          mobileShowStats
+            ? '[@media(max-height:520px)]:grid-cols-[1fr_240px]'
+            : '[@media(max-height:520px)]:grid-cols-[248px_1fr]'
+        }`}
+      >
+        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba; en horizontal corto se adapta al lado libre) */}
         <div
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
-          className={`order-1 [@media(max-height:520px)]:order-2 lg:order-2 flex-1 min-h-0 flex flex-col items-center justify-end pb-1 lg:pb-2 pointer-events-auto touch-none ${
+          className={`order-1 lg:order-2 flex-1 min-h-0 flex flex-col items-center justify-end pb-1 lg:pb-2 pointer-events-auto touch-none ${
+            mobileShowStats ? '[@media(max-height:520px)]:order-1' : '[@media(max-height:520px)]:order-2'
+          } ${
             tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
@@ -599,15 +607,15 @@ export function LoadoutScreen({
 
         {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
         <div
-          className={`order-3 [@media(max-height:520px)]:order-1 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[38dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-4 [@media(max-height:520px)]:p-2.5 shadow-hud overflow-y-auto scroll-thin ${
+          className={`order-3 [@media(max-height:520px)]:order-3 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[38dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-4 [@media(max-height:520px)]:p-2 shadow-hud overflow-y-auto scroll-thin ${
             mobileShowStats ? 'flex' : 'hidden lg:flex'
           }`}
         >
           {tab === 'court' ? (
-            <div className="space-y-4">
+            <div className="space-y-4 [@media(max-height:520px)]:space-y-2">
               {/* Banner de cancha */}
               <div
-                className="h-28 rounded-xl border border-white/15 p-3.5 flex flex-col justify-between relative overflow-hidden"
+                className="h-28 [@media(max-height:520px)]:h-20 rounded-xl border border-white/15 p-3.5 [@media(max-height:520px)]:p-2.5 flex flex-col justify-between relative overflow-hidden"
                 style={{ background: shownCourt.gradient }}
               >
                 <div className="flex items-center justify-between">
@@ -681,13 +689,13 @@ export function LoadoutScreen({
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="space-y-4 [@media(max-height:520px)]:space-y-2">
               {/* Encabezado del elemento inspeccionado */}
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-3 [@media(max-height:520px)]:gap-2 min-w-0">
                   {tab === 'character' ? (
                     <span
-                      className="w-12 h-12 rounded-2xl font-display font-extrabold text-base flex items-center justify-center border-2 shrink-0 shadow"
+                      className="w-12 h-12 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-2xl [@media(max-height:520px)]:rounded-xl font-display font-extrabold text-base [@media(max-height:520px)]:text-xs flex items-center justify-center border-2 shrink-0 shadow"
                       style={{
                         backgroundColor: shownChar.secondaryColor,
                         color: shownChar.accentColor,
@@ -697,13 +705,13 @@ export function LoadoutScreen({
                       {shownChar.initials}
                     </span>
                   ) : (
-                    <div className="w-12 h-12 rounded-2xl bg-slate-950/80 border border-white/15 flex items-center justify-center shrink-0">
-                      <RacketIcon racket={shownRacket} className="w-7 h-10" />
+                    <div className="w-12 h-12 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-2xl [@media(max-height:520px)]:rounded-xl bg-slate-950/80 border border-white/15 flex items-center justify-center shrink-0">
+                      <RacketIcon racket={shownRacket} className="w-7 h-10 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-7" />
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <h2 className="font-display text-xl font-extrabold text-white truncate leading-none">
+                      <h2 className="font-display text-xl [@media(max-height:520px)]:text-base font-extrabold text-white truncate leading-none">
                         {tab === 'character' ? shownChar.name : shownRacket.name}
                       </h2>
                       {isHoverPreview && (
@@ -712,7 +720,7 @@ export function LoadoutScreen({
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-300 mt-1 truncate">
+                    <p className="text-xs [@media(max-height:520px)]:text-[10px] text-slate-300 mt-1 [@media(max-height:520px)]:mt-0.5 truncate">
                       {tab === 'character'
                         ? shownChar.archetype
                         : `${shownRacket.style} · ${shownRacket.subtitle}`}
@@ -758,20 +766,20 @@ export function LoadoutScreen({
 
               {/* Barras de Stats combinados (Personaje + Raqueta) */}
               <div
-                className={`rounded-xl border p-3.5 space-y-3 ${
+                className={`rounded-xl border p-3.5 [@media(max-height:520px)]:p-2 space-y-3 [@media(max-height:520px)]:space-y-1.5 ${
                   isCompetitive
                     ? 'bg-slate-900/55 border-amber-300/25'
                     : 'bg-slate-900/75 border-white/10'
                 }`}
               >
-                <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  <span>{isCompetitive ? 'Stats normalizadas' : 'Stats combinados'}</span>
-                  <span className="font-mono text-slate-200">
+                <div className="flex items-center justify-between text-[10px] [@media(max-height:520px)]:text-[9px] font-bold uppercase tracking-wider text-slate-400 gap-1">
+                  <span>{isCompetitive ? 'Stats normalizadas' : 'Stats'}</span>
+                  <span className="font-mono text-slate-200 truncate">
                     {isCompetitive ? 'Competitivo · 1.0×' : `${shownChar.name} + ${shownRacket.name}`}
                   </span>
                 </div>
 
-                <div className="space-y-2.5">
+                <div className="space-y-2.5 [@media(max-height:520px)]:space-y-1.5">
                   {STAT_META.map((row) => {
                     const Icon = row.icon;
                     const baseVal = shownChar.stats[row.key];
@@ -790,9 +798,9 @@ export function LoadoutScreen({
 
                     return (
                       <div key={row.key}>
-                        <div className="flex items-center justify-between text-xs mb-1">
+                        <div className="flex items-center justify-between text-xs [@media(max-height:520px)]:text-[11px] mb-1 [@media(max-height:520px)]:mb-0.5">
                           <span className="flex items-center gap-1.5 font-bold text-slate-100">
-                            <Icon className="w-3.5 h-3.5" style={{ color: isCompetitive ? '#94a3b8' : row.color }} />
+                            <Icon className="w-3.5 h-3.5 [@media(max-height:520px)]:w-3 [@media(max-height:520px)]:h-3" style={{ color: isCompetitive ? '#94a3b8' : row.color }} />
                             {row.label}
                           </span>
                           <div className="flex items-center gap-1.5 font-mono">
@@ -808,7 +816,7 @@ export function LoadoutScreen({
                               </span>
                             )}
                             <span
-                              className={`text-xs font-extrabold tabular-nums ${
+                              className={`text-xs [@media(max-height:520px)]:text-[11px] font-extrabold tabular-nums ${
                                 isCompetitive ? 'text-amber-200' : 'text-white'
                               }`}
                             >
@@ -840,7 +848,7 @@ export function LoadoutScreen({
                             return (
                               <span
                                 key={seg}
-                                className="h-2 rounded-sm transition-colors duration-150"
+                                className="h-2 [@media(max-height:520px)]:h-1.5 rounded-sm transition-colors duration-150"
                                 style={{ backgroundColor: bg }}
                               />
                             );
@@ -904,8 +912,8 @@ export function LoadoutScreen({
             </div>
           )}
 
-          {/* Pie del inspector: Resumen del combo activo */}
-          <div className="pt-3 mt-4 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-slate-300">
+          {/* Pie del inspector: Resumen del combo activo (oculto en horizontal corto para no duplicar barra inferior) */}
+          <div className="pt-3 mt-4 border-t border-white/10 [@media(max-height:520px)]:hidden flex items-center justify-between gap-2 text-[11px] text-slate-300">
             <span className="truncate font-semibold">
               {activeChar.name} · {activeRacket.name} · {activeCourt.label}
             </span>

@@ -38,7 +38,7 @@ export interface TouchLayoutConfig {
   items: TouchItemsMap;
 }
 
-export const TOUCH_LAYOUT_VERSION = 2;
+export const TOUCH_LAYOUT_VERSION = 3;
 
 export const TOUCH_CONTROL_IDS: readonly TouchControlId[] = [
   'joystick',
@@ -219,7 +219,7 @@ export function getTouchLayoutPreset(preset: TouchLayoutPresetId): TouchLayoutCo
   };
   return {
     version: TOUCH_LAYOUT_VERSION,
-    globalOpacity: preset === 'compact' ? 0.50 : 0.58,
+    globalOpacity: 1.0,
     globalScale: preset === 'compact' ? 0.88 : 1.0,
     profiles,
     items: cloneItemsMap(profiles['phone-landscape']),
@@ -234,7 +234,7 @@ export function applyPresetToFormFactor(
   const next = cloneTouchLayout(layout);
   next.version = TOUCH_LAYOUT_VERSION;
   next.profiles[form] = buildPresetItemsForForm(form, preset);
-  next.globalOpacity = preset === 'compact' ? 0.50 : 0.58;
+  next.globalOpacity = 1.0;
   next.globalScale = preset === 'compact' ? 0.88 : 1.0;
   if (form === 'phone-landscape') {
     next.items = cloneItemsMap(next.profiles['phone-landscape']);
@@ -298,8 +298,14 @@ export function sanitizeTouchLayout(
     typeof obj.globalOpacity === 'number' && Number.isFinite(obj.globalOpacity)
       ? clampNum(obj.globalOpacity, 0.2, 1.0)
       : fallback.globalOpacity;
-  // Migración suave: si el jugador nunca cambió la opacidad predeterminada anterior (0.88 o 0.76), aplicar el nuevo default más limpio (0.58)
-  if (rawVersion < TOUCH_LAYOUT_VERSION && (Math.abs(globalOpacity - 0.88) < 0.015 || Math.abs(globalOpacity - 0.76) < 0.015)) {
+  // Migración suave: si el jugador usaba una opacidad predeterminada anterior (0.88, 0.76, 0.58 o 0.50), actualizar a 1.0 (100%)
+  if (
+    rawVersion < TOUCH_LAYOUT_VERSION &&
+    (Math.abs(globalOpacity - 0.88) < 0.015 ||
+      Math.abs(globalOpacity - 0.76) < 0.015 ||
+      Math.abs(globalOpacity - 0.58) < 0.015 ||
+      Math.abs(globalOpacity - 0.50) < 0.015)
+  ) {
     globalOpacity = fallback.globalOpacity;
   }
   const globalScale =

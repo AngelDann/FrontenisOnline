@@ -90,18 +90,18 @@ function TeamBlock({
   const meRing = isTeamA ? 'ring-1 ring-limefront/70 bg-lime-900/45' : 'ring-1 ring-orange-400/70 bg-orange-900/45';
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1 [@media(max-height:520px)]:space-y-0.5">
       {/* Cabecera de equipo */}
       <div className="flex items-end justify-between gap-2 px-1">
         <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`min-w-[36px] sm:min-w-[44px] h-8 sm:h-9 px-2 rounded-lg border flex items-center justify-center font-display text-xl sm:text-2xl font-extrabold tabular-nums leading-none ${scoreBg}`}
+            className={`min-w-[36px] sm:min-w-[44px] h-8 sm:h-9 [@media(max-height:520px)]:h-7 px-2 rounded-lg border flex items-center justify-center font-display text-xl sm:text-2xl [@media(max-height:520px)]:text-lg font-extrabold tabular-nums leading-none ${scoreBg}`}
           >
             {score}
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`font-display text-sm sm:text-lg font-extrabold italic tracking-wide uppercase leading-none ${headerText}`}
+              className={`font-display text-sm sm:text-lg [@media(max-height:520px)]:text-sm font-extrabold italic tracking-wide uppercase leading-none ${headerText}`}
             >
               Equipo {team}
             </span>
@@ -148,7 +148,7 @@ function TeamBlock({
           return (
             <div
               key={p.id}
-              className={`flex items-center justify-between gap-2 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl border bg-gradient-to-r backdrop-blur-sm transition ${rowBg} ${
+              className={`flex items-center justify-between gap-2 px-2 sm:px-2.5 py-1.5 sm:py-2 [@media(max-height:520px)]:py-1 rounded-xl border bg-gradient-to-r backdrop-blur-sm transition ${rowBg} ${
                 isMe ? meRing : ''
               }`}
             >
@@ -269,12 +269,12 @@ export function MatchScoreboard({
     <div
       className={`w-full max-w-3xl mx-auto rounded-2xl shadow-hud overflow-hidden ${
         mode === 'overlay'
-          ? 'hud-glass-subtle p-2.5 sm:p-4'
-          : 'hud-glass p-2.5 sm:p-3.5'
+          ? 'hud-glass-subtle p-2.5 sm:p-4 [@media(max-height:520px)]:p-2'
+          : 'hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2'
       }`}
     >
       {/* Cabecera compacta */}
-      <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-white/10">
+      <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 [@media(max-height:520px)]:pb-1 [@media(max-height:520px)]:mb-1.5 border-b border-white/10">
         <div className="flex items-center gap-2 text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider text-slate-200/90">
           <span>
             {state.config.mode.toUpperCase()} ·{' '}
@@ -286,22 +286,24 @@ export function MatchScoreboard({
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-mono text-slate-300">
-          {state.maxSpeedKmh > 0 && (
-            <span>
-              Máx <strong className="text-limefront">{Math.round(state.maxSpeedKmh)}</strong> km/h
-            </span>
-          )}
-          {state.longestRally > 0 && (
-            <span>
-              Peloteo <strong className="text-cyan-300">×{state.longestRally}</strong>
-            </span>
-          )}
-        </div>
+        {mode === 'overlay' && (
+          <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-mono text-slate-300">
+            {state.maxSpeedKmh > 0 && (
+              <span>
+                Máx <strong className="text-limefront">{Math.round(state.maxSpeedKmh)}</strong> km/h
+              </span>
+            )}
+            {state.longestRally > 0 && (
+              <span>
+                Peloteo <strong className="text-cyan-300">×{state.longestRally}</strong>
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Tablas de equipos */}
-      <div className="space-y-3">
+      <div className="space-y-3 [@media(max-height:520px)]:space-y-1.5">
         <TeamBlock
           team="A"
           score={state.scores.A}

@@ -98,9 +98,12 @@ export interface GameSettings {
   screenTransitions: boolean;
   touchControlsMode: TouchControlsMode;
   touchControlsSize: TouchControlsSize;
+  touchSprintMode: TouchSprintMode;
   touchLayout: TouchLayoutConfig;
   controlBindings: ControlBindings;
 }
+
+export type TouchSprintMode = 'joystick' | 'button';
 
 function randomId(): string {
   return `u_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
@@ -194,6 +197,7 @@ export function defaultSettings(): GameSettings {
     screenTransitions: true,
     touchControlsMode: 'auto',
     touchControlsSize: 'normal',
+    touchSprintMode: 'joystick',
     touchLayout: getTouchLayoutPreset('default'),
     controlBindings: cloneDefaultBindings(),
   };
@@ -287,6 +291,7 @@ export function sanitizeGameSettings(
         ? parsed.touchControlsMode
         : base.touchControlsMode,
     touchControlsSize: touchSize,
+    touchSprintMode: parsed.touchSprintMode === 'button' ? 'button' : 'joystick',
     touchLayout: parsed.touchLayout
       ? sanitizeTouchLayout(parsed.touchLayout, touchSize)
       : base.touchLayout,

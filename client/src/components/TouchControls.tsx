@@ -3,6 +3,7 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
+  Rotate3d,
   RotateCcw,
   Shield,
   Sparkles,
@@ -11,6 +12,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { InputController } from '../game/InputController';
 import { triggerTouchHaptic } from '../lib/mobile';
+import type { TouchSprintMode } from '../lib/storage';
 import {
   detectTouchFormFactor,
   getTouchItemsForForm,
@@ -24,6 +26,7 @@ interface TouchControlsProps {
   input: InputController | null;
   cameraMode: CameraMode;
   layout: TouchLayoutConfig;
+  sprintMode?: TouchSprintMode;
   hapticsEnabled: boolean;
   staminaPct: number;
   requiredSide: SwingSide | 'either';
@@ -154,6 +157,7 @@ export function TouchControls({
   input,
   cameraMode,
   layout,
+  sprintMode = 'joystick',
   hapticsEnabled,
   staminaPct,
   requiredSide,
@@ -185,6 +189,13 @@ export function TouchControls({
   const [sprintBtnHeld, setSprintBtnHeld] = useState(false);
   const [effectToggle, setEffectToggle] = useState(false);
   const [lookBackHeld, setLookBackHeld] = useState(false);
+  const [freeCamDragging, setFreeCamDragging] = useState(false);
+  const freeCamDragRef = useRef<{ pointerId: number | null; lastX: number; lastY: number; moved: boolean }>({
+    pointerId: null,
+    lastX: 0,
+    lastY: 0,
+    moved: false,
+  });
   const [pressedShot, setPressedShot] = useState<string | null>(null);
 
   useEffect(() => {
@@ -232,7 +243,7 @@ export function TouchControls({
     const effective = norm < deadzone ? 0 : Math.min(1, (norm - deadzone) / (1 - deadzone));
     const mx = effective > 0 ? Math.cos(angle) * effective : 0;
     const mz = effective > 0 ? Math.sin(angle) * effective : 0;
-    const autoSprint = norm >= 0.92;
+    const autoSprint = sprintMode === 'joystick' && norm >= 0.92;
 
     setJoyKnob({ x: kx, y: ky, active: true, sprint: autoSprint });
     input?.setTouchMove(mx, mz);
@@ -414,14 +425,19 @@ export function TouchControls({
         </div>
       </div>
 
-      {/* BOTÓN SPRINT (discreto: el borde del joystick ya activa auto-sprint) */}
+      {/* BOTÓN SPRINT (discreto en modo joystick; prominente y dedicado en modo botón) */}
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
         style={{
           left: sprintStyle.left,
           top: sprintStyle.top,
-          opacity: Number((sprintStyle.opacity * (sprintBtnHeld || joyKnob.sprint ? 1 : 0.72)).toFixed(3)),
+          opacity: Number(
+            (
+              sprintStyle.opacity *
+              (sprintMode === 'button' || sprintBtnHeld || joyKnob.sprint ? 1 : 0.72)
+            ).toFixed(3),
+          ),
           transform: sprintStyle.transform,
         }}
       >
@@ -438,24 +454,28 @@ export function TouchControls({
           onPointerUp={(e) => {
             e.stopPropagation();
             setSprintBtnHeld(false);
-            input?.setTouchSprint(joyKnob.sprint);
+            input?.setTouchSprint(sprintMode === 'joystick' && joyKnob.sprint);
           }}
           onPointerCancel={() => {
             setSprintBtnHeld(false);
-            input?.setTouchSprint(joyKnob.sprint);
+            input?.setTouchSprint(sprintMode === 'joystick' && joyKnob.sprint);
           }}
           onLostPointerCapture={() => {
             setSprintBtnHeld(false);
-            input?.setTouchSprint(joyKnob.sprint);
+            input?.setTouchSprint(sprintMode === 'joystick' && joyKnob.sprint);
           }}
-          className={`h-7 px-2 rounded-full border backdrop-blur-[2px] flex items-center gap-1 text-[8.5px] font-extrabold uppercase tracking-wider transition ${
-            sprintBtnHeld || joyKnob.sprint
-              ? 'bg-cyan-400/90 text-slate-950 border-white scale-95 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
-              : 'bg-slate-950/22 text-cyan-200/85 border-cyan-400/30'
+          className={`${
+            sprintMode === 'button' ? 'h-9 px-3 text-[10px]' : 'h-7 px-2 text-[8.5px]'
+          } rounded-full border backdrop-blur-[2px] flex items-center gap-1 font-extrabold uppercase tracking-wider transition ${
+            sprintBtnHeld || (sprintMode === 'joystick' && joyKnob.sprint)
+              ? 'bg-cyan-400/95 text-slate-950 border-white scale-95 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
+              : sprintMode === 'button'
+                ? 'bg-slate-950/75 text-cyan-200 border-cyan-400/60 shadow'
+                : 'bg-slate-950/22 text-cyan-200/85 border-cyan-400/30'
           }`}
           aria-label="Correr (Sprint)"
         >
-          <Zap className="w-2.5 h-2.5" />
+          <Zap className={sprintMode === 'button' ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} />
           <span>Sprint</span>
         </button>
       </div>
@@ -654,18 +674,18 @@ export function TouchControls({
         </button>
       </div>
 
-      {/* VER ATRÁS 180° (Solo en Primera Persona) */}
-      {cameraMode === 'first-person' && (
-        <div
-          data-touch-control="true"
-          className="absolute z-10 pointer-events-auto transition-opacity duration-200"
-          style={{
-            left: lookBackStyle.left,
-            top: lookBackStyle.top,
-            opacity: Number((lookBackStyle.opacity * serveDim).toFixed(3)),
-            transform: lookBackStyle.transform,
-          }}
-        >
+      {/* VER ATRÁS 180° (1P) / CÁMARA LIBRE 360° (3P: arrastra para orbitar, toca para centrar) */}
+      <div
+        data-touch-control="true"
+        className="absolute z-10 pointer-events-auto transition-opacity duration-200"
+        style={{
+          left: lookBackStyle.left,
+          top: lookBackStyle.top,
+          opacity: Number((lookBackStyle.opacity * serveDim).toFixed(3)),
+          transform: lookBackStyle.transform,
+        }}
+      >
+        {cameraMode === 'first-person' ? (
           <button
             type="button"
             onPointerDown={(e) => {
@@ -688,18 +708,77 @@ export function TouchControls({
               setLookBackHeld(false);
               input?.setTouchLookBack(false);
             }}
-            className={`w-[42px] h-[42px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+            className={`w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
               lookBackHeld
                 ? 'bg-amber-400 text-slate-950 border-white scale-95'
-                : 'bg-slate-950/30 text-amber-200/90 border-amber-400/35'
+                : 'bg-slate-950/70 text-amber-200 border-amber-400/55 shadow'
             }`}
             aria-label="Ver atrás 180 grados"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span className="text-[7px] font-extrabold leading-none mt-0.5">180°</span>
+            <RotateCcw className="w-4 h-4" />
+            <span className="text-[7.5px] font-extrabold leading-none mt-0.5">180°</span>
           </button>
-        </div>
-      )}
+        ) : (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              freeCamDragRef.current = {
+                pointerId: e.pointerId,
+                lastX: e.clientX,
+                lastY: e.clientY,
+                moved: false,
+              };
+              setFreeCamDragging(true);
+              triggerTouchHaptic(8, hapticsEnabled);
+            }}
+            onPointerMove={(e) => {
+              if (freeCamDragRef.current.pointerId !== e.pointerId) return;
+              e.stopPropagation();
+              const dx = e.clientX - freeCamDragRef.current.lastX;
+              const dy = e.clientY - freeCamDragRef.current.lastY;
+              if (Math.hypot(dx, dy) > 2) freeCamDragRef.current.moved = true;
+              freeCamDragRef.current.lastX = e.clientX;
+              freeCamDragRef.current.lastY = e.clientY;
+              input?.addTouchCameraDelta(dx * 1.45, dy * 1.45);
+            }}
+            onPointerUp={(e) => {
+              if (freeCamDragRef.current.pointerId !== e.pointerId) return;
+              e.stopPropagation();
+              const wasTap = !freeCamDragRef.current.moved;
+              freeCamDragRef.current.pointerId = null;
+              setFreeCamDragging(false);
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              if (wasTap) {
+                input?.resetFirstPersonLook();
+              }
+            }}
+            onPointerCancel={() => {
+              freeCamDragRef.current.pointerId = null;
+              setFreeCamDragging(false);
+            }}
+            onLostPointerCapture={() => {
+              freeCamDragRef.current.pointerId = null;
+              setFreeCamDragging(false);
+            }}
+            className={`w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+              freeCamDragging
+                ? 'bg-cyan-400 text-slate-950 border-white scale-95 shadow-[0_0_16px_rgba(34,211,238,0.65)]'
+                : 'bg-slate-950/70 text-cyan-200 border-cyan-400/55 shadow'
+            }`}
+            aria-label="Cámara libre 360 grados (arrastra para girar, toca para centrar)"
+          >
+            <Rotate3d className="w-4 h-4" />
+            <span className="text-[7.5px] font-extrabold leading-none mt-0.5">360°</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

@@ -477,6 +477,35 @@ export function SettingsModal({
                       />
                     </div>
 
+                    {/* Modo de sprint táctil: borde del joystick o botón dedicado */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">Sprint</span>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { id: 'joystick' as const, label: 'Joystick' },
+                            { id: 'button' as const, label: 'Botón' },
+                          ]
+                        ).map((opt) => {
+                          const active = settings.touchSprintMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => update({ touchSprintMode: opt.id })}
+                              className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
+                                active
+                                  ? 'bg-limefront text-slate-950 border-limefront'
+                                  : 'bg-white/5 hover:bg-white/15 border-white/10 text-slate-200 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Presets rápidos de posición */}
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-300">Distribución</span>

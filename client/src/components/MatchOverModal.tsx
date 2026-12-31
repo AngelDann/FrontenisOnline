@@ -96,20 +96,20 @@ export function MatchOverModal({
   const progress = rankingUpdate ? getRankProgress(rankingUpdate.newPoints) : null;
 
   return (
-    <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between gap-2 p-3 sm:p-5 safe-area-inset overflow-y-auto scroll-thin">
+    <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between gap-2 [@media(max-height:520px)]:gap-1.5 p-3 sm:p-5 [@media(max-height:520px)]:p-2 safe-area-inset overflow-y-auto scroll-thin">
       {/* Banner superior compacto para dejar despejada la escena 3D de victoria/derrota */}
-      <div className="flex flex-col items-center text-center animate-pop-in">
-        <div className="inline-flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-slate-950/80 border border-white/15 backdrop-blur-md shadow-hud">
+      <div className="flex flex-col items-center text-center animate-pop-in shrink-0">
+        <div className="inline-flex items-center gap-3 [@media(max-height:520px)]:gap-2 px-5 py-2.5 [@media(max-height:520px)]:px-3.5 [@media(max-height:520px)]:py-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl bg-slate-950/80 border border-white/15 backdrop-blur-md shadow-hud">
           <div
-            className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+            className={`w-10 h-10 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-xl [@media(max-height:520px)]:rounded-lg flex items-center justify-center shrink-0 ${
               won ? 'bg-limefront/20 text-limefront' : 'bg-rose-500/20 text-rose-400'
             }`}
           >
-            {won ? <Trophy className="w-5 h-5" /> : <Flag className="w-5 h-5" />}
+            {won ? <Trophy className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4" /> : <Flag className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4" />}
           </div>
           <div className="text-left">
             <h2
-              className={`font-display text-2xl sm:text-3xl font-extrabold italic leading-none tracking-tight ${
+              className={`font-display text-2xl sm:text-3xl [@media(max-height:520px)]:text-xl font-extrabold italic leading-none tracking-tight ${
                 isSpectator ? 'text-cyan-300' : won ? 'text-limefront' : 'text-white'
               }`}
             >
@@ -119,7 +119,7 @@ export function MatchOverModal({
                   ? '¡VICTORIA!'
                   : 'DERROTA'}
             </h2>
-            <div className="mt-1 flex items-center gap-2 text-xs font-mono text-slate-300">
+            <div className="mt-1 [@media(max-height:520px)]:mt-0.5 flex items-center gap-2 text-xs [@media(max-height:520px)]:text-[11px] font-mono text-slate-300">
               <span className="font-bold text-white tabular-nums">
                 {state.scores.A} – {state.scores.B}
               </span>
@@ -140,9 +140,9 @@ export function MatchOverModal({
       </div>
 
       {/* Panel inferior: Progreso de rango + Tabla final + botones */}
-      <div className="w-full max-w-4xl mx-auto pointer-events-auto animate-pop-in space-y-2.5">
+      <div className="w-full max-w-4xl mx-auto pointer-events-auto animate-pop-in space-y-2.5 [@media(max-height:520px)]:space-y-1.5 shrink-0">
         {rankingUpdate && progress && (
-          <div className="rounded-2xl hud-glass border border-limefront/35 px-3.5 py-2.5">
+          <div className="rounded-2xl hud-glass border border-limefront/35 px-3.5 py-2.5 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <RankBadge points={rankingUpdate.newPoints} size="sm" />
@@ -280,22 +280,22 @@ export function MatchOverModal({
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2.5 max-w-2xl mx-auto">
+        <div className="flex flex-wrap [@media(max-height:520px)]:flex-nowrap gap-2.5 [@media(max-height:520px)]:gap-2 max-w-2xl mx-auto">
           <button
             type="button"
             onClick={onExit}
-            className="flex-1 min-w-[110px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+            className="flex-1 min-w-[110px] [@media(max-height:520px)]:min-w-0 py-2.5 [@media(max-height:520px)]:py-1.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-white font-semibold text-sm [@media(max-height:520px)]:text-xs flex items-center justify-center gap-2 transition backdrop-blur-md"
           >
-            <Home className="w-4 h-4" />
+            <Home className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5 shrink-0" />
             Menú
           </button>
           {isOnline && room && onReturnToLobby && (
             <button
               type="button"
               onClick={onReturnToLobby}
-              className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+              className="flex-1 min-w-[140px] [@media(max-height:520px)]:min-w-0 py-2.5 [@media(max-height:520px)]:py-1.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 font-semibold text-sm [@media(max-height:520px)]:text-xs flex items-center justify-center gap-2 transition backdrop-blur-md whitespace-nowrap"
             >
-              <Users className="w-4 h-4" />
+              <Users className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5 shrink-0" />
               {isHost ? 'Volver a la sala' : 'Ver sala'}
             </button>
           )}
@@ -303,9 +303,9 @@ export function MatchOverModal({
             <button
               type="button"
               onClick={onOpenLeaderboard}
-              className="flex-1 min-w-[110px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/40 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+              className="flex-1 min-w-[110px] [@media(max-height:520px)]:min-w-0 py-2.5 [@media(max-height:520px)]:py-1.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/40 text-amber-300 font-semibold text-sm [@media(max-height:520px)]:text-xs flex items-center justify-center gap-2 transition backdrop-blur-md"
             >
-              <Award className="w-4 h-4" />
+              <Award className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5 shrink-0" />
               Ranking
             </button>
           )}
@@ -313,9 +313,9 @@ export function MatchOverModal({
             <button
               type="button"
               onClick={onRematch}
-              className="flex-1 min-w-[120px] py-2.5 px-3 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm flex items-center justify-center gap-2 transition"
+              className="flex-1 min-w-[120px] [@media(max-height:520px)]:min-w-0 py-2.5 [@media(max-height:520px)]:py-1.5 px-3 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm [@media(max-height:520px)]:text-xs flex items-center justify-center gap-2 transition"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5 shrink-0" />
               Revancha
             </button>
           )}

@@ -3325,6 +3325,7 @@ export default function App() {
               input={inputRef.current}
               cameraMode={settings.cameraMode}
               layout={settings.touchLayout}
+              sprintMode={settings.touchSprintMode}
               hapticsEnabled={settings.gamepadVibration}
               staminaPct={Math.round(localPlayer?.stamina ?? 100)}
               requiredSide={assistsEnabled ? requiredSide : 'either'}
