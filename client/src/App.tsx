@@ -1771,7 +1771,7 @@ export default function App() {
               }
               if (
                 currentStep?.id === 'effect' &&
-                (snap.ball.spinY < -2 || localPlayer?.effectActive)
+                (snap.ball.spinY < -80 || localPlayer?.effectActive)
               ) {
                 tc.effectHits += 1;
               }
@@ -2599,50 +2599,56 @@ export default function App() {
     const startZ = 1.45;
     let startY = 2.6;
     let vz = 16.5;
-    let vy = 3.2;
+    let vy = 1.6;
     let spinX = 0;
     let spinY = 0;
+    let spinZ = 0;
     let label = 'Lanzador';
 
     if (drill === 'low') {
       startY = 1.45;
       vz = 17.5 + Math.random() * 2.5;
-      vy = -0.3 + Math.random() * 0.7;
-      spinY = -0.6;
+      vy = -0.6 + Math.random() * 0.8;
+      spinY = -180;
       label = 'Bola baja';
     } else if (drill === 'high') {
       startY = 3.4;
       vz = 11.2 + Math.random() * 2.0;
-      vy = 7.4 + Math.random() * 2.0;
+      vy = 5.2 + Math.random() * 1.4;
+      spinY = 30;
       label = 'Globo';
     } else if (drill === 'fast') {
       startY = 2.5 + Math.random() * 0.7;
-      vz = 21.5 + Math.random() * 3.0;
-      vy = 1.6 + Math.random() * 1.3;
-      spinX = (Math.random() - 0.5) * 1.6;
+      vz = 20.0 + Math.random() * 3.0;
+      vy = 0.4 + Math.random() * 1.0;
+      spinX = (Math.random() - 0.5) * 280;
+      spinZ = -spinX * 0.65;
       label = 'Rápida';
     } else {
       const pick = Math.random();
       if (pick < 0.25) {
         startY = 1.5;
         vz = 17 + Math.random() * 2;
-        vy = 0.2 + Math.random() * 0.8;
+        vy = -0.2 + Math.random() * 0.7;
+        spinY = -120;
         label = 'Baja';
       } else if (pick < 0.5) {
         startY = 3.3;
         vz = 11.8 + Math.random() * 2.0;
-        vy = 6.8 + Math.random() * 1.8;
+        vy = 4.9 + Math.random() * 1.3;
+        spinY = 25;
         label = 'Globo';
       } else {
         startY = 2.5 + Math.random() * 0.9;
         vz = 15.8 + Math.random() * 4.2;
-        vy = 2.4 + Math.random() * 1.8;
-        spinX = (Math.random() - 0.5) * 1.4;
+        vy = 1.1 + Math.random() * 1.2;
+        spinX = (Math.random() - 0.5) * 200;
+        spinZ = -spinX * 0.55;
         label = targetX < 4.5 ? 'Revés' : 'Derecha';
       }
     }
 
-    const estFlight = 14.5 / Math.max(8, vz * 0.84);
+    const estFlight = 14.5 / Math.max(8, vz * 0.86);
     const vx = (targetX - startX) / estFlight;
     const dir = targetX < 3.6 ? 'left' : targetX > 6.4 ? 'right' : 'center';
 
@@ -2655,6 +2661,7 @@ export default function App() {
       vz,
       spinX,
       spinY,
+      spinZ,
       hitFrontis: true,
       label,
       dir,

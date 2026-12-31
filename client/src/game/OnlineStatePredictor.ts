@@ -260,7 +260,11 @@ export class OnlineStatePredictor {
     if (src.phase === 'rally' && extrapSec > 0.0005) {
       const b = src.ball;
       const bp = getBallPhysics(src.config.ballType);
-      const damp = Math.max(0.8, 1 - bp.airDragLinear * extrapSec);
+      const speed = Math.hypot(b.vx, b.vy, b.vz);
+      const damp = Math.max(
+        0.75,
+        1 - (bp.airDragLinear + bp.airDragQuadratic * speed) * extrapSec,
+      );
       const px = b.x + b.vx * damp * extrapSec;
       const py = b.y + b.vy * extrapSec - 0.5 * bp.gravity * extrapSec * extrapSec;
       const pz = b.z + b.vz * damp * extrapSec;

@@ -1,5 +1,6 @@
 import {
   BALL_RADIUS,
+  COURT_LENGTH,
   COURT_WIDTH,
   SHOT_QUALITY_META,
   aimToFrontisPoint,
@@ -639,18 +640,29 @@ export class BallRenderer {
     const bScale = this.activeBallScale;
 
     const lerp = Math.min(1, dt * 36);
-    this.targetBallPos.set(ball.x, ball.y, ball.z);
+    // Evita que la malla visual ampliada penetre visualmente piso o paredes
+    const visR = BALL_RADIUS * 1.08 * bScale;
+    this.targetBallPos.set(
+      Math.max(visR, ball.x),
+      Math.max(visR, ball.y),
+      clamp(ball.z, visR, COURT_LENGTH - visR),
+    );
     this.ballMesh.position.lerp(this.targetBallPos, lerp);
     this.ballHalo.position.copy(this.ballMesh.position);
 
-    // Rotación 3D física según velocidad lineal + efecto (spinX/spinY),
-    // espectacular para leer el giro de la pelota Bicolor en el aire
+    // Rotación 3D física a partir del vector angular real (-spinY, spinX, spinZ) en rad/s
+    // (escalada suavemente para evitar aliasing visual y leer el giro en la pelota Bicolor)
+    const spinZ = ball.spinZ ?? 0;
     const linearSpeed = Math.hypot(ball.vx, ball.vy, ball.vz);
-    if (linearSpeed > 0.35 || Math.abs(ball.spinX) > 0.05 || Math.abs(ball.spinY) > 0.05) {
-      const spinVisualGain = this.activeBallType === 'bicolor' ? 4.4 : 3.2;
-      this.ballMesh.rotation.x += (ball.vz * 0.45 + ball.spinY * spinVisualGain) * dt;
-      this.ballMesh.rotation.y += (ball.spinX * spinVisualGain * 1.15) * dt;
-      this.ballMesh.rotation.z += (-ball.vx * 0.45 - ball.spinX * 0.8) * dt;
+    const spinMag = Math.hypot(ball.spinX, ball.spinY, spinZ);
+    if (linearSpeed > 0.35 || spinMag > 1.0) {
+      const spinVisualGain = this.activeBallType === 'bicolor' ? 0.14 : 0.11;
+      const rx = clamp((-ball.spinY * spinVisualGain + ball.vz * 0.18) * dt, -0.55, 0.55);
+      const ry = clamp((ball.spinX * spinVisualGain) * dt, -0.55, 0.55);
+      const rz = clamp((spinZ * spinVisualGain - ball.vx * 0.18) * dt, -0.55, 0.55);
+      this.ballMesh.rotation.x += rx;
+      this.ballMesh.rotation.y += ry;
+      this.ballMesh.rotation.z += rz;
     } else {
       this.ballMesh.rotation.y += dt * 1.1;
     }
@@ -741,7 +753,7 @@ export class BallRenderer {
 
     const quality: ShotQuality = ball.lastShotQuality ?? 'bueno';
     const qStyle = QUALITY_TRAIL_STYLE[quality];
-    const hasSlice = ball.spinY < -2 || effectActive;
+    const hasSlice = ball.spinY < -80 || effectActive;
     const ringSize = this.trailRing.length;
 
     if (ball.speedKmh > 18) {

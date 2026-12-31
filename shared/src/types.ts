@@ -257,8 +257,9 @@ export interface BallState {
   vx: number;
   vy: number;
   vz: number;
-  spinX: number; // Giro lateral (+ derecha, - hacia pared izq)
-  spinY: number; // Topspin (+) / slice bote bajo (-)
+  spinX: number; // ω_y en rad/s: giro lateral (+ derecha, - hacia pared izq tras frontis)
+  spinY: number; // -ω_x en rad/s: liftada/topspin (+) / cortada/backspin (-) hacia frontis
+  spinZ: number; // ω_z en rad/s: alabeo/roll (+ desvía a izq, - desvía a der en piso)
   hitFrontis: boolean;
   bouncesAfterFrontis: number;
   isServeBall: boolean;

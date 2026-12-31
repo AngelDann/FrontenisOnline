@@ -176,6 +176,7 @@ test('Saque calibrado en Olímpico cae válido entre Cuadro 3 y Cuadro 5', () =>
   ball.vz = shot.vz;
   ball.spinX = shot.spinX;
   ball.spinY = shot.spinY;
+  ball.spinZ = shot.spinZ;
   ball.isServeBall = true;
 
   let hitFrontis = false;
@@ -324,6 +325,7 @@ test('Barra de potencia de saque: baja=falta, óptima=válida, sobrepotencia=pas
     ball.vz = shot.vz;
     ball.spinX = shot.spinX;
     ball.spinY = shot.spinY;
+    ball.spinZ = shot.spinZ;
     ball.isServeBall = true;
     for (let i = 0; i < 300; i++) {
       const res = stepBallPhysics(ball, FIXED_DT, 'olimpico');
@@ -509,6 +511,7 @@ test('Dos paredes (pared izquierda -> frontis): tiro bien angulado rebota en par
   ball.vz = shot.vz;
   ball.spinX = shot.spinX;
   ball.spinY = shot.spinY;
+  ball.spinZ = shot.spinZ;
   ball.isServeBall = false;
 
   let hitSideFirst = false;
@@ -695,7 +698,7 @@ test('Rebasar pared izquierda o rebote (>10m): sin bote es falta del golpeador; 
   engine.state.ball.isServeBall = false;
   engine.state.ball.x = 5.0;
   engine.state.ball.y = WALL_HEIGHT + 0.6;
-  engine.state.ball.z = COURT_LENGTH - 0.3;
+  engine.state.ball.z = COURT_LENGTH - 0.2;
   engine.state.ball.vx = 0;
   engine.state.ball.vy = 0;
   engine.state.ball.vz = 15;
@@ -737,7 +740,7 @@ test('Modo repetición: pasa de point_over a replay y solo quien hizo el punto p
   engine.state.ball.bouncesAfterFrontis = 1;
   engine.state.ball.isServeBall = false;
   engine.state.ball.x = 5.0;
-  engine.state.ball.y = BALL_RADIUS + 0.2;
+  engine.state.ball.y = 0.15;
   engine.state.ball.z = 16.0;
   engine.state.ball.vy = -12;
 
@@ -1543,6 +1546,7 @@ test('Tipos de pelota (Olímpica, Preolímpica, Bicolor): tamaños, velocidades,
     ball.vz = shot.vz;
     ball.spinX = shot.spinX;
     ball.spinY = shot.spinY;
+    ball.spinZ = shot.spinZ;
     ball.isServeBall = false;
     for (let i = 0; i < 120; i++) {
       stepBallPhysics(ball, FIXED_DT, 'olimpico', ballType);
@@ -1602,6 +1606,7 @@ test('Saques calibrados y rallies con bots funcionan correctamente con las 3 pel
     ball.vz = shot.vz;
     ball.spinX = shot.spinX;
     ball.spinY = shot.spinY;
+    ball.spinZ = shot.spinZ;
     ball.isServeBall = true;
 
     let validBounce = false;
@@ -1908,4 +1913,127 @@ test('Efecto lateral (spinX y dir) sigue el lado del golpe: derecha (+) y revés
     assert.equal(fhServe.dir, 'down-right');
     assert.equal(bhServe.dir, 'down-left');
   }
+});
+
+test('Magnus 3D real: topspin cae más bajo en vuelo y cortada flota más alta que plana', () => {
+  const flyToFrontis = (spinY: number) => {
+    const ball = createInitialBall(5.0, 1.5, 18.0);
+    ball.vx = 0;
+    ball.vy = 2.6;
+    ball.vz = -42.0;
+    ball.spinY = spinY;
+    ball.isServeBall = false;
+    for (let i = 0; i < 180; i++) {
+      const res = stepBallPhysics(ball, FIXED_DT, 'olimpico', 'olimpica');
+      if (ball.hitFrontis || res.fault) break;
+    }
+    return ball.y;
+  };
+  const yFlat = flyToFrontis(0);
+  const yTopspin = flyToFrontis(220);
+  const ySlice = flyToFrontis(-260);
+  assert.ok(yTopspin < yFlat, `Topspin (${yTopspin.toFixed(2)}m) debe llegar más bajo que plana (${yFlat.toFixed(2)}m)`);
+  assert.ok(ySlice > yFlat, `Cortada (${ySlice.toFixed(2)}m) debe flotar más alta que plana (${yFlat.toFixed(2)}m)`);
+});
+
+test('Rebote Rod Cross en frontis de concreto: acoplamiento giro-velocidad y COR dependiente de velocidad', () => {
+  const hitFrontis = (vz: number, vy: number, spinY: number) => {
+    const bp = getBallPhysics('olimpica');
+    const ball = createInitialBall(5.0, 2.5, bp.radius + 0.05);
+    ball.vx = 0;
+    ball.vy = vy;
+    ball.vz = vz;
+    ball.spinY = spinY;
+    ball.isServeBall = false;
+    for (let i = 0; i < 6 && !ball.hitFrontis; i++) {
+      stepBallPhysics(ball, FIXED_DT, 'olimpico', 'olimpica');
+    }
+    return { vz: ball.vz, vy: ball.vy, spinY: ball.spinY };
+  };
+
+  const flat = hitFrontis(-40, 2.5, 0);
+  const topspin = hitFrontis(-40, 2.5, 220);
+  const slice = hitFrontis(-40, 2.5, -320);
+  assert.ok(topspin.vy > flat.vy, `Topspin (${topspin.vy.toFixed(2)}) debe salir más alto que plana (${flat.vy.toFixed(2)})`);
+  assert.ok(slice.vy < flat.vy, `Cortada (${slice.vy.toFixed(2)}) debe caer más picada que plana (${flat.vy.toFixed(2)})`);
+  assert.ok(Math.abs(flat.spinY) > 10, `Una bola plana subiendo debe adquirir giro natural en el frontis (spinY=${flat.spinY.toFixed(1)})`);
+
+  // COR dependiente de velocidad: impacto rápido pierde proporcionalmente más energía que impacto lento
+  const slow = hitFrontis(-8, 0, 0);
+  const fast = hitFrontis(-50, 0, 0);
+  const eSlow = slow.vz / 8;
+  const eFast = fast.vz / 50;
+  assert.ok(eFast < eSlow, `COR a 50 m/s (${eFast.toFixed(3)}) debe ser menor que a 8 m/s (${eSlow.toFixed(3)})`);
+});
+
+test('Rebote Rod Cross en pavimento: topspin acelera, spinZ desvía lateralmente y globo conserva buen bote', () => {
+  const bp = getBallPhysics('olimpica');
+  const bounceFloor = (spinY: number, spinZ = 0, vz = 14, vy = -10) => {
+    const ball = createInitialBall(5.0, bp.radius + 0.08, 16.0);
+    ball.hitFrontis = true;
+    ball.isServeBall = false;
+    ball.vx = 0;
+    ball.vy = vy;
+    ball.vz = vz;
+    ball.spinY = spinY;
+    ball.spinZ = spinZ;
+    stepBallPhysics(ball, FIXED_DT, 'olimpico', 'olimpica');
+    return { vx: ball.vx, vy: ball.vy, vz: ball.vz };
+  };
+
+  // Viniendo hacia el jugador (+Z), topspin real hacia adelante es ω_x > 0 => spinY < 0
+  const forwardTopspin = bounceFloor(-240);
+  const forwardBackspin = bounceFloor(240);
+  assert.ok(
+    forwardTopspin.vz > forwardBackspin.vz,
+    `Topspin hacia adelante (vz=${forwardTopspin.vz.toFixed(2)}) debe acelerar más que backspin (vz=${forwardBackspin.vz.toFixed(2)})`,
+  );
+
+  // Alabeo/roll (spinZ) desvía lateralmente en pavimento horizontal
+  const rollPos = bounceFloor(0, 240);
+  const rollNeg = bounceFloor(0, -240);
+  assert.ok(rollPos.vx < -1.0, `spinZ positivo debe desviar a la izquierda (vx=${rollPos.vx.toFixed(2)})`);
+  assert.ok(rollNeg.vx > 1.0, `spinZ negativo debe desviar a la derecha (vx=${rollNeg.vx.toFixed(2)})`);
+
+  // Globo defensivo (alta, sin efecto) no debe sufrir recorte artificial de 40% en el bote
+  const lobShot = computeShotVelocity({
+    x: 5.0,
+    y: 1.3,
+    z: 18.0,
+    shotType: 'alta',
+    aimX: 0,
+    aimY: 0.4,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.65,
+  });
+  assert.ok(lobShot.spinY >= 0, `Globo sin efecto no debe nacer con backspin artificial (spinY=${lobShot.spinY.toFixed(1)})`);
+  const neutralBounce = bounceFloor(0, 0, 12, -9);
+  const lobBounce = bounceFloor(lobShot.spinY, 0, 12, -9);
+  assert.ok(
+    lobBounce.vy > neutralBounce.vy * 0.9,
+    `Globo debe botar vivo (${lobBounce.vy.toFixed(2)} vs neutro ${neutralBounce.vy.toFixed(2)})`,
+  );
+});
+
+test('Pared izquierda de concreto (dos paredes): el giro lateral spinX modifica la velocidad de salida en Z', () => {
+  const hitLeftWall = (spinX: number) => {
+    const ball = createInitialBall(0.18, 2.0, 10.0);
+    ball.vx = -16.0;
+    ball.vy = 1.2;
+    ball.vz = -28.0;
+    ball.spinX = spinX;
+    ball.isServeBall = false;
+    stepBallPhysics(ball, FIXED_DT, 'olimpico', 'olimpica');
+    return ball.vz;
+  };
+  const vzPos = hitLeftWall(220);
+  const vzNeg = hitLeftWall(-220);
+  assert.ok(
+    Math.abs(vzPos - vzNeg) > 1.5,
+    `El giro lateral debe alterar notablemente la salida de la pared izquierda (vzPos=${vzPos.toFixed(2)}, vzNeg=${vzNeg.toFixed(2)})`,
+  );
 });

@@ -72,18 +72,20 @@ export const SWING_SIDE_CENTER_TOLERANCE = 0.28; // Tolerancia central donde amb
 export const SWING_ANIM_DURATION = 0.42; // Duración del swing completo (4 fases)
 export const SHOT_BUFFER_SECONDS = 0.22;
 
-// Física realista de la pelota (arrastre aerodinámico cuadrático + fricción en paredes y suelo)
-export const GRAVITY = 15.8;
-export const BALL_RADIUS = 0.11;
-export const AIR_DRAG_LINEAR = 0.14;
-export const AIR_DRAG_QUADRATIC = 0.0115; // a_drag = -(k_lin + k_quad * |v|) * v (decaída exponencial/no lineal)
+// Física realista de la pelota (gravedad universal, arrastre cuadrático puro, concreto y pavimento)
+export const GRAVITY = 9.81;
+export const BALL_RADIUS = 0.11; // Radio visual base en 3D (mantenido para legibilidad en 40 m)
+export const BALL_PHYSICAL_RADIUS = 0.0235; // Radio físico real Olímpica (47 mm / 2)
+export const AIR_DENSITY = 1.225; // Densidad del aire a nivel del mar (kg/m³)
+export const AIR_DRAG_LINEAR = 0.0;
+export const AIR_DRAG_QUADRATIC = 0.01249; // k_D = ρ·C_D·A / (2m) para 47 mm, 40 g, C_D = 0.47
 export const AIR_DRAG = AIR_DRAG_LINEAR;
-export const FLOOR_RESTITUTION = 0.79;
-export const FLOOR_FRICTION = 0.86;
-export const FRONTIS_RESTITUTION = 0.85;
-export const FRONTIS_TANGENTIAL_FRICTION = 0.92;
-export const SIDE_WALL_RESTITUTION = 0.85;
-export const BACK_WALL_RESTITUTION = 0.78;
+export const FLOOR_RESTITUTION = 0.84;
+export const FLOOR_FRICTION = 0.72;
+export const FRONTIS_RESTITUTION = 0.87;
+export const FRONTIS_TANGENTIAL_FRICTION = 0.62;
+export const SIDE_WALL_RESTITUTION = 0.87;
+export const BACK_WALL_RESTITUTION = 0.87;
 export const PHYSICS_HZ = 60;
 export const FIXED_DT = 1 / PHYSICS_HZ;
 export const PHYSICS_SUBSTEPS = 4;

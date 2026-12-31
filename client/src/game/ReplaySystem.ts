@@ -422,6 +422,7 @@ export function sampleReplayState(clip: PointReplayClip, time: number): MatchSta
         vz: lerp(b0.vz, b1.vz, alpha),
         spinX: lerp(b0.spinX, b1.spinX, alpha),
         spinY: lerp(b0.spinY, b1.spinY, alpha),
+        spinZ: lerp(b0.spinZ ?? 0, b1.spinZ ?? 0, alpha),
         speedKmh: Math.round(lerp(b0.speedKmh, b1.speedKmh, alpha)),
       };
 

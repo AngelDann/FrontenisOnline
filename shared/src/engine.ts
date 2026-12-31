@@ -593,6 +593,7 @@ export class FrontenisMatchEngine {
     vz: number;
     spinX?: number;
     spinY?: number;
+    spinZ?: number;
     hitFrontis?: boolean;
     label?: string;
     dir?: 'left' | 'center' | 'right' | 'down-left' | 'down-right';
@@ -634,6 +635,7 @@ export class FrontenisMatchEngine {
     state.ball.vz = opts.vz;
     state.ball.spinX = opts.spinX ?? 0;
     state.ball.spinY = opts.spinY ?? 0;
+    state.ball.spinZ = opts.spinZ ?? 0;
     state.ball.hitFrontis = opts.hitFrontis ?? true;
     state.ball.bouncesAfterFrontis = 0;
     state.ball.isServeBall = false;
@@ -1702,6 +1704,7 @@ export class FrontenisMatchEngine {
     state.ball.vz = computed.vz;
     state.ball.spinX = computed.spinX;
     state.ball.spinY = computed.spinY;
+    state.ball.spinZ = computed.spinZ;
     state.ball.hitFrontis = false;
     state.ball.bouncesAfterFrontis = 0;
     state.ball.isServeBall = isServe;
@@ -1932,6 +1935,7 @@ export class FrontenisMatchEngine {
         vz: r3(b.vz),
         spinX: r2(b.spinX),
         spinY: r2(b.spinY),
+        spinZ: r2(b.spinZ ?? 0),
         speedKmh: r2(b.speedKmh),
       },
       predictedBounce: pb

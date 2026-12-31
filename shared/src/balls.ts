@@ -2,7 +2,7 @@ import {
   AIR_DRAG_LINEAR,
   AIR_DRAG_QUADRATIC,
   BACK_WALL_RESTITUTION,
-  BALL_RADIUS,
+  BALL_PHYSICAL_RADIUS,
   FLOOR_FRICTION,
   FLOOR_RESTITUTION,
   FRONTIS_RESTITUTION,
@@ -13,11 +13,40 @@ import {
 
 export type BallType = 'olimpica' | 'preolimpica' | 'bicolor';
 
+export interface SurfaceMaterialProfile {
+  /** Coeficiente de restitución normal a baja velocidad (e_0) */
+  e0: number;
+  /** Caída de COR normal por cada m/s de velocidad normal de impacto */
+  ev: number;
+  /** Límite inferior del COR normal a velocidades extremas */
+  emin: number;
+  /** Coeficiente de restitución tangencial en agarre (grip) de caucho */
+  et: number;
+  /** Coeficiente de fricción de Coulomb (deslizamiento) */
+  mu: number;
+}
+
 export interface BallPhysicsProfile {
-  /** Radio físico de colisión en metros (base 0.11 m para Olímpica) */
+  /** Radio físico real de colisión e inercia en metros */
   radius: number;
   /** Escala visual relativa a BALL_RADIUS (hace evidente la diferencia de tamaño en 3D) */
   visualScale: number;
+  /** Masa de la pelota en kg */
+  massKg: number;
+  /** Factor de inercia de cascarón esférico hueco α = I / (m·R²) */
+  inertiaAlpha: number;
+  /** Coeficiente de arrastre aerodinámico (esfera lisa subcrítica) */
+  dragCd: number;
+  /** Coeficiente máximo de sustentación Magnus C_L,max */
+  magnusClMax: number;
+  /** Parámetro de saturación de relación de giro S_0 en C_L(S) */
+  magnusS0: number;
+  /** Decaimiento aerodinámico del giro en vuelo (m⁻¹) */
+  spinAirDecay: number;
+  /** Propiedades de contacto contra paredes de concreto (frontis, pared izq., rebote) */
+  concrete: SurfaceMaterialProfile;
+  /** Propiedades de contacto contra suelo de pavimento/asfalto */
+  asphalt: SurfaceMaterialProfile;
   /** Multiplicador de velocidad de salida en golpes de rally */
   shotSpeedMult: number;
   /** Multiplicador de velocidad de salida en saque (calibrado para C3–C5) */
@@ -32,17 +61,17 @@ export interface BallPhysicsProfile {
   airDragLinear: number;
   /** Arrastre aerodinámico cuadrático */
   airDragQuadratic: number;
-  /** Coeficiente de restitución del piso (altura de bote) */
+  /** Coeficiente de restitución base del piso (asfalto) */
   floorRestitution: number;
-  /** Retención de velocidad horizontal al botar en el piso */
+  /** Fricción base del piso (asfalto) */
   floorFriction: number;
-  /** Coeficiente de restitución en el frontis */
+  /** Coeficiente de restitución base en el frontis (concreto) */
   frontisRestitution: number;
-  /** Fricción tangencial en el frontis */
+  /** Fricción tangencial base en el frontis (concreto) */
   frontisTangentialFriction: number;
-  /** Coeficiente de restitución en pared izquierda */
+  /** Coeficiente de restitución base en pared izquierda (concreto) */
   sideWallRestitution: number;
-  /** Coeficiente de restitución en pared trasera (rebote) */
+  /** Coeficiente de restitución base en pared trasera (concreto) */
   backWallRestitution: number;
   /** Multiplicador de giro/efecto generado al golpear */
   spinGenerationMult: number;
@@ -103,7 +132,7 @@ export const BALL_ROSTER: readonly BallDefinition[] = [
     name: 'Olímpica',
     shortName: 'Olímpica',
     nickname: 'Bola chica',
-    diameterMm: 45,
+    diameterMm: 47,
     tagline: 'Rápida · Bote vivo',
     description:
       'Pequeña y presurizada. Velocidad explosiva, bote alto y rebote eléctrico en paredes; exige reflejos y precisión.',
@@ -115,12 +144,20 @@ export const BALL_ROSTER: readonly BallDefinition[] = [
       control: 3,
     },
     physics: {
-      radius: BALL_RADIUS,
+      radius: BALL_PHYSICAL_RADIUS,
       visualScale: 0.94,
-      shotSpeedMult: 1.0,
+      massKg: 0.04,
+      inertiaAlpha: 0.566,
+      dragCd: 0.47,
+      magnusClMax: 0.52,
+      magnusS0: 0.3,
+      spinAirDecay: 0.005,
+      concrete: { e0: 0.87, ev: 0.003, emin: 0.66, et: 0.22, mu: 0.62 },
+      asphalt: { e0: 0.84, ev: 0.003, emin: 0.63, et: 0.24, mu: 0.72 },
+      shotSpeedMult: 1.32,
       serveSpeedMult: 1.0,
-      maxLaunchSpeed: 68.0,
-      maxSmashSpeed: 78.0,
+      maxLaunchSpeed: 89.76,
+      maxSmashSpeed: 100.32,
       gravity: GRAVITY,
       airDragLinear: AIR_DRAG_LINEAR,
       airDragQuadratic: AIR_DRAG_QUADRATIC,
@@ -165,24 +202,32 @@ export const BALL_ROSTER: readonly BallDefinition[] = [
       control: 5,
     },
     physics: {
-      radius: 0.135,
+      radius: 0.028,
       visualScale: 1.26,
-      shotSpeedMult: 0.85,
-      serveSpeedMult: 1.1,
-      maxLaunchSpeed: 56.0,
-      maxSmashSpeed: 65.0,
-      gravity: 14.6,
-      airDragLinear: 0.19,
-      airDragQuadratic: 0.0165,
-      floorRestitution: 0.72,
-      floorFriction: 0.83,
-      frontisRestitution: 0.78,
-      frontisTangentialFriction: 0.9,
-      sideWallRestitution: 0.78,
-      backWallRestitution: 0.7,
+      massKg: 0.041,
+      inertiaAlpha: 0.571,
+      dragCd: 0.47,
+      magnusClMax: 0.46,
+      magnusS0: 0.32,
+      spinAirDecay: 0.006,
+      concrete: { e0: 0.84, ev: 0.0028, emin: 0.65, et: 0.18, mu: 0.58 },
+      asphalt: { e0: 0.81, ev: 0.0028, emin: 0.62, et: 0.2, mu: 0.68 },
+      shotSpeedMult: 1.1352,
+      serveSpeedMult: 1.13,
+      maxLaunchSpeed: 73.92,
+      maxSmashSpeed: 84.48,
+      gravity: GRAVITY,
+      airDragLinear: 0.0,
+      airDragQuadratic: 0.01729,
+      floorRestitution: 0.81,
+      floorFriction: 0.68,
+      frontisRestitution: 0.84,
+      frontisTangentialFriction: 0.58,
+      sideWallRestitution: 0.84,
+      backWallRestitution: 0.84,
       spinGenerationMult: 0.85,
-      magnusMult: 0.85,
-      wallSpinMult: 0.82,
+      magnusMult: 0.9,
+      wallSpinMult: 0.85,
       reachBonusXZ: 0.18,
       audioPitchMult: 0.82,
     },
@@ -215,24 +260,32 @@ export const BALL_ROSTER: readonly BallDefinition[] = [
       control: 4,
     },
     physics: {
-      radius: 0.121,
+      radius: 0.0245,
       visualScale: 1.09,
-      shotSpeedMult: 0.94,
-      serveSpeedMult: 1.03,
-      maxLaunchSpeed: 63.0,
-      maxSmashSpeed: 73.0,
-      gravity: 16.4,
-      airDragLinear: 0.155,
-      airDragQuadratic: 0.0128,
-      floorRestitution: 0.6,
-      floorFriction: 0.86,
-      frontisRestitution: 0.7,
-      frontisTangentialFriction: 0.87,
-      sideWallRestitution: 0.71,
-      backWallRestitution: 0.6,
-      spinGenerationMult: 1.45,
-      magnusMult: 1.55,
-      wallSpinMult: 1.5,
+      massKg: 0.04,
+      inertiaAlpha: 0.565,
+      dragCd: 0.47,
+      magnusClMax: 0.62,
+      magnusS0: 0.26,
+      spinAirDecay: 0.004,
+      concrete: { e0: 0.79, ev: 0.0034, emin: 0.58, et: 0.28, mu: 0.74 },
+      asphalt: { e0: 0.75, ev: 0.0034, emin: 0.55, et: 0.3, mu: 0.84 },
+      shotSpeedMult: 1.2408,
+      serveSpeedMult: 1.09,
+      maxLaunchSpeed: 83.16,
+      maxSmashSpeed: 95.04,
+      gravity: GRAVITY,
+      airDragLinear: 0.0,
+      airDragQuadratic: 0.01357,
+      floorRestitution: 0.75,
+      floorFriction: 0.84,
+      frontisRestitution: 0.79,
+      frontisTangentialFriction: 0.74,
+      sideWallRestitution: 0.79,
+      backWallRestitution: 0.79,
+      spinGenerationMult: 1.32,
+      magnusMult: 1.25,
+      wallSpinMult: 1.3,
       reachBonusXZ: 0.06,
       audioPitchMult: 0.98,
     },
