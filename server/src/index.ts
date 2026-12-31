@@ -6,15 +6,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import type {
+  AuthUser,
   ClientToServerEvents,
   LeaderboardFilter,
   LeaderboardSort,
   PlayerRankingUpdate,
   ServerToClientEvents,
 } from '@frontenis/shared';
+import { openDatabase } from './database.js';
 import { LeaderboardStore } from './leaderboardStore.js';
 import { RoomManager } from './roomManager.js';
-import { UserStore, type ProfilePatch } from './userStore.js';
+import { SESSION_TTL_MS, UserStore, type ProfilePatch } from './userStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,8 +24,9 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT ?? 3001);
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.set('trust proxy', 1);
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '128kb' }));
 
 const httpServer = createServer(app);
 // Desactivar algoritmo de Nagle (TCP_NODELAY) para eliminar retrasos de ~40 ms en paquetes pequeños en tiempo real
@@ -47,8 +50,9 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
 const dataDir = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : path.resolve(__dirname, '../data');
-const userStore = new UserStore(dataDir);
-const leaderboardStore = new LeaderboardStore(dataDir);
+const database = openDatabase(dataDir);
+const userStore = new UserStore(database.db, dataDir);
+const leaderboardStore = new LeaderboardStore(database.db, dataDir);
 
 const roomManager = new RoomManager(io, (result) => {
   const updates: Record<string, PlayerRankingUpdate> = {};
@@ -94,16 +98,83 @@ const roomManager = new RoomManager(io, (result) => {
   return updates;
 });
 
-function extractBearerToken(req: express.Request): string | null {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  return header.slice(7).trim() || null;
+const SESSION_COOKIE_NAME = 'frontenis_session';
+const SESSION_COOKIE_MAX_AGE_SEC = Math.floor(SESSION_TTL_MS / 1000);
+
+function parseCookies(header?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
 }
+
+function isSecureRequest(req: express.Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
+  return false;
+}
+
+function setSessionCookie(res: express.Response, req: express.Request, token: string): void {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${SESSION_COOKIE_MAX_AGE_SEC}`,
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecureRequest(req)) attrs.push('Secure');
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(res: express.Response, req: express.Request): void {
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    'SameSite=Lax',
+  ];
+  if (isSecureRequest(req)) attrs.push('Secure');
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
+function extractSessionToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    const bearer = header.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE_NAME] || null;
+}
+
+function getUserAgent(req: express.Request): string | undefined {
+  const ua = req.headers['user-agent'];
+  return typeof ua === 'string' ? ua : undefined;
+}
+
+// Limpieza periódica de sesiones expiradas en SQLite
+setInterval(() => {
+  userStore.pruneExpiredSessions();
+}, 60 * 60 * 1000).unref();
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'frontenis-online-server',
+    database: 'sqlite',
     rooms: roomManager.getRoomCount(),
     users: userStore.getUserCount(),
     uptimeSec: Math.round(process.uptime()),
@@ -121,12 +192,13 @@ app.post('/api/auth/register', async (req, res) => {
     password?: unknown;
     profile?: ProfilePatch;
   };
-  const result = await userStore.register(username, password, profile);
+  const result = await userStore.register(username, password, profile, getUserAgent(req));
   if (!result.ok) {
     res.status(result.status).json({ ok: false, error: result.error });
     return;
   }
-  res.status(201).json({ ok: true, token: result.token, user: result.user });
+  setSessionCookie(res, req, result.token);
+  res.status(201).json({ ok: true, token: result.token, user: result.user, userState: null });
 });
 
 app.post('/api/auth/login', (req, res) => {
@@ -134,25 +206,48 @@ app.post('/api/auth/login', (req, res) => {
     username?: unknown;
     password?: unknown;
   };
-  const result = userStore.login(username, password);
+  const result = userStore.login(username, password, getUserAgent(req));
   if (!result.ok) {
     res.status(result.status).json({ ok: false, error: result.error });
     return;
   }
-  res.json({ ok: true, token: result.token, user: result.user });
+  setSessionCookie(res, req, result.token);
+  const userState = userStore.getUserState(result.user.id);
+  res.json({ ok: true, token: result.token, user: result.user, userState });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractSessionToken(req);
+  if (token) {
+    userStore.revokeToken(token);
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[SESSION_COOKIE_NAME] && cookies[SESSION_COOKIE_NAME] !== token) {
+    userStore.revokeToken(cookies[SESSION_COOKIE_NAME]);
+  }
+  clearSessionCookie(res, req);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', (req, res) => {
-  const user = userStore.verifyToken(extractBearerToken(req));
-  if (!user) {
+  const rawToken = extractSessionToken(req);
+  const verified = userStore.verifyTokenWithMeta(rawToken, { touch: true });
+  if (!verified) {
+    clearSessionCookie(res, req);
     res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
     return;
   }
-  res.json({ ok: true, user });
+  let activeToken = rawToken!;
+  if (verified.isLegacy) {
+    activeToken = userStore.createSession(verified.user.id, getUserAgent(req));
+  }
+  setSessionCookie(res, req, activeToken);
+  const userState = userStore.getUserState(verified.user.id);
+  res.json({ ok: true, token: activeToken, user: verified.user, userState });
 });
 
 app.put('/api/auth/profile', async (req, res) => {
-  const user = userStore.verifyToken(extractBearerToken(req));
+  const user = userStore.verifyToken(extractSessionToken(req));
   if (!user) {
     res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
     return;
@@ -174,11 +269,34 @@ app.put('/api/auth/profile', async (req, res) => {
   res.json({ ok: true, user: updated });
 });
 
+app.get('/api/user/state', (req, res) => {
+  const user = userStore.verifyToken(extractSessionToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
+    return;
+  }
+  res.json({ ok: true, state: userStore.getUserState(user.id) });
+});
+
+app.put('/api/user/state', (req, res) => {
+  const user = userStore.verifyToken(extractSessionToken(req));
+  if (!user) {
+    res.status(401).json({ ok: false, error: 'Sesión inválida o expirada.' });
+    return;
+  }
+  const saved = userStore.saveUserState(user.id, req.body);
+  if (!saved) {
+    res.status(400).json({ ok: false, error: 'Estado de usuario inválido o demasiado grande.' });
+    return;
+  }
+  res.json({ ok: true, state: saved });
+});
+
 app.get('/api/leaderboard', (req, res) => {
   const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : 'performance';
   const filterRaw = typeof req.query.filter === 'string' ? req.query.filter : 'all';
   const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
-  const authUser = userStore.verifyToken(extractBearerToken(req));
+  const authUser = userStore.verifyToken(extractSessionToken(req));
   const queryPlayerId = typeof req.query.playerId === 'string' ? req.query.playerId : null;
   const playerId = authUser?.id ?? queryPlayerId;
 
@@ -199,7 +317,7 @@ app.get('/api/leaderboard', (req, res) => {
 });
 
 app.get('/api/leaderboard/me', (req, res) => {
-  const authUser = userStore.verifyToken(extractBearerToken(req));
+  const authUser = userStore.verifyToken(extractSessionToken(req));
   const queryPlayerId = typeof req.query.playerId === 'string' ? req.query.playerId : null;
   const playerId = authUser?.id ?? queryPlayerId;
   if (!playerId) {
@@ -248,6 +366,15 @@ if (existsSync(clientDist)) {
 }
 
 io.on('connection', (socket) => {
+  const cookies = parseCookies(socket.handshake.headers.cookie);
+  const authPayload = socket.handshake.auth as { token?: unknown } | undefined;
+  const handshakeToken =
+    (typeof authPayload?.token === 'string' && authPayload.token.trim()) ||
+    cookies[SESSION_COOKIE_NAME] ||
+    null;
+  const socketAuthUser: AuthUser | null = userStore.verifyToken(handshakeToken, { touch: true });
+  socket.data.authUser = socketAuthUser;
+
   socket.on('profile:set', (profile) => {
     roomManager.setPlayerProfile(socket.id, profile);
   });
@@ -437,7 +564,11 @@ io.on('connection', (socket) => {
 
   socket.on('room:find_active', ({ playerId }, cb) => {
     if (typeof cb !== 'function') return;
-    const found = typeof playerId === 'string' ? roomManager.findActiveRoom(playerId) : null;
+    const candidateId =
+      typeof playerId === 'string' && playerId.trim()
+        ? playerId
+        : (socket.data.authUser as AuthUser | null)?.id ?? '';
+    const found = candidateId ? roomManager.findActiveRoom(candidateId) : null;
     cb(found ? { ok: true, ...found } : { ok: false });
   });
 
@@ -448,5 +579,20 @@ io.on('connection', (socket) => {
 });
 
 httpServer.listen(PORT, () => {
-  console.log(`[Frontenis Server] Corriendo en http://localhost:${PORT}`);
+  console.log(`[Frontenis Server] Corriendo en http://localhost:${PORT} (SQLite: ${database.dbPath})`);
 });
+
+function shutdown(signal: string): void {
+  console.log(`[Frontenis Server] Cerrando (${signal})...`);
+  io.close(() => {
+    database.close();
+    httpServer.close(() => process.exit(0));
+  });
+  setTimeout(() => {
+    database.close();
+    process.exit(0);
+  }, 3000).unref();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

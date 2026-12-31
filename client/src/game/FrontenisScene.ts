@@ -21,6 +21,7 @@ import {
   type SfxEvent,
   type SfxKind,
   type SpectatorCameraMode,
+  type SwingSide,
   getCharacterDef,
   resolveCharacterId,
   resolveRacketId,
@@ -850,6 +851,14 @@ export class FrontenisScene {
       ((state.phase === 'serve_ready' && state.serverPlayerId === localPlayer?.id) ||
         (state.phase === 'rally' && state.activeTeam === localPlayer?.team));
 
+    const localEffectSide: SwingSide = localPlayer
+      ? state.phase === 'serve_ready'
+        ? localPlayer.swingSide
+        : state.ball.x < localPlayer.x
+          ? 'backhand'
+          : 'forehand'
+      : 'forehand';
+
     this.ballRenderer.sync(
       state.ball,
       state.phase === 'rally' && this.assistsEnabled ? state.predictedBounce : null,
@@ -862,6 +871,7 @@ export class FrontenisScene {
       localAimWallZ,
       localPlayer ? { x: localPlayer.x, z: localPlayer.z } : undefined,
       state.config.ballType,
+      localEffectSide,
     );
 
     if (state.ball.lastShotId !== this.lastShakeShotId) {

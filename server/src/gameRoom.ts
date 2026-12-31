@@ -47,6 +47,8 @@ export const COMPETITIVE_RECONNECT_MS = 60_000;
 export const COMPETITIVE_PAUSE_BUDGET_MS = 120_000;
 /** Quien está en la cola/gradas conserva su turno este tiempo si pierde conexión. */
 export const QUEUE_RECONNECT_MS = 30_000;
+/** Tiempo de gracia en sala (lobby / fin de partida) tras recarga o caída breve de red. */
+export const LOBBY_RECONNECT_MS = 45_000;
 /** Duración de la votación de rendición en equipo antes de cancelarse sola. */
 export const SURRENDER_VOTE_MS = 20_000;
 
@@ -59,7 +61,7 @@ interface SurrenderVoteState {
 }
 
 interface ReconnectTicket {
-  kind: 'slot' | 'queue';
+  kind: 'slot' | 'queue' | 'lobby';
   startedAt: number;
   until: number;
   timer: NodeJS.Timeout;
@@ -387,7 +389,11 @@ export class GameRoom {
     if (!slot || !slot.player) return;
 
     if (this.status !== 'playing' || !this.engine) {
-      this.removePlayer(playerId);
+      const until = now + LOBBY_RECONNECT_MS;
+      slot.reservedFor = playerId;
+      slot.disconnectedUntil = until;
+      this.registerTicket(playerId, 'lobby', now, until, () => this.expireLobbyTicket(playerId));
+      this.broadcast();
       return;
     }
 
@@ -424,7 +430,7 @@ export class GameRoom {
 
   private registerTicket(
     playerId: string,
-    kind: 'slot' | 'queue',
+    kind: 'slot' | 'queue' | 'lobby',
     startedAt: number,
     until: number,
     onExpire: () => void,
@@ -434,6 +440,11 @@ export class GameRoom {
       onExpire();
     }, Math.max(0, until - startedAt));
     this.reconnects.set(playerId, { kind, startedAt, until, timer });
+  }
+
+  private expireLobbyTicket(playerId: string): void {
+    this.removePlayer(playerId);
+    this.afterTicketChange();
   }
 
   private expireQueueTicket(playerId: string): void {
@@ -568,7 +579,7 @@ export class GameRoom {
       return { ok: false, asSpectator: false, error: 'Tu lugar ya no está disponible.' };
     }
 
-    if (ticket && this.isCompetitive) {
+    if (ticket && this.isCompetitive && ticket.kind === 'slot') {
       this.pauseUsed.set(id, (this.pauseUsed.get(id) ?? 0) + (now - ticket.startedAt));
     }
     const name = slot.player.nickname;
@@ -579,7 +590,10 @@ export class GameRoom {
     }
     slot.reservedFor = null;
     slot.disconnectedUntil = null;
-    this.pushSystemMessage(`${name} se reconectó.`);
+    slot.ready = true;
+    if (ticket?.kind !== 'lobby') {
+      this.pushSystemMessage(`${name} se reconectó.`);
+    }
     return { ok: true, asSpectator: false, reconnected: true };
   }
 
@@ -734,13 +748,20 @@ export class GameRoom {
       return true;
     }
 
-    // Lugar reservado en casual (ya cubierto por COM): se libera definitivamente
+    // Lugar reservado (en lobby/fin de partida o casual cubierto por COM): se libera definitivamente
     const reserved = this.slots.find((s) => s.reservedFor === playerId);
     if (reserved) {
       reserved.reservedFor = null;
       reserved.disconnectedUntil = null;
-      this.comCover.add(reserved.slotIndex);
-      this.fillAbandonedSlots();
+      if (this.status !== 'playing' || !this.engine) {
+        reserved.player = null;
+        reserved.isBot = false;
+        reserved.ready = false;
+        this.promoteNextFromQueueIntoSlot(reserved);
+      } else {
+        this.comCover.add(reserved.slotIndex);
+        this.fillAbandonedSlots();
+      }
       if (this.hostId === playerId) this.transferHost();
       return true;
     }

@@ -110,7 +110,10 @@ export async function fetchLeaderboard(opts: {
     if (opts.token) {
       headers.Authorization = `Bearer ${opts.token}`;
     }
-    const res = await fetch(`/api/leaderboard?${params.toString()}`, { headers });
+    const res = await fetch(`/api/leaderboard?${params.toString()}`, {
+      credentials: 'include',
+      headers,
+    });
     if (!res.ok) throw new Error('HTTP error');
     const data = (await res.json()) as LeaderboardResponse;
     if (data.myEntry) {
@@ -151,7 +154,7 @@ export async function fetchMyProfileStats(
     }
     const res = await fetch(
       `/api/leaderboard/me?playerId=${encodeURIComponent(playerId)}`,
-      { headers },
+      { credentials: 'include', headers },
     );
     if (!res.ok) throw new Error('HTTP error');
     const data = (await res.json()) as {

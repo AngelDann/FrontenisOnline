@@ -14,6 +14,7 @@ import {
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowDownRight,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -27,6 +28,8 @@ import {
   HelpCircle,
   ListMusic,
   Lock,
+  Maximize2,
+  Minimize2,
   Music,
   Pause,
   RotateCcw,
@@ -77,6 +80,7 @@ interface GameHUDProps {
   touchControlsActive?: boolean;
   onToggleCamera: () => void;
   onTogglePointerLock: () => void;
+  onRecenterCamera?: () => void;
   onPrevTrack: () => void;
   onNextTrack: () => void;
   onOpenSoundtrack: () => void;
@@ -121,6 +125,7 @@ export function GameHUD({
   touchControlsActive = false,
   onToggleCamera,
   onTogglePointerLock,
+  onRecenterCamera,
   onPrevTrack,
   onNextTrack,
   onOpenSoundtrack,
@@ -128,8 +133,36 @@ export function GameHUD({
   onOpenControls,
   onOpenPause,
 }: GameHUDProps) {
-  // Toast fugaz de música (solo 3.8 s al cambiar de pista o subir a clutch)
+  // Toast fugaz de música (solo 3.8 s en PC, 2.4 s en móvil al cambiar de pista o subir a clutch)
   const { formFactor: touchFormFactor } = useTouchViewport();
+  const isCompactMobile = touchControlsActive && touchFormFactor !== 'tablet';
+  const isPhonePortrait = touchControlsActive && touchFormFactor === 'phone-portrait';
+
+  const canFullscreen =
+    typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
+  );
+
+  useEffect(() => {
+    if (!canFullscreen) return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [canFullscreen]);
+
+  const handleToggleFullscreen = () => {
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.();
+      } else {
+        void document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      // Navegador no permite pantalla completa
+    }
+  };
+
   const [showTrackToast, setShowTrackToast] = useState(false);
   useEffect(() => {
     if (!musicEnabled || muted || (!currentTrackName && !trackToast)) {
@@ -137,9 +170,10 @@ export function GameHUD({
       return;
     }
     setShowTrackToast(true);
-    const id = window.setTimeout(() => setShowTrackToast(false), 3800);
+    const duration = isCompactMobile ? 2400 : 3800;
+    const id = window.setTimeout(() => setShowTrackToast(false), duration);
     return () => window.clearTimeout(id);
-  }, [currentTrackName, trackToast?.id, musicIntensity, musicEnabled, muted]);
+  }, [currentTrackName, trackToast?.id, musicIntensity, musicEnabled, muted, isCompactMobile]);
 
   // Aviso visible para TODOS los jugadores cuando alguien ejecuta un Remate o una Salvada (propio, COM o rival)
   const [smashCallout, setSmashCallout] = useState<{
@@ -269,11 +303,113 @@ export function GameHUD({
   const showCompass =
     assistsEnabled &&
     (cameraMode === 'first-person' || fpLook.pointerLocked || Math.abs(fpLook.yaw) > 0.25);
+  const cameraOffCenter =
+    Math.abs(fpLook.yaw) > 0.14 || Math.abs(fpLook.pitch - 0.06) > 0.18;
   const isBestOf3 = state.config.format === 'official_bo3';
   const showSpeedChip = state.phase === 'rally' && state.lastShotSpeedKmh > 0;
 
+  // Barra ultra-delgada de SAQUE / POTENCIA para móvil (nunca tapa el centro)
+  const renderMobileChargeStrip = () => {
+    if (!assistsEnabled) return null;
+    if (isChargingRally) {
+      return (
+        <div className="w-44 max-w-[52vw] px-2.5 py-1 rounded-full hud-glass-subtle border border-amber-300/50 flex items-center gap-2 animate-pop-in">
+          <span
+            className={`text-[9px] font-black uppercase tracking-wider shrink-0 ${
+              serveChargeState.side === 'backhand' ? 'text-cyan-300' : 'text-limefront'
+            }`}
+          >
+            {serveChargeState.side === 'backhand' ? 'REV' : 'DER'}
+          </span>
+          <div className="relative flex-1 h-2 rounded-full overflow-hidden bg-slate-950/80 border border-white/15">
+            <div className="absolute inset-0 flex opacity-30">
+              <div className="w-[30%] bg-sky-400" />
+              <div className="w-[38%] bg-lime-400" />
+              <div className="w-[20%] bg-amber-400" />
+              <div className="w-[12%] bg-rose-500" />
+            </div>
+            <div
+              className="absolute inset-y-0 left-0"
+              style={{
+                width: `${rallyPowerPct}%`,
+                background:
+                  rallyPowerPct < 30
+                    ? 'linear-gradient(90deg, #38bdf8, #67e8f9)'
+                    : rallyPowerPct < 68
+                      ? 'linear-gradient(90deg, #84cc16, #d9ff3f)'
+                      : rallyPowerPct < 88
+                        ? 'linear-gradient(90deg, #facc15, #fb923c)'
+                        : 'linear-gradient(90deg, #f97316, #f43f5e)',
+              }}
+            />
+            <div
+              className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_6px_#fff]"
+              style={{ left: `calc(${rallyPowerPct}% - 1px)` }}
+            />
+          </div>
+          <span className="font-mono text-[10px] font-bold text-white tabular-nums shrink-0 w-7 text-right">
+            {rallyPowerPct}%
+          </span>
+        </div>
+      );
+    }
+
+    if (isMyServe) {
+      return (
+        <div
+          className={`w-48 max-w-[58vw] px-2.5 py-1 rounded-full hud-glass-subtle border transition-opacity flex items-center gap-2 ${
+            serveChargeState.charging
+              ? 'border-limefront/70 opacity-100'
+              : 'border-limefront/35 opacity-85'
+          }`}
+        >
+          <span className="text-[9px] font-black uppercase tracking-wider text-limefront shrink-0">
+            Saque
+          </span>
+          <div className="relative flex-1 h-2 rounded-full overflow-hidden bg-slate-950/80 border border-white/15">
+            <div className="absolute inset-0 flex opacity-50">
+              <div className="w-[25%] bg-rose-500" />
+              <div className="w-[47%] bg-lime-400" />
+              <div className="w-[18%] bg-cyan-400" />
+              <div className="w-[10%] bg-orange-500" />
+            </div>
+            {serveChargeState.charging && (
+              <div
+                className="absolute inset-y-0 left-0"
+                style={{
+                  width: `${servePowerPct}%`,
+                  background:
+                    servePowerPct < 25
+                      ? 'linear-gradient(90deg, #f43f5e, #fb7185)'
+                      : servePowerPct < 72
+                        ? 'linear-gradient(90deg, #a3e635, #d9ff3f)'
+                        : servePowerPct <= 90
+                          ? 'linear-gradient(90deg, #38bdf8, #facc15)'
+                          : 'linear-gradient(90deg, #f97316, #ef4444)',
+                }}
+              />
+            )}
+            <div
+              className="absolute top-0 bottom-0 w-1 bg-white shadow-[0_0_6px_#fff]"
+              style={{ left: `calc(${servePowerPct}% - 2px)` }}
+            />
+          </div>
+          <span className="font-mono text-[10px] font-bold text-white tabular-nums shrink-0 w-7 text-right">
+            {servePowerPct}%
+          </span>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-3.5 md:p-5 safe-area-inset">
+    <div
+      className={`fixed inset-0 z-30 pointer-events-none flex flex-col justify-between safe-area-inset ${
+        isCompactMobile ? 'p-1.5' : 'p-2.5 sm:p-3.5 md:p-5'
+      }`}
+    >
       {/* Meta UI: Sprint motion blur + líneas de velocidad */}
       <div
         className="fixed inset-0 pointer-events-none sprint-motion-blur transition-opacity duration-150"
@@ -307,9 +443,210 @@ export function GameHUD({
       )}
 
       {/* FILA SUPERIOR */}
+      {touchControlsActive ? (
+        <div className="relative flex flex-col items-center gap-1 w-full">
+          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+            {/* Izquierda: Scorebug táctil ultra-compacto (tocar abre tabla del partido) + brújula de recentrado */}
+            <div className="flex items-center gap-1.5 min-w-0 pointer-events-auto">
+              <button
+                type="button"
+                onClick={onOpenLeaderboard}
+                className="h-8 px-2.5 rounded-full hud-glass-subtle flex items-center gap-1.5 active:scale-95 transition shrink-0"
+                title="Ver tabla del partido"
+                aria-label="Marcador y tabla del partido"
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 transition-opacity ${
+                    state.servingTeam === 'A'
+                      ? 'bg-limefront shadow-[0_0_6px_#d9ff3f] opacity-100'
+                      : 'bg-limefront/30 opacity-60'
+                  }`}
+                />
+                <span className="font-display text-base font-extrabold leading-none tabular-nums flex items-center gap-1">
+                  <span className={localTeam === 'A' ? 'text-limefront' : 'text-white'}>
+                    {state.scores.A}
+                  </span>
+                  <span className="text-slate-400 text-xs">–</span>
+                  <span className={localTeam === 'B' ? 'text-limefront' : 'text-white'}>
+                    {state.scores.B}
+                  </span>
+                </span>
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 transition-opacity ${
+                    state.servingTeam === 'B'
+                      ? 'bg-orange-400 shadow-[0_0_6px_#fb923c] opacity-100'
+                      : 'bg-orange-400/30 opacity-60'
+                  }`}
+                />
+                {isBestOf3 ? (
+                  <span className="hidden xs:inline-flex items-center gap-0.5 ml-0.5 text-[9px] text-slate-300 font-bold">
+                    {state.setsWon.A}-{state.setsWon.B}
+                  </span>
+                ) : (
+                  <span className="hidden sm:inline text-[9px] font-bold text-slate-300 uppercase ml-0.5">
+                    a {state.setTarget}
+                  </span>
+                )}
+                {(state.suddenDeath || (state.config.timeLimitSec ?? 0) > 0) && (() => {
+                  const limit = state.config.timeLimitSec ?? 0;
+                  const rem = Math.max(0, Math.ceil(limit - (state.elapsedMatchSec ?? 0)));
+                  const mm = Math.floor(rem / 60);
+                  const ss = String(rem % 60).padStart(2, '0');
+                  return (
+                    <span
+                      className={`ml-0.5 px-1 rounded text-[9px] font-mono font-bold ${
+                        state.suddenDeath
+                          ? 'bg-rose-500/30 text-rose-200 animate-pulse'
+                          : rem <= 30
+                            ? 'bg-amber-500/25 text-amber-200'
+                            : 'text-slate-200'
+                      }`}
+                    >
+                      {state.suddenDeath ? 'MS' : `${mm}:${ss}`}
+                    </span>
+                  );
+                })()}
+                {isOnline && (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] text-emerald-300 font-mono ml-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    {pingMs ?? '--'}
+                  </span>
+                )}
+              </button>
+
+              {cameraOffCenter && onRecenterCamera && (
+                <button
+                  type="button"
+                  onClick={onRecenterCamera}
+                  className="h-7 px-2 rounded-full hud-glass-subtle border-cyan-400/45 text-[10px] font-bold text-cyan-200 inline-flex items-center gap-1 active:scale-95 transition shrink-0"
+                  title="Centrar cámara al frontis"
+                  aria-label="Centrar cámara"
+                >
+                  <Compass className="w-3 h-3" />
+                  <span>{shortHeadingFromYaw(fpLook.yaw)}</span>
+                  <RotateCcw className="w-2.5 h-2.5 opacity-80" />
+                </button>
+              )}
+            </div>
+
+            {/* Derecha: Cámara + Pantalla completa (si aplica) + Pausa — SIEMPRE accesibles en vertical y horizontal */}
+            <div className="flex items-center gap-1 shrink-0 pointer-events-auto">
+              <button
+                type="button"
+                onClick={onToggleCamera}
+                className={`h-8 px-2.5 rounded-full hud-glass-subtle flex items-center gap-1 text-[11px] font-extrabold active:scale-95 transition ${
+                  cameraMode === 'first-person'
+                    ? 'text-cyan-200 border-cyan-400/50'
+                    : 'text-white'
+                }`}
+                title={cameraMode === 'first-person' ? 'Tercera persona' : 'Primera persona'}
+                aria-label="Alternar vista de cámara"
+              >
+                {cameraMode === 'first-person' ? (
+                  <Eye className="w-3.5 h-3.5" />
+                ) : (
+                  <Video className="w-3.5 h-3.5" />
+                )}
+                <span>{cameraMode === 'first-person' ? '1P' : '3P'}</span>
+              </button>
+
+              {canFullscreen && (
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className="w-8 h-8 rounded-full hud-glass-subtle flex items-center justify-center text-slate-200 active:scale-95 transition"
+                  title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                  aria-label="Alternar pantalla completa"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenPause}
+                className="w-8 h-8 rounded-full hud-glass-subtle flex items-center justify-center text-white active:scale-95 transition"
+                title="Pausa"
+                aria-label="Pausa"
+              >
+                <Pause className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* En móvil VERTICAL, la barra de saque/potencia va arriba (en la zona de cielo) para nunca tapar el frontis */}
+          {isPhonePortrait && renderMobileChargeStrip()}
+
+          {/* Telemetría mínima de rally en móvil */}
+          {showSpeedChip && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full hud-glass-subtle text-[10px] font-bold text-white tabular-nums animate-pop-in">
+              <span className="inline-flex items-center gap-1">
+                <Gauge className="w-2.5 h-2.5 text-cyan-300" />
+                {state.lastShotSpeedKmh}
+                <span className="text-[8.5px] font-medium text-slate-300">km/h</span>
+              </span>
+              {state.rallyCount >= 2 && (
+                <>
+                  <span className="text-slate-500">|</span>
+                  <span className="inline-flex items-center gap-0.5 text-limefront">
+                    <Flame className="w-2.5 h-2.5" />×{state.rallyCount}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Aviso breve de Remate o Salvada */}
+          {smashCallout && state.phase === 'rally' && (
+            <div
+              key={smashCallout.shotId}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full hud-glass-subtle border text-[10px] font-extrabold uppercase tracking-wider animate-pop-in ${
+                smashCallout.kind === 'salvada'
+                  ? 'border-cyan-300/70 text-cyan-200'
+                  : smashCallout.isAlly
+                    ? 'border-amber-300/70 text-amber-200'
+                    : 'border-rose-400/75 text-rose-200'
+              }`}
+            >
+              {smashCallout.kind === 'salvada' ? (
+                <Shield className="w-3 h-3 shrink-0 text-cyan-300" />
+              ) : (
+                <Flame
+                  className={`w-3 h-3 shrink-0 ${
+                    smashCallout.isAlly ? 'text-amber-300' : 'text-rose-400'
+                  }`}
+                />
+              )}
+              <span>{smashCallout.kind === 'salvada' ? '¡SALVADA!' : '¡REMATE!'}</span>
+              <span className="font-mono text-white tabular-nums">{smashCallout.speedKmh} km/h</span>
+            </div>
+          )}
+
+          {/* Toast fugaz de música flotante (absoluto, nunca empuja ni tapa el encabezado) */}
+          {showTrackToast && (
+            <button
+              type="button"
+              onClick={onOpenSoundtrack}
+              className="pointer-events-auto absolute top-9 left-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-full hud-glass-subtle text-[10px] font-semibold text-slate-200 animate-toast-in max-w-[190px]"
+              style={
+                musicIntensity !== 'clutch'
+                  ? { borderColor: `${currentTrackAccent}55` }
+                  : undefined
+              }
+            >
+              <Music className="w-3 h-3 shrink-0" style={{ color: currentTrackAccent }} />
+              <span className="truncate">{trackToast?.title ?? currentTrackName}</span>
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-2">
         {/* Izquierda: SOLO contextual (Brújula 1P/360° o toast fugaz de música) */}
-        <div className="flex flex-col items-start gap-1.5">
+        <div className="flex flex-col items-start gap-1.5 min-w-0">
           {showCompass && (
             <div className="flex items-center gap-1.5 pointer-events-auto">
               <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full hud-glass text-[11px] font-bold text-cyan-200 border border-cyan-400/35">
@@ -644,6 +981,7 @@ export function GameHUD({
           </button>
         </div>
       </div>
+      )}
 
       {/* BANNER CENTRAL BREVE DE PUNTO / PASA */}
       {state.phase === 'point_over' && reasonMeta && (
@@ -680,13 +1018,12 @@ export function GameHUD({
       {/* FILA INFERIOR: Señales contextuales mínimas (cero muros de texto) */}
       <div
         className={`relative flex flex-col items-center gap-1.5 sm:gap-2 transition-all ${
-          touchControlsActive
-            ? touchFormFactor === 'phone-portrait'
-              ? 'pb-64'
-              : 'pb-3 sm:pb-5'
-            : ''
+          touchControlsActive ? 'pb-1' : ''
         }`}
       >
+        {/* En móvil HORIZONTAL y TABLET, la barra de saque/potencia va pegada al borde inferior central (hueco entre joystick y botones) */}
+        {touchControlsActive && !isPhonePortrait && renderMobileChargeStrip()}
+
         {/* Aviso 1P pelota atrás: solo icono + tecla */}
         {ballBehindInFP && !fpLook.lookingBack && (
           <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
@@ -699,8 +1036,8 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Medidor de potencia en RALLY: visible ÚNICAMENTE al mantener pulsado */}
-        {assistsEnabled && isChargingRally && (
+        {/* Medidor de potencia en RALLY (solo PC / escritorio; en móvil usa renderMobileChargeStrip) */}
+        {!touchControlsActive && assistsEnabled && isChargingRally && (
           <div className="w-52 sm:w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
             <div className="flex items-center justify-between mb-1.5">
               <span
@@ -768,8 +1105,8 @@ export function GameHUD({
           </div>
         )}
 
-        {/* Medidor de SAQUE (compacto, iconos de zonas en lugar de textos largos) */}
-        {assistsEnabled && isMyServe && (
+        {/* Medidor de SAQUE (solo PC / escritorio; en móvil usa renderMobileChargeStrip) */}
+        {!touchControlsActive && assistsEnabled && isMyServe && (
           <div
             className={`${
               touchControlsActive ? 'w-48 max-w-[46vw] px-2.5 py-1.5' : 'w-64 max-w-[90vw] px-3.5 py-2.5'
@@ -865,13 +1202,21 @@ export function GameHUD({
               <ActionGlyph action="backhand" scheme={controlScheme} bindings={controlBindings} size="xs" />
             </div>
 
-            {/* Indicador de Efecto + activo */}
+            {/* Indicador de Efecto + activo (dirección según el lado del golpe) */}
             {effectActive && isMyTurn && (
               <div
                 className="w-8 h-8 rounded-full bg-cyan-400/25 border border-cyan-300/80 text-cyan-200 flex items-center justify-center shadow-[0_0_16px_rgba(34,211,238,0.55)] animate-pop-in"
-                title="Efecto +"
+                title={
+                  requiredSide === 'backhand'
+                    ? 'Efecto + Revés (izquierda)'
+                    : 'Efecto + Derecha (derecha)'
+                }
               >
-                <ArrowDownLeft className="w-4 h-4 stroke-[2.6]" />
+                {requiredSide === 'backhand' ? (
+                  <ArrowDownLeft className="w-4 h-4 stroke-[2.6]" />
+                ) : (
+                  <ArrowDownRight className="w-4 h-4 stroke-[2.6]" />
+                )}
               </div>
             )}
 

@@ -595,7 +595,7 @@ export class FrontenisMatchEngine {
     spinY?: number;
     hitFrontis?: boolean;
     label?: string;
-    dir?: 'left' | 'center' | 'right' | 'down-left';
+    dir?: 'left' | 'center' | 'right' | 'down-left' | 'down-right';
   }): void {
     const state = this.state;
     const receiver = state.players.find((p) => !p.isBot) ?? state.players[0];
@@ -1823,6 +1823,44 @@ export class FrontenisMatchEngine {
       hitterId: player.id,
       ballType: resolveBallType(state.config.ballType),
     });
+  }
+
+  public restoreSnapshot(snapshot: MatchState): void {
+    const clonedPlayers = snapshot.players.map((p) => ({ ...p }));
+    this.state = {
+      ...snapshot,
+      config: { ...snapshot.config },
+      scores: { ...snapshot.scores },
+      setsWon: { ...snapshot.setsWon },
+      players: clonedPlayers,
+      ball: { ...snapshot.ball },
+      predictedBounce: snapshot.predictedBounce ? { ...snapshot.predictedBounce } : null,
+    };
+
+    this.inputs.clear();
+    this.shotBuffers.clear();
+    this.jumpRequests.clear();
+    this.diveRequests.clear();
+    this.staminaRegenDelays.clear();
+    this.playerStats.clear();
+    this.serveElapsed = 0;
+    this.rallyElapsed = 0;
+    this.pointFollowThrough = 0;
+    this.lastBouncePredShotId = -1;
+    this.bouncePredAgeTicks = 0;
+
+    for (const p of clonedPlayers) {
+      this.inputs.set(p.id, emptyInput());
+      const existing = snapshot.playerStats?.[p.id];
+      this.playerStats.set(
+        p.id,
+        existing ? { ...existing } : createEmptyPlayerMatchStats(p.id, p.team),
+      );
+    }
+
+    const totalA = snapshot.scores.A ?? 0;
+    const totalB = snapshot.scores.B ?? 0;
+    this.teamTotalPoints = { A: totalA, B: totalB };
   }
 
   public getSnapshot(): MatchState {

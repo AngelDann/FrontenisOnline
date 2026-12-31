@@ -105,6 +105,8 @@ export class InputController {
 
   // Estado de controles táctiles (móvil / tablet)
   private touchActive = false;
+  private touchModeEnabled = false;
+  private lastTouchTime = 0;
   private touchMoveX = 0;
   private touchMoveZ = 0;
   private touchSprintHeld = false;
@@ -140,6 +142,11 @@ export class InputController {
   private onPointerLockChangeBound = () => {
     this.pointerLocked = document.pointerLockElement === this.element;
   };
+  private onTouchStartWindowBound = () => {
+    this.lastTouchTime = performance.now();
+    this.touchActive = true;
+    this.hasMousePos = false;
+  };
   private onBlurBound = () => {
     this.keys.clear();
     this.mouseButtons.clear();
@@ -164,6 +171,14 @@ export class InputController {
 
   public setScheme(scheme: ControlScheme): void {
     this.scheme = scheme;
+  }
+
+  public setTouchMode(active: boolean): void {
+    this.touchModeEnabled = active;
+    if (active) {
+      this.touchActive = true;
+      this.hasMousePos = false;
+    }
   }
 
   public setBindings(bindings: ControlBindings): void {
@@ -345,6 +360,7 @@ export class InputController {
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('mouseup', this.onMouseUpBound);
     window.addEventListener('blur', this.onBlurBound);
+    window.addEventListener('touchstart', this.onTouchStartWindowBound, { passive: true });
     document.addEventListener('pointerlockchange', this.onPointerLockChangeBound);
     el.addEventListener('mousemove', this.onMouseMoveBound);
     el.addEventListener('mousedown', this.onMouseDownBound);
@@ -357,6 +373,7 @@ export class InputController {
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('mouseup', this.onMouseUpBound);
     window.removeEventListener('blur', this.onBlurBound);
+    window.removeEventListener('touchstart', this.onTouchStartWindowBound);
     document.removeEventListener('pointerlockchange', this.onPointerLockChangeBound);
     if (this.element) {
       this.element.removeEventListener('mousemove', this.onMouseMoveBound);
@@ -651,6 +668,8 @@ export class InputController {
 
   private handleMouseMove(e: MouseEvent): void {
     if (!this.enabled || !this.element) return;
+    // Ignorar eventos mouse sintéticos que emiten navegadores móviles tras un toque táctil
+    if (this.touchModeEnabled || performance.now() - this.lastTouchTime < 1200) return;
 
     if (this.pointerLocked || this.middleDragging) {
       const rotSpeed = 0.0028 * this.sensitivity;
@@ -690,6 +709,7 @@ export class InputController {
 
   private handleMouseDown(e: MouseEvent): void {
     if (!this.enabled) return;
+    if (this.touchModeEnabled || performance.now() - this.lastTouchTime < 1200) return;
     this.mouseButtons.add(e.button);
 
     // Botón central: en 1P alterna cámara libre 360°; en 3P permite arrastrar la cámara libremente (si no está reasignado)
@@ -826,7 +846,13 @@ export class InputController {
         this.camPitch = clamp(this.camPitch + pad.rawRightY * 2.0 * dt, -1.15, 1.15);
       }
 
-      if (!this.pointerLocked && this.scheme === 'mouse-keyboard' && this.hasMousePos) {
+      if (
+        !this.pointerLocked &&
+        !this.touchActive &&
+        !this.touchModeEnabled &&
+        this.scheme === 'mouse-keyboard' &&
+        this.hasMousePos
+      ) {
         // Giro suave más amplio (±55°) para poder mirar y apuntar directo a la pared izquierda sin pulsar teclas extra
         const glanceLimitYaw = 0.95;
         const targetYaw = -this.mouseNdcX * glanceLimitYaw;

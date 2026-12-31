@@ -12,6 +12,10 @@ interface Props {
   room: RoomState | null;
   /** Solo mostrar avisos de la partida cuando se está en la pantalla de juego online. */
   inOnlineMatch: boolean;
+  /** false cuando se perdió conexión con el servidor y Socket.IO está reconectando. */
+  serverOnline?: boolean;
+  /** true cuando se está intentando restaurar una sala tras recargar o caer la red. */
+  reconnectingRoom?: boolean;
   rejoinOffer: RejoinOffer | null;
   onRejoin: (code: string) => void;
   onDismissRejoin: () => void;
@@ -28,6 +32,8 @@ function secondsLeft(until: number | null | undefined, now: number): number {
 export function ConnectionBanners({
   room,
   inOnlineMatch,
+  serverOnline = true,
+  reconnectingRoom = false,
   rejoinOffer,
   onRejoin,
   onDismissRejoin,
@@ -51,6 +57,20 @@ export function ConnectionBanners({
   }, [needsTick]);
 
   const banners: Array<{ key: string; tone: 'warn' | 'info'; text: string }> = [];
+
+  if (!serverOnline && (room || inOnlineMatch || reconnectingRoom)) {
+    banners.push({
+      key: 'self-reconnecting',
+      tone: 'warn',
+      text: 'Conexión perdida. Reconectando automáticamente sin perder tu sesión…',
+    });
+  } else if (reconnectingRoom && !room) {
+    banners.push({
+      key: 'restoring-room',
+      tone: 'info',
+      text: 'Restaurando tu sala anterior…',
+    });
+  }
 
   if (room && inOnlineMatch) {
     if (room.paused) {

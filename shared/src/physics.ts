@@ -698,7 +698,7 @@ export interface ComputedShot {
   spinX: number;
   spinY: number;
   label: string;
-  dir: 'left' | 'center' | 'right' | 'down-left';
+  dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right';
   targetX: number;
   targetY: number;
   quality: ShotQuality;
@@ -833,9 +833,7 @@ export function computeShotVelocity(params: {
       (effectActive
         ? swingSide === 'backhand'
           ? -2.8
-          : clampedAimX <= 0
-            ? -2.2
-            : 2.2
+          : 2.8
         : swingSide === 'backhand' && !isNeutralCalibrated
           ? -0.9
           : 0) * bp.spinGenerationMult;
@@ -881,7 +879,9 @@ export function computeShotVelocity(params: {
       spinY,
       label,
       dir: effectActive
-        ? 'down-left'
+        ? swingSide === 'backhand'
+          ? 'down-left'
+          : 'down-right'
         : clampedAimX < -0.25
           ? 'left'
           : clampedAimX > 0.25
@@ -923,7 +923,7 @@ export function computeShotVelocity(params: {
       bp,
     });
 
-    const dir: 'left' | 'center' | 'right' | 'down-left' =
+    const dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right' =
       clampedAimX < -0.25 ? 'left' : clampedAimX > 0.25 ? 'right' : 'center';
 
     return {
@@ -1003,7 +1003,7 @@ export function computeShotVelocity(params: {
       speedScale;
     if (effectActive) {
       spinY = (isCleanJumpSmash ? -6.4 : -5.4) * qc.spinMult;
-      spinX = (clampedAimX < -0.15 ? -3.6 : clampedAimX > 0.15 ? 2.8 : -2.6) * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -3.6 : 3.6) * qc.spinMult;
     } else if (isCleanJumpSmash) {
       spinY = 2.4 * qc.spinMult;
     } else {
@@ -1021,13 +1021,17 @@ export function computeShotVelocity(params: {
       speedScale;
     if (effectActive) {
       spinY = -6.0 * qc.spinMult;
-      spinX = (clampedAimX < 0 ? -3.2 : 2.2) * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -3.2 : 3.2) * qc.spinMult;
     } else {
       spinY = -0.5 * qc.spinMult;
     }
   }
 
-  if (swingSide === 'backhand') {
+  if (effectActive) {
+    // Efecto lateral simétrico según el lado del golpe:
+    // Revés (izquierda) curva a la izquierda (-); Derecha curva a la derecha (+)
+    spinX = swingSide === 'backhand' ? spinX * 1.25 - 0.7 * qc.spinMult : spinX * 1.25 + 0.7 * qc.spinMult;
+  } else if (swingSide === 'backhand') {
     spinX = spinX * 1.25 - 0.7 * qc.spinMult;
   }
 
@@ -1084,7 +1088,7 @@ export function computeShotVelocity(params: {
       spinX,
       spinY,
       label,
-      dir: effectActive ? 'down-left' : 'left',
+      dir: effectActive ? (swingSide === 'backhand' ? 'down-left' : 'down-right') : 'left',
       targetX: bp.radius,
       targetY: bankTargetY,
       quality: resolvedQuality,
@@ -1104,9 +1108,9 @@ export function computeShotVelocity(params: {
     bp,
   });
 
-  let dir: 'left' | 'center' | 'right' | 'down-left' = 'center';
+  let dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right' = 'center';
   if (effectActive) {
-    dir = 'down-left';
+    dir = swingSide === 'backhand' ? 'down-left' : 'down-right';
   } else if (clampedAimX < -0.25) {
     dir = 'left';
   } else if (clampedAimX > 0.25) {

@@ -1,4 +1,4 @@
-import type { AuthUser, PlayerProfile } from '@frontenis/shared';
+import type { AuthUser, PersistedUserState, PlayerProfile } from '@frontenis/shared';
 import {
   AlertCircle,
   CheckCircle2,
@@ -25,7 +25,7 @@ interface AuthModalProps {
   initialMode?: AuthModalMode;
   currentProfile: PlayerProfile;
   serverOnline: boolean;
-  onSuccess: (token: string, user: AuthUser) => void;
+  onSuccess: (token: string, user: AuthUser, userState?: PersistedUserState | null) => void;
   onContinueAsGuest: () => void;
   onClose: () => void;
 }
@@ -155,7 +155,7 @@ export function AuthModal({
         setError(res.error);
         return;
       }
-      onSuccess(res.token, res.user);
+      onSuccess(res.token, res.user, res.userState);
     } finally {
       setSubmitting(false);
     }

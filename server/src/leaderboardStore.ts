@@ -17,13 +17,46 @@ import {
   type PlayerRankingUpdate,
   type RacketId,
 } from '@frontenis/shared';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { SqliteDatabase } from './database.js';
 
 interface LeaderboardFilePayload {
   version: 1;
-  entries: LeaderboardEntry[];
+  entries: Partial<LeaderboardEntry>[];
+}
+
+interface LeaderboardRow {
+  player_id: string;
+  nickname: string;
+  avatar_id: number;
+  character_id: string;
+  racket_id: string;
+  is_registered: number;
+  points: number;
+  rank_id: string;
+  matches_played: number;
+  wins: number;
+  losses: number;
+  win_streak: number;
+  best_win_streak: number;
+  online_matches: number;
+  online_wins: number;
+  solo_matches: number;
+  solo_wins: number;
+  sets_won: number;
+  points_scored: number;
+  winners: number;
+  unforced_errors: number;
+  shots_total: number;
+  shots_good: number;
+  shots_perfect: number;
+  shots_smash: number;
+  jump_smashes: number;
+  dive_saves: number;
+  max_speed_kmh: number;
+  longest_rally: number;
+  updated_at: number;
 }
 
 export interface RecordPlayerMatchInput {
@@ -68,88 +101,243 @@ function sanitizeStats(raw: PlayerMatchStats): PlayerMatchStats {
   };
 }
 
-export class LeaderboardStore {
-  private readonly filePath: string;
-  private readonly entries = new Map<string, LeaderboardEntry>();
-  private writeQueue: Promise<void> = Promise.resolve();
+function rowToEntry(row: LeaderboardRow): LeaderboardEntry {
+  const points = Math.max(0, Math.floor(row.points || 0));
+  return {
+    playerId: row.player_id,
+    nickname: row.nickname,
+    avatarId: clampInt(row.avatar_id, 0, 5),
+    characterId: resolveCharacterId(row.character_id),
+    racketId: resolveRacketId(row.racket_id),
+    isRegistered: row.is_registered === 1,
+    points,
+    rankId: getRankForPoints(points).id,
+    matchesPlayed: row.matches_played,
+    wins: row.wins,
+    losses: row.losses,
+    winStreak: row.win_streak,
+    bestWinStreak: row.best_win_streak,
+    onlineMatches: row.online_matches,
+    onlineWins: row.online_wins,
+    soloMatches: row.solo_matches,
+    soloWins: row.solo_wins,
+    setsWon: row.sets_won,
+    pointsScored: row.points_scored,
+    winners: row.winners,
+    unforcedErrors: row.unforced_errors,
+    shotsTotal: row.shots_total,
+    shotsGood: row.shots_good,
+    shotsPerfect: row.shots_perfect,
+    shotsSmash: row.shots_smash,
+    jumpSmashes: row.jump_smashes,
+    diveSaves: row.dive_saves,
+    maxSpeedKmh: row.max_speed_kmh,
+    longestRally: row.longest_rally,
+    updatedAt: row.updated_at,
+  };
+}
 
-  constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true });
-    this.filePath = path.join(dataDir, 'leaderboard.json');
-    this.loadFromDisk();
+function entryToParams(e: LeaderboardEntry) {
+  return {
+    playerId: e.playerId,
+    nickname: e.nickname,
+    avatarId: e.avatarId,
+    characterId: e.characterId,
+    racketId: e.racketId,
+    isRegistered: e.isRegistered ? 1 : 0,
+    points: e.points,
+    rankId: e.rankId,
+    matchesPlayed: e.matchesPlayed,
+    wins: e.wins,
+    losses: e.losses,
+    winStreak: e.winStreak,
+    bestWinStreak: e.bestWinStreak,
+    onlineMatches: e.onlineMatches,
+    onlineWins: e.onlineWins,
+    soloMatches: e.soloMatches,
+    soloWins: e.soloWins,
+    setsWon: e.setsWon,
+    pointsScored: e.pointsScored,
+    winners: e.winners,
+    unforcedErrors: e.unforcedErrors,
+    shotsTotal: e.shotsTotal,
+    shotsGood: e.shotsGood,
+    shotsPerfect: e.shotsPerfect,
+    shotsSmash: e.shotsSmash,
+    jumpSmashes: e.jumpSmashes,
+    diveSaves: e.diveSaves,
+    maxSpeedKmh: e.maxSpeedKmh,
+    longestRally: e.longestRally,
+    updatedAt: e.updatedAt,
+  };
+}
+
+export class LeaderboardStore {
+  private readonly db: SqliteDatabase;
+  private readonly legacyDataDir?: string;
+
+  private readonly stmtGetMeta;
+  private readonly stmtSetMeta;
+  private readonly stmtGetById;
+  private readonly stmtGetAll;
+  private readonly stmtGetOnline;
+  private readonly stmtUpsert;
+  private readonly stmtInsertIgnore;
+  private readonly stmtSyncMeta;
+
+  constructor(db: SqliteDatabase, legacyDataDir?: string) {
+    this.db = db;
+    this.legacyDataDir = legacyDataDir;
+
+    this.stmtGetMeta = db.prepare<[string], { value: string }>('SELECT value FROM meta WHERE key = ?');
+    this.stmtSetMeta = db.prepare<[string, string]>(
+      'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    );
+    this.stmtGetById = db.prepare<[string], LeaderboardRow>(
+      'SELECT * FROM leaderboard WHERE player_id = ?',
+    );
+    this.stmtGetAll = db.prepare<[], LeaderboardRow>('SELECT * FROM leaderboard');
+    this.stmtGetOnline = db.prepare<[], LeaderboardRow>(
+      'SELECT * FROM leaderboard WHERE online_matches > 0',
+    );
+
+    this.stmtUpsert = db.prepare(
+      `INSERT INTO leaderboard (
+        player_id, nickname, avatar_id, character_id, racket_id, is_registered,
+        points, rank_id, matches_played, wins, losses, win_streak, best_win_streak,
+        online_matches, online_wins, solo_matches, solo_wins, sets_won, points_scored,
+        winners, unforced_errors, shots_total, shots_good, shots_perfect, shots_smash,
+        jump_smashes, dive_saves, max_speed_kmh, longest_rally, updated_at
+      ) VALUES (
+        @playerId, @nickname, @avatarId, @characterId, @racketId, @isRegistered,
+        @points, @rankId, @matchesPlayed, @wins, @losses, @winStreak, @bestWinStreak,
+        @onlineMatches, @onlineWins, @soloMatches, @soloWins, @setsWon, @pointsScored,
+        @winners, @unforcedErrors, @shotsTotal, @shotsGood, @shotsPerfect, @shotsSmash,
+        @jumpSmashes, @diveSaves, @maxSpeedKmh, @longestRally, @updatedAt
+      ) ON CONFLICT(player_id) DO UPDATE SET
+        nickname = excluded.nickname,
+        avatar_id = excluded.avatar_id,
+        character_id = excluded.character_id,
+        racket_id = excluded.racket_id,
+        is_registered = excluded.is_registered,
+        points = excluded.points,
+        rank_id = excluded.rank_id,
+        matches_played = excluded.matches_played,
+        wins = excluded.wins,
+        losses = excluded.losses,
+        win_streak = excluded.win_streak,
+        best_win_streak = excluded.best_win_streak,
+        online_matches = excluded.online_matches,
+        online_wins = excluded.online_wins,
+        solo_matches = excluded.solo_matches,
+        solo_wins = excluded.solo_wins,
+        sets_won = excluded.sets_won,
+        points_scored = excluded.points_scored,
+        winners = excluded.winners,
+        unforced_errors = excluded.unforced_errors,
+        shots_total = excluded.shots_total,
+        shots_good = excluded.shots_good,
+        shots_perfect = excluded.shots_perfect,
+        shots_smash = excluded.shots_smash,
+        jump_smashes = excluded.jump_smashes,
+        dive_saves = excluded.dive_saves,
+        max_speed_kmh = excluded.max_speed_kmh,
+        longest_rally = excluded.longest_rally,
+        updated_at = excluded.updated_at`,
+    );
+
+    this.stmtInsertIgnore = db.prepare(
+      `INSERT OR IGNORE INTO leaderboard (
+        player_id, nickname, avatar_id, character_id, racket_id, is_registered,
+        points, rank_id, matches_played, wins, losses, win_streak, best_win_streak,
+        online_matches, online_wins, solo_matches, solo_wins, sets_won, points_scored,
+        winners, unforced_errors, shots_total, shots_good, shots_perfect, shots_smash,
+        jump_smashes, dive_saves, max_speed_kmh, longest_rally, updated_at
+      ) VALUES (
+        @playerId, @nickname, @avatarId, @characterId, @racketId, @isRegistered,
+        @points, @rankId, @matchesPlayed, @wins, @losses, @winStreak, @bestWinStreak,
+        @onlineMatches, @onlineWins, @soloMatches, @soloWins, @setsWon, @pointsScored,
+        @winners, @unforcedErrors, @shotsTotal, @shotsGood, @shotsPerfect, @shotsSmash,
+        @jumpSmashes, @diveSaves, @maxSpeedKmh, @longestRally, @updatedAt
+      )`,
+    );
+
+    this.stmtSyncMeta = db.prepare(
+      `UPDATE leaderboard
+       SET nickname = @nickname,
+           avatar_id = @avatarId,
+           character_id = @characterId,
+           racket_id = @racketId,
+           is_registered = @isRegistered
+       WHERE player_id = @playerId`,
+    );
+
+    this.migrateLegacyLeaderboardJson();
   }
 
-  private loadFromDisk(): void {
-    if (!existsSync(this.filePath)) return;
+  private migrateLegacyLeaderboardJson(): void {
+    if (!this.legacyDataDir) return;
+    if (this.stmtGetMeta.get('migrated_leaderboard_json')?.value === '1') return;
+
+    const filePath = path.join(this.legacyDataDir, 'leaderboard.json');
+    if (!existsSync(filePath)) return;
+
     try {
-      const raw = readFileSync(this.filePath, 'utf8');
+      const raw = readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<LeaderboardFilePayload>;
       if (!Array.isArray(parsed.entries)) return;
-      for (const e of parsed.entries) {
-        if (!e || typeof e.playerId !== 'string' || !e.playerId) continue;
-        const points = Math.max(0, Math.floor(Number(e.points) || 0));
-        const normalized: LeaderboardEntry = {
-          playerId: e.playerId,
-          nickname: typeof e.nickname === 'string' && e.nickname.trim() ? e.nickname.slice(0, 18) : 'Pelotari',
-          avatarId: clampInt(e.avatarId, 0, 5),
-          characterId: resolveCharacterId(e.characterId),
-          racketId: resolveRacketId(e.racketId),
-          isRegistered: Boolean(e.isRegistered),
-          points,
-          rankId: getRankForPoints(points).id,
-          matchesPlayed: clampInt(e.matchesPlayed, 0, 1_000_000),
-          wins: clampInt(e.wins, 0, 1_000_000),
-          losses: clampInt(e.losses, 0, 1_000_000),
-          winStreak: clampInt(e.winStreak, 0, 100_000),
-          bestWinStreak: clampInt(e.bestWinStreak, 0, 100_000),
-          onlineMatches: clampInt(e.onlineMatches, 0, 1_000_000),
-          onlineWins: clampInt(e.onlineWins, 0, 1_000_000),
-          soloMatches: clampInt(e.soloMatches, 0, 1_000_000),
-          soloWins: clampInt(e.soloWins, 0, 1_000_000),
-          setsWon: clampInt(e.setsWon, 0, 1_000_000),
-          pointsScored: clampInt(e.pointsScored, 0, 10_000_000),
-          winners: clampInt(e.winners, 0, 10_000_000),
-          unforcedErrors: clampInt(e.unforcedErrors, 0, 10_000_000),
-          shotsTotal: clampInt(e.shotsTotal, 0, 100_000_000),
-          shotsGood: clampInt(e.shotsGood, 0, 100_000_000),
-          shotsPerfect: clampInt(e.shotsPerfect, 0, 100_000_000),
-          shotsSmash: clampInt(e.shotsSmash, 0, 100_000_000),
-          jumpSmashes: clampInt(e.jumpSmashes, 0, 10_000_000),
-          diveSaves: clampInt(e.diveSaves, 0, 10_000_000),
-          maxSpeedKmh: clampInt(e.maxSpeedKmh, 0, 260),
-          longestRally: clampInt(e.longestRally, 0, 500),
-          updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : Date.now(),
-        };
-        this.entries.set(normalized.playerId, normalized);
-      }
+
+      const migrate = this.db.transaction((rows: Partial<LeaderboardEntry>[]) => {
+        for (const e of rows) {
+          if (!e || typeof e.playerId !== 'string' || !e.playerId) continue;
+          const points = Math.max(0, Math.floor(Number(e.points) || 0));
+          const normalized: LeaderboardEntry = {
+            playerId: e.playerId,
+            nickname: typeof e.nickname === 'string' && e.nickname.trim() ? e.nickname.slice(0, 18) : 'Pelotari',
+            avatarId: clampInt(e.avatarId, 0, 5),
+            characterId: resolveCharacterId(e.characterId),
+            racketId: resolveRacketId(e.racketId),
+            isRegistered: Boolean(e.isRegistered),
+            points,
+            rankId: getRankForPoints(points).id,
+            matchesPlayed: clampInt(e.matchesPlayed, 0, 1_000_000),
+            wins: clampInt(e.wins, 0, 1_000_000),
+            losses: clampInt(e.losses, 0, 1_000_000),
+            winStreak: clampInt(e.winStreak, 0, 100_000),
+            bestWinStreak: clampInt(e.bestWinStreak, 0, 100_000),
+            onlineMatches: clampInt(e.onlineMatches, 0, 1_000_000),
+            onlineWins: clampInt(e.onlineWins, 0, 1_000_000),
+            soloMatches: clampInt(e.soloMatches, 0, 1_000_000),
+            soloWins: clampInt(e.soloWins, 0, 1_000_000),
+            setsWon: clampInt(e.setsWon, 0, 1_000_000),
+            pointsScored: clampInt(e.pointsScored, 0, 10_000_000),
+            winners: clampInt(e.winners, 0, 10_000_000),
+            unforcedErrors: clampInt(e.unforcedErrors, 0, 10_000_000),
+            shotsTotal: clampInt(e.shotsTotal, 0, 100_000_000),
+            shotsGood: clampInt(e.shotsGood, 0, 100_000_000),
+            shotsPerfect: clampInt(e.shotsPerfect, 0, 100_000_000),
+            shotsSmash: clampInt(e.shotsSmash, 0, 100_000_000),
+            jumpSmashes: clampInt(e.jumpSmashes, 0, 10_000_000),
+            diveSaves: clampInt(e.diveSaves, 0, 10_000_000),
+            maxSpeedKmh: clampInt(e.maxSpeedKmh, 0, 260),
+            longestRally: clampInt(e.longestRally, 0, 500),
+            updatedAt: typeof e.updatedAt === 'number' ? e.updatedAt : Date.now(),
+          };
+          this.stmtInsertIgnore.run(entryToParams(normalized));
+        }
+        this.stmtSetMeta.run('migrated_leaderboard_json', '1');
+      });
+
+      migrate(parsed.entries);
+      console.log(`[LeaderboardStore] Migración de leaderboard.json a SQLite completada (${parsed.entries.length} registros revisados).`);
     } catch (err) {
-      console.error('[LeaderboardStore] Error cargando leaderboard.json:', err);
+      console.error('[LeaderboardStore] Error migrando leaderboard.json a SQLite:', err);
     }
   }
 
-  private persist(): Promise<void> {
-    const payload: LeaderboardFilePayload = {
-      version: 1,
-      entries: Array.from(this.entries.values()),
-    };
-    const json = JSON.stringify(payload, null, 2);
-    const tmpFile = `${this.filePath}.tmp`;
-
-    this.writeQueue = this.writeQueue
-      .then(async () => {
-        await writeFile(tmpFile, json, 'utf8');
-        await rename(tmpFile, this.filePath);
-      })
-      .catch((err) => {
-        console.error('[LeaderboardStore] Error guardando leaderboard.json:', err);
-      });
-
-    return this.writeQueue;
-  }
-
   public getEntry(playerId: string): LeaderboardEntry | null {
-    const e = this.entries.get(playerId);
-    return e ? { ...e } : null;
+    const row = this.stmtGetById.get(playerId);
+    return row ? rowToEntry(row) : null;
   }
 
   public syncProfileMeta(meta: {
@@ -160,76 +348,82 @@ export class LeaderboardStore {
     racketId?: RacketId;
     isRegistered?: boolean;
   }): void {
-    const existing = this.entries.get(meta.playerId);
-    if (!existing) return;
-    existing.nickname = meta.nickname.trim().slice(0, 18) || existing.nickname;
-    existing.avatarId = clampInt(meta.avatarId, 0, 5);
-    if (meta.characterId) existing.characterId = resolveCharacterId(meta.characterId);
-    if (meta.racketId) existing.racketId = resolveRacketId(meta.racketId);
-    if (meta.isRegistered !== undefined) existing.isRegistered = meta.isRegistered;
-    void this.persist();
+    const existingRow = this.stmtGetById.get(meta.playerId);
+    if (!existingRow) return;
+    const existing = rowToEntry(existingRow);
+    this.stmtSyncMeta.run({
+      playerId: meta.playerId,
+      nickname: meta.nickname.trim().slice(0, 18) || existing.nickname,
+      avatarId: clampInt(meta.avatarId, 0, 5),
+      characterId: meta.characterId ? resolveCharacterId(meta.characterId) : existing.characterId,
+      racketId: meta.racketId ? resolveRacketId(meta.racketId) : existing.racketId,
+      isRegistered: (meta.isRegistered !== undefined ? meta.isRegistered : existing.isRegistered) ? 1 : 0,
+    });
   }
 
   public recordPlayerMatch(input: RecordPlayerMatchInput): {
     entry: LeaderboardEntry;
     update: PlayerRankingUpdate;
   } {
-    const cleanStats = sanitizeStats(input.stats);
-    const existing = this.entries.get(input.playerId);
-    const prevPoints = existing ? existing.points : 0;
+    const tx = this.db.transaction((matchInput: RecordPlayerMatchInput) => {
+      const cleanStats = sanitizeStats(matchInput.stats);
+      const existingRow = this.stmtGetById.get(matchInput.playerId);
+      const existing = existingRow ? rowToEntry(existingRow) : null;
+      const prevPoints = existing ? existing.points : 0;
 
-    const breakdown = calculateMatchPoints({
-      won: input.won,
-      isOnline: input.isOnline,
-      format: input.format,
-      botDifficulty: input.botDifficulty,
-      setsWon: clampInt(input.setsWon, 0, 3),
-      currentPoints: prevPoints,
-      stats: cleanStats,
+      const breakdown = calculateMatchPoints({
+        won: matchInput.won,
+        isOnline: matchInput.isOnline,
+        format: matchInput.format,
+        botDifficulty: matchInput.botDifficulty,
+        setsWon: clampInt(matchInput.setsWon, 0, 3),
+        currentPoints: prevPoints,
+        stats: cleanStats,
+      });
+
+      const update = buildRankingUpdate(matchInput.playerId, prevPoints, breakdown);
+
+      const nextWinStreak = matchInput.won ? (existing ? existing.winStreak + 1 : 1) : 0;
+      const nextBestStreak = Math.max(existing?.bestWinStreak ?? 0, nextWinStreak);
+
+      const updated: LeaderboardEntry = {
+        playerId: matchInput.playerId,
+        nickname: matchInput.nickname.trim().slice(0, 18) || existing?.nickname || 'Pelotari',
+        avatarId: clampInt(matchInput.avatarId, 0, 5),
+        characterId: resolveCharacterId(matchInput.characterId ?? existing?.characterId),
+        racketId: resolveRacketId(matchInput.racketId ?? existing?.racketId),
+        isRegistered: matchInput.isRegistered || Boolean(existing?.isRegistered),
+        points: update.newPoints,
+        rankId: update.newRank,
+        matchesPlayed: (existing?.matchesPlayed ?? 0) + 1,
+        wins: (existing?.wins ?? 0) + (matchInput.won ? 1 : 0),
+        losses: (existing?.losses ?? 0) + (matchInput.won ? 0 : 1),
+        winStreak: nextWinStreak,
+        bestWinStreak: nextBestStreak,
+        onlineMatches: (existing?.onlineMatches ?? 0) + (matchInput.isOnline ? 1 : 0),
+        onlineWins: (existing?.onlineWins ?? 0) + (matchInput.isOnline && matchInput.won ? 1 : 0),
+        soloMatches: (existing?.soloMatches ?? 0) + (matchInput.isOnline ? 0 : 1),
+        soloWins: (existing?.soloWins ?? 0) + (!matchInput.isOnline && matchInput.won ? 1 : 0),
+        setsWon: (existing?.setsWon ?? 0) + clampInt(matchInput.setsWon, 0, 3),
+        pointsScored: (existing?.pointsScored ?? 0) + clampInt(matchInput.pointsScored, 0, 80),
+        winners: (existing?.winners ?? 0) + cleanStats.winners,
+        unforcedErrors: (existing?.unforcedErrors ?? 0) + cleanStats.unforcedErrors,
+        shotsTotal: (existing?.shotsTotal ?? 0) + cleanStats.shotsTotal,
+        shotsGood: (existing?.shotsGood ?? 0) + cleanStats.shotsGood,
+        shotsPerfect: (existing?.shotsPerfect ?? 0) + cleanStats.shotsPerfect,
+        shotsSmash: (existing?.shotsSmash ?? 0) + cleanStats.shotsSmash,
+        jumpSmashes: (existing?.jumpSmashes ?? 0) + cleanStats.jumpSmashes,
+        diveSaves: (existing?.diveSaves ?? 0) + cleanStats.diveSaves,
+        maxSpeedKmh: Math.max(existing?.maxSpeedKmh ?? 0, cleanStats.maxSpeedKmh),
+        longestRally: Math.max(existing?.longestRally ?? 0, cleanStats.longestRally),
+        updatedAt: Date.now(),
+      };
+
+      this.stmtUpsert.run(entryToParams(updated));
+      return { entry: updated, update };
     });
 
-    const update = buildRankingUpdate(input.playerId, prevPoints, breakdown);
-
-    const nextWinStreak = input.won ? (existing ? existing.winStreak + 1 : 1) : 0;
-    const nextBestStreak = Math.max(existing?.bestWinStreak ?? 0, nextWinStreak);
-
-    const updated: LeaderboardEntry = {
-      playerId: input.playerId,
-      nickname: input.nickname.trim().slice(0, 18) || existing?.nickname || 'Pelotari',
-      avatarId: clampInt(input.avatarId, 0, 5),
-      characterId: resolveCharacterId(input.characterId ?? existing?.characterId),
-      racketId: resolveRacketId(input.racketId ?? existing?.racketId),
-      isRegistered: input.isRegistered || Boolean(existing?.isRegistered),
-      points: update.newPoints,
-      rankId: update.newRank,
-      matchesPlayed: (existing?.matchesPlayed ?? 0) + 1,
-      wins: (existing?.wins ?? 0) + (input.won ? 1 : 0),
-      losses: (existing?.losses ?? 0) + (input.won ? 0 : 1),
-      winStreak: nextWinStreak,
-      bestWinStreak: nextBestStreak,
-      onlineMatches: (existing?.onlineMatches ?? 0) + (input.isOnline ? 1 : 0),
-      onlineWins: (existing?.onlineWins ?? 0) + (input.isOnline && input.won ? 1 : 0),
-      soloMatches: (existing?.soloMatches ?? 0) + (input.isOnline ? 0 : 1),
-      soloWins: (existing?.soloWins ?? 0) + (!input.isOnline && input.won ? 1 : 0),
-      setsWon: (existing?.setsWon ?? 0) + clampInt(input.setsWon, 0, 3),
-      pointsScored: (existing?.pointsScored ?? 0) + clampInt(input.pointsScored, 0, 80),
-      winners: (existing?.winners ?? 0) + cleanStats.winners,
-      unforcedErrors: (existing?.unforcedErrors ?? 0) + cleanStats.unforcedErrors,
-      shotsTotal: (existing?.shotsTotal ?? 0) + cleanStats.shotsTotal,
-      shotsGood: (existing?.shotsGood ?? 0) + cleanStats.shotsGood,
-      shotsPerfect: (existing?.shotsPerfect ?? 0) + cleanStats.shotsPerfect,
-      shotsSmash: (existing?.shotsSmash ?? 0) + cleanStats.shotsSmash,
-      jumpSmashes: (existing?.jumpSmashes ?? 0) + cleanStats.jumpSmashes,
-      diveSaves: (existing?.diveSaves ?? 0) + cleanStats.diveSaves,
-      maxSpeedKmh: Math.max(existing?.maxSpeedKmh ?? 0, cleanStats.maxSpeedKmh),
-      longestRally: Math.max(existing?.longestRally ?? 0, cleanStats.longestRally),
-      updatedAt: Date.now(),
-    };
-
-    this.entries.set(updated.playerId, updated);
-    void this.persist();
-
-    return { entry: { ...updated }, update };
+    return tx(input);
   }
 
   public getLeaderboard(opts: {
@@ -245,10 +439,8 @@ export class LeaderboardStore {
     const filter: LeaderboardFilter = opts.filter === 'online' ? 'online' : 'all';
     const limit = clampInt(opts.limit ?? 50, 1, 100);
 
-    let list = Array.from(this.entries.values());
-    if (filter === 'online') {
-      list = list.filter((e) => e.onlineMatches > 0);
-    }
+    const rows = filter === 'online' ? this.stmtGetOnline.all() : this.stmtGetAll.all();
+    const list = rows.map(rowToEntry);
 
     const scoreMap = new Map<string, number>();
     for (const e of list) {

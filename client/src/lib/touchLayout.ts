@@ -89,13 +89,17 @@ export function detectTouchFormFactor(width: number, height: number): TouchFormF
 export function getViewportTouchScale(width: number, height: number): number {
   const form = detectTouchFormFactor(width, height);
   if (form === 'tablet') {
-    return Math.min(width, height) >= 800 ? 1.06 : 1.0;
+    return Math.min(width, height) >= 800 ? 1.04 : 0.96;
   }
   if (form === 'phone-portrait') {
-    return width < 380 ? 0.78 : 0.82;
+    return width < 380 ? 0.76 : 0.80;
   }
-  // phone-landscape
-  return Math.min(width, height) < 400 ? 0.84 : 0.94;
+  // phone-landscape (en navegadores móviles las barras del navegador reducen mucho el alto útil)
+  const shortSide = Math.min(width, height);
+  if (shortSide < 310) return 0.70;
+  if (shortSide < 365) return 0.77;
+  if (shortSide < 420) return 0.84;
+  return 0.92;
 }
 
 /** Celular horizontal: arco ergonómico amplio con centro despejado */
@@ -113,15 +117,15 @@ export const PHONE_LANDSCAPE_ITEMS: TouchItemsMap = {
 
 /** Celular vertical: clúster compacto en la zona inferior con separación horizontal limpia */
 export const PHONE_PORTRAIT_ITEMS: TouchItemsMap = {
-  joystick: { x: 18, y: 83, scale: 1.0, opacity: 1.0 },
-  sprint:   { x: 18, y: 69, scale: 1.0, opacity: 1.0 },
-  forehand: { x: 87, y: 84, scale: 1.0, opacity: 1.0 },
-  backhand: { x: 67, y: 87, scale: 1.0, opacity: 1.0 },
-  lob:      { x: 69, y: 75, scale: 1.0, opacity: 1.0 },
-  jump:     { x: 88, y: 72, scale: 1.0, opacity: 1.0 },
-  dive:     { x: 51, y: 81, scale: 1.0, opacity: 1.0 },
-  effect:   { x: 87, y: 61, scale: 1.0, opacity: 1.0 },
-  lookBack: { x: 68, y: 64, scale: 1.0, opacity: 1.0 },
+  joystick: { x: 17, y: 85, scale: 1.0, opacity: 1.0 },
+  sprint:   { x: 17, y: 71, scale: 1.0, opacity: 1.0 },
+  forehand: { x: 87, y: 86, scale: 1.0, opacity: 1.0 },
+  backhand: { x: 68, y: 89, scale: 1.0, opacity: 1.0 },
+  lob:      { x: 70, y: 77, scale: 1.0, opacity: 1.0 },
+  jump:     { x: 88, y: 74, scale: 1.0, opacity: 1.0 },
+  dive:     { x: 52, y: 84, scale: 1.0, opacity: 1.0 },
+  effect:   { x: 88, y: 63, scale: 1.0, opacity: 1.0 },
+  lookBack: { x: 70, y: 66, scale: 1.0, opacity: 1.0 },
 };
 
 /** Tablet (horizontal y vertical): clústeres agrupados en las esquinas inferiores al alcance real del pulgar */
@@ -209,7 +213,7 @@ export function getTouchLayoutPreset(preset: TouchLayoutPresetId): TouchLayoutCo
     tablet: buildPresetItemsForForm('tablet', preset),
   };
   return {
-    globalOpacity: preset === 'compact' ? 0.76 : 0.88,
+    globalOpacity: preset === 'compact' ? 0.66 : 0.76,
     globalScale: preset === 'compact' ? 0.88 : 1.0,
     profiles,
     items: cloneItemsMap(profiles['phone-landscape']),
@@ -223,7 +227,7 @@ export function applyPresetToFormFactor(
 ): TouchLayoutConfig {
   const next = cloneTouchLayout(layout);
   next.profiles[form] = buildPresetItemsForForm(form, preset);
-  next.globalOpacity = preset === 'compact' ? 0.76 : 0.88;
+  next.globalOpacity = preset === 'compact' ? 0.66 : 0.76;
   next.globalScale = preset === 'compact' ? 0.88 : 1.0;
   if (form === 'phone-landscape') {
     next.items = cloneItemsMap(next.profiles['phone-landscape']);

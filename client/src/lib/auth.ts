@@ -5,7 +5,9 @@ import {
   type AuthResponse,
   type AuthUser,
   type CheckUsernameResponse,
+  type PersistedUserState,
   type PlayerProfile,
+  type UserStateResponse,
 } from '@frontenis/shared';
 
 const AUTH_TOKEN_KEY = 'frontenis_auth_token_v1';
@@ -100,6 +102,7 @@ export async function registerAccount(
   try {
     const res = await fetch('/api/auth/register', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, profile: initialProfile }),
     });
@@ -120,6 +123,7 @@ export async function loginAccount(
   try {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     });
@@ -133,10 +137,29 @@ export async function loginAccount(
   }
 }
 
-export async function fetchCurrentUser(token: string): Promise<AuthMeResponse> {
+export async function logoutAccount(token?: string | null): Promise<void> {
   try {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    });
+  } catch {
+    // ignore network errors on logout; still clear local session
+  } finally {
+    clearAuthSession();
+  }
+}
+
+export async function fetchCurrentUser(token?: string | null): Promise<AuthMeResponse> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch('/api/auth/me', {
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
+      headers,
     });
     if (res.status === 401) {
       clearAuthSession();
@@ -144,7 +167,16 @@ export async function fetchCurrentUser(token: string): Promise<AuthMeResponse> {
     }
     const data = (await res.json()) as AuthMeResponse;
     if (data.ok) {
-      saveAuthSession(token, data.user);
+      const nextToken = data.token || token || '';
+      if (nextToken) {
+        saveAuthSession(nextToken, data.user);
+      } else {
+        try {
+          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+        } catch {
+          // ignore
+        }
+      }
     }
     return data;
   } catch {
@@ -153,23 +185,65 @@ export async function fetchCurrentUser(token: string): Promise<AuthMeResponse> {
 }
 
 export async function updateAccountProfile(
-  token: string,
+  token: string | null,
   patch: Partial<Pick<PlayerProfile, 'avatarId' | 'kitColor' | 'characterId' | 'racketId'>>,
 ): Promise<AuthMeResponse> {
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
     const res = await fetch('/api/auth/profile', {
       method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
+      credentials: 'include',
+      headers,
       body: JSON.stringify(patch),
     });
     const data = (await res.json()) as AuthMeResponse;
     if (data.ok) {
-      saveAuthSession(token, data.user);
+      if (token) saveAuthSession(token, data.user);
+      else {
+        try {
+          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
+        } catch {
+          // ignore
+        }
+      }
     }
     return data;
+  } catch {
+    return { ok: false, error: NETWORK_ERROR_MSG };
+  }
+}
+
+export async function fetchUserState(token?: string | null): Promise<UserStateResponse> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/user/state', {
+      credentials: 'include',
+      headers,
+    });
+    if (!res.ok) return { ok: false, error: 'No se pudo cargar el estado.' };
+    return (await res.json()) as UserStateResponse;
+  } catch {
+    return { ok: false, error: NETWORK_ERROR_MSG };
+  }
+}
+
+export async function saveUserState(
+  patch: PersistedUserState,
+  token?: string | null,
+): Promise<UserStateResponse> {
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch('/api/user/state', {
+      method: 'PUT',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return { ok: false, error: 'No se pudo guardar el estado.' };
+    return (await res.json()) as UserStateResponse;
   } catch {
     return { ok: false, error: NETWORK_ERROR_MSG };
   }

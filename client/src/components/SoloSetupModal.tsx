@@ -23,6 +23,7 @@ import type { LoadoutTab } from './LoadoutScreen';
 
 interface SoloSetupModalProps {
   profile: PlayerProfile;
+  initialConfig?: MatchConfig;
   lightingPreset: LightingPreset;
   onChangeLighting: (preset: LightingPreset) => void;
   courtTheme: CourtTheme;
@@ -39,6 +40,7 @@ interface SoloSetupModalProps {
 
 export function SoloSetupModal({
   profile,
+  initialConfig,
   lightingPreset,
   onChangeLighting,
   courtTheme,
@@ -55,12 +57,14 @@ export function SoloSetupModal({
   const activeChar = getCharacterDef(profile.characterId);
   const activeRacket = getRacketDef(profile.racketId);
   const isCompetitive = playTier === 'competitive';
-  const [mode, setMode] = useState<GameMode>('1v1');
-  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medio');
-  const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
-  const [ballType, setBallType] = useState<BallType>('olimpica');
-  const [format, setFormat] = useState<MatchFormat>('quick7');
-  const [timeLimitSec, setTimeLimitSec] = useState<number>(0);
+  const [mode, setMode] = useState<GameMode>(initialConfig?.mode ?? '1v1');
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>(
+    initialConfig?.botDifficulty ?? 'medio',
+  );
+  const [ruleSet, setRuleSet] = useState<RuleSet>(initialConfig?.ruleSet ?? 'olimpico');
+  const [ballType, setBallType] = useState<BallType>(initialConfig?.ballType ?? 'olimpica');
+  const [format, setFormat] = useState<MatchFormat>(initialConfig?.format ?? 'quick7');
+  const [timeLimitSec, setTimeLimitSec] = useState<number>(initialConfig?.timeLimitSec ?? 0);
 
   const pick = <T,>(setter: (v: T) => void, val: T) => () => {
     soundEngine.playUiClick();

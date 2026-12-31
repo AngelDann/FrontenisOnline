@@ -1835,3 +1835,77 @@ test('getPerformanceScore ordena de mejor desempeño a peor desempeño', () => {
   assert.ok(best > mid && mid > worst, `Esperado best(${best}) > mid(${mid}) > worst(${worst})`);
   assert.ok(best <= 100 && worst >= 0, 'El índice de desempeño debe permanecer entre 0 y 100');
 });
+
+test('Efecto lateral (spinX y dir) sigue el lado del golpe: derecha (+) y revés (-)', () => {
+  for (const aimX of [-0.6, 0, 0.6]) {
+    for (const shotType of ['rasante', 'alta'] as const) {
+      const fh = computeShotVelocity({
+        x: 5.0,
+        y: 1.3,
+        z: 15.0,
+        shotType,
+        aimX,
+        aimY: 0,
+        effectActive: true,
+        isServe: false,
+        ruleSet: 'olimpico',
+        swingSide: 'forehand',
+        quality: 'bueno',
+        shotPower: 0.7,
+      });
+      const bh = computeShotVelocity({
+        x: 5.0,
+        y: 1.3,
+        z: 15.0,
+        shotType,
+        aimX,
+        aimY: 0,
+        effectActive: true,
+        isServe: false,
+        ruleSet: 'olimpico',
+        swingSide: 'backhand',
+        quality: 'bueno',
+        shotPower: 0.7,
+      });
+      assert.ok(fh.spinX > 0, `Derecha (${shotType}, aimX=${aimX}) debe dar spinX positivo, dio ${fh.spinX}`);
+      assert.ok(bh.spinX < 0, `Revés (${shotType}, aimX=${aimX}) debe dar spinX negativo, dio ${bh.spinX}`);
+      assert.equal(fh.dir, 'down-right');
+      assert.equal(bh.dir, 'down-left');
+      assert.ok(
+        Math.abs(Math.abs(fh.spinX) - Math.abs(bh.spinX)) < 1e-6,
+        `Efecto debe ser simétrico en magnitud: fh=${fh.spinX}, bh=${bh.spinX}`,
+      );
+    }
+
+    const fhServe = computeShotVelocity({
+      x: 5.0,
+      y: 1.2,
+      z: 14.0,
+      shotType: 'rasante',
+      aimX,
+      aimY: 0,
+      effectActive: true,
+      isServe: true,
+      ruleSet: 'olimpico',
+      swingSide: 'forehand',
+      shotPower: 0.7,
+    });
+    const bhServe = computeShotVelocity({
+      x: 5.0,
+      y: 1.2,
+      z: 14.0,
+      shotType: 'rasante',
+      aimX,
+      aimY: 0,
+      effectActive: true,
+      isServe: true,
+      ruleSet: 'olimpico',
+      swingSide: 'backhand',
+      shotPower: 0.7,
+    });
+    assert.ok(fhServe.spinX > 0, `Saque Derecha (aimX=${aimX}) debe dar spinX positivo`);
+    assert.ok(bhServe.spinX < 0, `Saque Revés (aimX=${aimX}) debe dar spinX negativo`);
+    assert.equal(fhServe.dir, 'down-right');
+    assert.equal(bhServe.dir, 'down-left');
+  }
+});

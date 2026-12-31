@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getCourtThemeInfo } from '../lib/courtThemes';
+import { loadSessionState, patchSessionState } from '../lib/sessionState';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
@@ -121,16 +122,33 @@ export function LobbyScreen({
   const myChar = getCharacterDef(profile.characterId);
   const myRacket = getRacketDef(profile.racketId);
   const myCourt = getCourtThemeInfo(courtTheme);
-  const [joinCode, setJoinCode] = useState('');
-  const [mode, setMode] = useState<GameMode>('1v1');
-  const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
-  const [ballType, setBallType] = useState<BallType>('olimpica');
-  const [format, setFormat] = useState<MatchFormat>('quick7');
-  const [timeLimitSec, setTimeLimitSec] = useState<number>(0);
-  const [isPublic, setIsPublic] = useState(true);
-  const [allowQueue, setAllowQueue] = useState(true);
-  const [maxOccupancy, setMaxOccupancy] = useState(8);
+  const [initialDraft] = useState(() => loadSessionState().lobbyDraft);
+  const [joinCode, setJoinCode] = useState(initialDraft.joinCode);
+  const [mode, setMode] = useState<GameMode>(initialDraft.mode);
+  const [ruleSet, setRuleSet] = useState<RuleSet>(initialDraft.ruleSet);
+  const [ballType, setBallType] = useState<BallType>(resolveBallType(initialDraft.ballType));
+  const [format, setFormat] = useState<MatchFormat>(initialDraft.format);
+  const [timeLimitSec, setTimeLimitSec] = useState<number>(initialDraft.timeLimitSec);
+  const [isPublic, setIsPublic] = useState(initialDraft.isPublic);
+  const [allowQueue, setAllowQueue] = useState(initialDraft.allowQueue);
+  const [maxOccupancy, setMaxOccupancy] = useState(initialDraft.maxOccupancy);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    patchSessionState({
+      lobbyDraft: {
+        mode,
+        ruleSet,
+        ballType,
+        format,
+        timeLimitSec,
+        isPublic,
+        allowQueue,
+        maxOccupancy,
+        joinCode,
+      },
+    });
+  }, [mode, ruleSet, ballType, format, timeLimitSec, isPublic, allowQueue, maxOccupancy, joinCode]);
 
   useEffect(() => {
     if (!room) {

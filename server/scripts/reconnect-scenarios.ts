@@ -115,6 +115,21 @@ const ok = (c: boolean, m: string) => { if (!c) { fails++; console.log('FAIL', m
   ok(r.status === 'finished' && result?.winner === 'A', 'tiempo límite: gana quien va adelante');
   r.stopLoop(); r.destroy();
 }
+// LOBBY: recarga / caída breve conserva lugar y anfitrión
+{
+  const r = new GameRoom(io, 'L1', mk('host'), cfg('casual'), true, undefined, true, 8);
+  r.addPlayer(mk('p2'));
+  r.handleDisconnect('host');
+  ok(r.hostId === 'host' && r.canReconnect('host'), 'lobby: desconexión reserva lugar y host');
+  ok(Boolean(r.slots[0].disconnectedUntil) && r.slots[0].reservedFor === 'host', 'lobby: marca reserva temporal');
+  const rejoined = r.addPlayer(mk('host'));
+  ok(rejoined.ok && rejoined.reconnected && r.hostId === 'host' && !r.slots[0].disconnectedUntil, 'lobby: reconecta sin perder host');
+  r.handleDisconnect('host');
+  (r as any).clearTicket('host'); (r as any).expireLobbyTicket('host');
+  ok(r.hostId === 'p2' && !r.hasPlayer('host'), 'lobby: al vencer reserva transfiere host y libera slot');
+  r.removePlayer('p2');
+  r.destroy();
+}
 console.log(fails ? `${fails} FALLOS` : 'TODO OK');
 process.exit(fails ? 1 : 0);
 

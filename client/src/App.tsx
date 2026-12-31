@@ -18,6 +18,7 @@ import {
   type LeaderboardEntry,
   type MatchConfig,
   type MatchState,
+  type PersistedUserState,
   type PlayTier,
   type PlayerMatchStats,
   type PlayerProfile,
@@ -81,12 +82,23 @@ import {
 } from './game/ReplaySystem';
 import {
   authUserToProfile,
-  clearAuthSession,
   fetchCurrentUser,
   loadAuthToken,
   loadCachedAuthUser,
+  logoutAccount,
+  saveUserState,
   updateAccountProfile,
 } from './lib/auth';
+import {
+  clearActiveRoomCode,
+  clearLocalMatchSnapshot,
+  loadLocalMatchSnapshot,
+  loadSessionState,
+  patchSessionState,
+  sanitizeMatchConfig,
+  sanitizePracticeConfig,
+  saveLocalMatchSnapshot,
+} from './lib/sessionState';
 import { getSocket, type TypedSocket } from './lib/network';
 import { ConnectionBanners, type RejoinOffer } from './components/ConnectionBanners';
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
@@ -99,6 +111,7 @@ import { useScreenTransition } from './lib/useScreenTransition';
 import {
   loadSettings,
   loadTempProfile,
+  sanitizeGameSettings,
   saveSettings,
   saveTempProfile,
   type GameSettings,
@@ -207,6 +220,13 @@ export default function App() {
   const onlinePredictorRef = useRef<OnlineStatePredictor>(new OnlineStatePredictor());
   const socketRef = useRef<TypedSocket | null>(null);
   const screenRef = useRef<Screen>('menu');
+  const initialSessionRef = useRef(loadSessionState());
+  const userStateHydratedRef = useRef(false);
+  const userStateSyncTimerRef = useRef<number | null>(null);
+  const didRestoreScreenRef = useRef(false);
+  const skipFirstNavSaveRef = useRef(true);
+  const authValidatedOnceRef = useRef(false);
+  const activeRoomCodeRef = useRef<string | null>(initialSessionRef.current.activeRoomCode);
 
   const [screen, setScreen] = useState<Screen>('menu');
   const [authToken, setAuthToken] = useState<string | null>(() => loadAuthToken());
@@ -215,6 +235,8 @@ export default function App() {
   );
   const authTokenRef = useRef<string | null>(authToken);
   authTokenRef.current = authToken;
+  const authUserRef = useRef<AuthUser | null>(authUser);
+  authUserRef.current = authUser;
   const [profile, setProfile] = useState<PlayerProfile>(() => {
     const token = loadAuthToken();
     const cached = token ? loadCachedAuthUser() : null;
@@ -260,8 +282,10 @@ export default function App() {
   const [allMatchStats, setAllMatchStats] = useState<Record<string, PlayerMatchStats> | null>(null);
   const [lastRankingUpdate, setLastRankingUpdate] = useState<PlayerRankingUpdate | null>(null);
   const [soundtrackTab, setSoundtrackTab] = useState<'tracks' | 'credits'>('tracks');
-  const [lockerInitialTab, setLockerInitialTab] = useState<LoadoutTab>('character');
-  const lockerReturnRef = useRef<'menu' | 'lobby'>('menu');
+  const [lockerInitialTab, setLockerInitialTab] = useState<LoadoutTab>(
+    () => initialSessionRef.current.lockerTab,
+  );
+  const lockerReturnRef = useRef<'menu' | 'lobby'>(initialSessionRef.current.lockerReturn);
   const lockerPreviewRef = useRef<LoadoutPreviewState>({
     characterId: resolveCharacterId(profile.characterId),
     racketId: resolveRacketId(profile.racketId),
@@ -282,10 +306,24 @@ export default function App() {
   const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({ connected: false, name: null });
   const [room, setRoom] = useState<RoomState | null>(null);
   const roomRef = useRef<RoomState | null>(null);
+  const [reconnectingRoom, setReconnectingRoom] = useState<boolean>(() =>
+    Boolean(
+      initialSessionRef.current.activeRoomCode &&
+        (initialSessionRef.current.screen === 'lobby' ||
+          initialSessionRef.current.screen === 'playing_online'),
+    ),
+  );
+  const reconnectingRoomRef = useRef(reconnectingRoom);
+  reconnectingRoomRef.current = reconnectingRoom;
   const [rejoinOffer, setRejoinOffer] = useState<RejoinOffer | null>(null);
   useEffect(() => {
     roomRef.current = room;
-    if (room) setRejoinOffer(null);
+    if (room) {
+      activeRoomCodeRef.current = room.code;
+      setReconnectingRoom(false);
+      setRejoinOffer(null);
+      patchSessionState({ activeRoomCode: room.code });
+    }
   }, [room]);
   const [publicRooms, setPublicRooms] = useState<RoomSummary[]>([]);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
@@ -336,25 +374,31 @@ export default function App() {
     pointerLocked: false,
     lookingBack: false,
   });
-  const [lastSoloConfig, setLastSoloConfig] = useState<MatchConfig>({
-    mode: '1v1',
-    ruleSet: 'olimpico',
-    ballType: 'olimpica',
-    format: 'quick7',
-    botDifficulty: 'medio',
-  });
+  const [lastSoloConfig, setLastSoloConfig] = useState<MatchConfig>(
+    () => initialSessionRef.current.lastSoloConfig,
+  );
 
   // Estado del modo práctica
-  const [practiceSubMode, setPracticeSubMode] = useState<PracticeSubMode>('wall');
-  const [practiceDrill, setPracticeDrill] = useState<PracticeDrill>('mixed');
-  const [practiceDifficulty, setPracticeDifficulty] = useState<BotDifficulty>('medio');
-  const [practiceRuleSet, setPracticeRuleSet] = useState<RuleSet>('olimpico');
-  const [practiceBallType, setPracticeBallType] = useState<BallType>('olimpica');
-  const practiceSubModeRef = useRef<PracticeSubMode>('wall');
-  const practiceDrillRef = useRef<PracticeDrill>('mixed');
-  const practiceDifficultyRef = useRef<BotDifficulty>('medio');
-  const practiceRuleSetRef = useRef<RuleSet>('olimpico');
-  const practiceBallTypeRef = useRef<BallType>('olimpica');
+  const [practiceSubMode, setPracticeSubMode] = useState<PracticeSubMode>(
+    () => initialSessionRef.current.practiceConfig.subMode,
+  );
+  const [practiceDrill, setPracticeDrill] = useState<PracticeDrill>(
+    () => initialSessionRef.current.practiceConfig.drill,
+  );
+  const [practiceDifficulty, setPracticeDifficulty] = useState<BotDifficulty>(
+    () => initialSessionRef.current.practiceConfig.difficulty,
+  );
+  const [practiceRuleSet, setPracticeRuleSet] = useState<RuleSet>(
+    () => initialSessionRef.current.practiceConfig.ruleSet,
+  );
+  const [practiceBallType, setPracticeBallType] = useState<BallType>(
+    () => initialSessionRef.current.practiceConfig.ballType,
+  );
+  const practiceSubModeRef = useRef<PracticeSubMode>(initialSessionRef.current.practiceConfig.subMode);
+  const practiceDrillRef = useRef<PracticeDrill>(initialSessionRef.current.practiceConfig.drill);
+  const practiceDifficultyRef = useRef<BotDifficulty>(initialSessionRef.current.practiceConfig.difficulty);
+  const practiceRuleSetRef = useRef<RuleSet>(initialSessionRef.current.practiceConfig.ruleSet);
+  const practiceBallTypeRef = useRef<BallType>(initialSessionRef.current.practiceConfig.ballType);
   const practiceMachineTimerRef = useRef<number>(0);
 
   useEffect(() => {
@@ -374,8 +418,8 @@ export default function App() {
   }, [practiceBallType]);
 
   // Estado del tutorial interactivo
-  const [tutStepIdx, setTutStepIdx] = useState(0);
-  const [tutCompleted, setTutCompleted] = useState(false);
+  const [tutStepIdx, setTutStepIdx] = useState(() => initialSessionRef.current.tutorial.stepIdx);
+  const [tutCompleted, setTutCompleted] = useState(() => initialSessionRef.current.tutorial.completed);
   const [tutMoveCount, setTutMoveCount] = useState(0);
   const tutCtxRef = useRef<{
     stepIdx: number;
@@ -644,6 +688,7 @@ export default function App() {
     inputRef.current?.setSensitivity(settings.mouseSensitivity);
     inputRef.current?.setDeadzone(settings.gamepadDeadzone);
     inputRef.current?.setCameraMode(settings.cameraMode);
+    inputRef.current?.setTouchMode(touchControlsActive);
     vibrationRef.current = settings.gamepadVibration;
     sceneRef.current?.setCameraMode(settings.cameraMode);
     sceneRef.current?.setGraphicsQuality(settings.graphicsQuality);
@@ -651,7 +696,7 @@ export default function App() {
     sceneRef.current?.setLightingPreset(settings.lightingPreset);
     sceneRef.current?.setAssistsEnabled(assistsEnabled);
     saveSettings(settings);
-  }, [settings, assistsEnabled]);
+  }, [settings, assistsEnabled, touchControlsActive]);
 
   const cycleLightingPreset = useCallback(() => {
     const order: LightingPreset[] = ['morning', 'golden', 'night'];
@@ -1009,32 +1054,58 @@ export default function App() {
     const onConnect = () => {
       setServerOnline(true);
       socket.emit('profile:set', profileRef.current);
-      const current = roomRef.current;
-      if (current) {
-        // Reconexión tras una caída: reclamar el lugar reservado (o volver a las gradas/cola)
-        socket.emit('room:join', { code: current.code, profile: profileRef.current }, (res) => {
-          if (res.ok && res.room) {
-            setRoom(res.room);
-          } else {
-            setRoom(null);
-            setMatchState(null);
-            setScreen('menu');
-            setLobbyError(res.error ?? 'Ya no puedes volver a esa sala.');
-          }
-        });
-      } else {
-        // Recarga de página / reinicio de app: ¿hay un lugar reservado esperándome?
-        socket.emit('room:find_active', { playerId: profileRef.current.id }, (res) => {
-          if (res.ok && res.code && res.status) {
-            setRejoinOffer({
-              code: res.code,
-              status: res.status,
-              reserved: Boolean(res.reserved),
-              playTier: res.playTier,
-            });
-          }
-        });
+      const targetCode = roomRef.current?.code ?? activeRoomCodeRef.current;
+      if (targetCode) {
+        const shouldAutoRejoin =
+          Boolean(roomRef.current) ||
+          screenRef.current === 'lobby' ||
+          screenRef.current === 'playing_online' ||
+          initialSessionRef.current.screen === 'lobby' ||
+          initialSessionRef.current.screen === 'playing_online';
+        if (shouldAutoRejoin) {
+          setReconnectingRoom(true);
+          // Reconexión automática tras caída de red, recarga o cierre accidental de ventana
+          socket.emit('room:join', { code: targetCode, profile: profileRef.current }, (res) => {
+            setReconnectingRoom(false);
+            if (res.ok && res.room) {
+              activeRoomCodeRef.current = res.room.code;
+              setRoom(res.room);
+              setChatMessages(res.room.chatHistory ?? []);
+              setLobbyError(null);
+              if (res.room.status === 'lobby' && screenRef.current === 'menu') {
+                setScreen('lobby');
+              }
+            } else {
+              activeRoomCodeRef.current = null;
+              clearActiveRoomCode();
+              setRoom(null);
+              setMatchState(null);
+              if (screenRef.current === 'playing_online') {
+                setScreen('menu');
+              }
+              if (
+                screenRef.current === 'lobby' ||
+                screenRef.current === 'playing_online' ||
+                roomRef.current
+              ) {
+                setLobbyError(res.error ?? 'Ya no puedes volver a esa sala.');
+              }
+            }
+          });
+          return;
+        }
       }
+      // Recarga de página / otra pestaña: ¿hay un lugar reservado esperándome?
+      socket.emit('room:find_active', { playerId: profileRef.current.id }, (res) => {
+        if (res.ok && res.code && res.status) {
+          setRejoinOffer({
+            code: res.code,
+            status: res.status,
+            reserved: Boolean(res.reserved),
+            playTier: res.playTier,
+          });
+        }
+      });
     };
     const onDisconnect = () => {
       setServerOnline(false);
@@ -1224,6 +1295,7 @@ export default function App() {
       settings.controlBindings,
     );
     inputCtrl.setCameraMode(settings.cameraMode);
+    inputCtrl.setTouchMode(touchControlsActive);
     inputCtrl.setAimResolvers({
       screenToAim: (ndcX, ndcY, playerZ, allowLeftWall) =>
         scene.projectScreenToCourtAim(ndcX, ndcY, playerZ, allowLeftWall),
@@ -1986,21 +2058,99 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Validar sesión guardada al iniciar la aplicación
+  const applyPersistedUserState = useCallback((userState?: PersistedUserState | null) => {
+    if (!userState) return;
+    if (userState.settings && typeof userState.settings === 'object') {
+      setSettings((prev) => sanitizeGameSettings(userState.settings, prev));
+    }
+    if (userState.lastSoloConfig) {
+      setLastSoloConfig(sanitizeMatchConfig(userState.lastSoloConfig));
+    }
+    if (userState.practiceConfig) {
+      const nextP = sanitizePracticeConfig(userState.practiceConfig);
+      practiceSubModeRef.current = nextP.subMode;
+      practiceDrillRef.current = nextP.drill;
+      practiceDifficultyRef.current = nextP.difficulty;
+      practiceRuleSetRef.current = nextP.ruleSet;
+      practiceBallTypeRef.current = nextP.ballType;
+      setPracticeSubMode(nextP.subMode);
+      setPracticeDrill(nextP.drill);
+      setPracticeDifficulty(nextP.difficulty);
+      setPracticeRuleSet(nextP.ruleSet);
+      setPracticeBallType(nextP.ballType);
+    }
+    if (userState.tutorial) {
+      setTutStepIdx(userState.tutorial.stepIdx);
+      setTutCompleted(userState.tutorial.completed);
+    }
+  }, []);
+
+  const buildPersistedUserStatePayload = useCallback((): PersistedUserState => {
+    return {
+      settings: settingsRef.current as unknown as Record<string, unknown>,
+      lastSoloConfig: lastSoloConfigRef.current,
+      practiceConfig: {
+        subMode: practiceSubModeRef.current,
+        drill: practiceDrillRef.current,
+        difficulty: practiceDifficultyRef.current,
+        ruleSet: practiceRuleSetRef.current,
+        ballType: practiceBallTypeRef.current,
+      },
+      tutorial: {
+        stepIdx: tutStepIdxRef.current,
+        completed: tutCompletedRef.current,
+      },
+      lastRoomCode: activeRoomCodeRef.current,
+    };
+  }, []);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const lastSoloConfigRef = useRef(lastSoloConfig);
+  lastSoloConfigRef.current = lastSoloConfig;
+  const tutStepIdxRef = useRef(tutStepIdx);
+  tutStepIdxRef.current = tutStepIdx;
+  const tutCompletedRef = useRef(tutCompleted);
+  tutCompletedRef.current = tutCompleted;
+
+  // Validar/recuperar sesión guardada (cookie HttpOnly o token local) al iniciar y al volver la conexión
   useEffect(() => {
+    if (authValidatedOnceRef.current && !serverOnline) return;
     const token = loadAuthToken();
-    if (!token) return;
     let cancelled = false;
     void fetchCurrentUser(token).then((res) => {
       if (cancelled) return;
       if (res.ok) {
+        authValidatedOnceRef.current = true;
+        const resolvedToken = res.token || token || null;
+        if (resolvedToken) {
+          authTokenRef.current = resolvedToken;
+          setAuthToken(resolvedToken);
+        }
         setAuthUser(res.user);
         const synced = authUserToProfile(res.user);
+        const idChanged = profileRef.current.id !== synced.id;
         profileRef.current = synced;
         setProfile(synced);
         socketRef.current?.emit('profile:set', synced);
-      } else if (!loadAuthToken()) {
-        // Token expirado o inválido (401): volver a invitado
+        applyPersistedUserState(res.userState);
+        userStateHydratedRef.current = true;
+        if (idChanged && socketRef.current?.connected && !roomRef.current) {
+          socketRef.current.emit('room:find_active', { playerId: synced.id }, (found) => {
+            if (found.ok && found.code && found.status) {
+              setRejoinOffer({
+                code: found.code,
+                status: found.status,
+                reserved: Boolean(found.reserved),
+                playTier: found.playTier,
+              });
+            }
+          });
+        }
+      } else if (!loadAuthToken() && res.error === 'Sesión expirada.') {
+        authValidatedOnceRef.current = true;
+        userStateHydratedRef.current = false;
+        authTokenRef.current = null;
         setAuthToken(null);
         setAuthUser(null);
         const guest = loadTempProfile();
@@ -2012,7 +2162,130 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [serverOnline, applyPersistedUserState]);
+
+  // Persistir navegación y preferencias en caché del navegador (localStorage + sessionStorage + cookie de sala)
+  useEffect(() => {
+    if (skipFirstNavSaveRef.current) {
+      skipFirstNavSaveRef.current = false;
+      return;
+    }
+    if (reconnectingRoom && screen === 'menu') return;
+    patchSessionState({
+      screen,
+      activeRoomCode: activeRoomCodeRef.current,
+      lockerTab: lockerInitialTab,
+      lockerReturn: lockerReturnRef.current,
+      lastSoloConfig,
+      practiceConfig: {
+        subMode: practiceSubMode,
+        drill: practiceDrill,
+        difficulty: practiceDifficulty,
+        ruleSet: practiceRuleSet,
+        ballType: practiceBallType,
+      },
+      tutorial: {
+        stepIdx: tutStepIdx,
+        completed: tutCompleted,
+      },
+    });
+  }, [
+    screen,
+    reconnectingRoom,
+    lockerInitialTab,
+    lastSoloConfig,
+    practiceSubMode,
+    practiceDrill,
+    practiceDifficulty,
+    practiceRuleSet,
+    practiceBallType,
+    tutStepIdx,
+    tutCompleted,
+  ]);
+
+  // Sincronización automática (con debounce) del estado del usuario registrado hacia SQLite
+  useEffect(() => {
+    if (!authUser || !userStateHydratedRef.current) return;
+    if (userStateSyncTimerRef.current !== null) {
+      window.clearTimeout(userStateSyncTimerRef.current);
+    }
+    userStateSyncTimerRef.current = window.setTimeout(() => {
+      userStateSyncTimerRef.current = null;
+      void saveUserState(buildPersistedUserStatePayload(), authTokenRef.current);
+    }, 1200);
+    return () => {
+      if (userStateSyncTimerRef.current !== null) {
+        window.clearTimeout(userStateSyncTimerRef.current);
+      }
+    };
+  }, [
+    authUser,
+    settings,
+    lastSoloConfig,
+    practiceSubMode,
+    practiceDrill,
+    practiceDifficulty,
+    practiceRuleSet,
+    practiceBallType,
+    tutStepIdx,
+    tutCompleted,
+    room?.code,
+    buildPersistedUserStatePayload,
+  ]);
+
+  // Guardar snapshot periódico de partida local + flush síncrono al cerrar/ocultar la pestaña
+  useEffect(() => {
+    const flushNow = () => {
+      if (!(reconnectingRoomRef.current && screenRef.current === 'menu')) {
+        patchSessionState({
+          screen: screenRef.current,
+          activeRoomCode: activeRoomCodeRef.current,
+          lockerReturn: lockerReturnRef.current,
+          lastSoloConfig: lastSoloConfigRef.current,
+          practiceConfig: {
+            subMode: practiceSubModeRef.current,
+            drill: practiceDrillRef.current,
+            difficulty: practiceDifficultyRef.current,
+            ruleSet: practiceRuleSetRef.current,
+            ballType: practiceBallTypeRef.current,
+          },
+          tutorial: {
+            stepIdx: tutStepIdxRef.current,
+            completed: tutCompletedRef.current,
+          },
+        });
+      }
+      if (screenRef.current === 'playing_local' && localEngineRef.current) {
+        saveLocalMatchSnapshot(localEngineRef.current.getSnapshot());
+      }
+      if (authUserRef.current && userStateHydratedRef.current) {
+        void saveUserState(buildPersistedUserStatePayload(), authTokenRef.current);
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      if (screenRef.current === 'playing_local' && localEngineRef.current) {
+        if (localEngineRef.current.state.phase === 'match_over') {
+          clearLocalMatchSnapshot();
+        } else {
+          saveLocalMatchSnapshot(localEngineRef.current.getSnapshot());
+        }
+      }
+    }, 1500);
+
+    const onVisibility = () => {
+      if (document.hidden) flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    window.addEventListener('beforeunload', flushNow);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('pagehide', flushNow);
+      window.removeEventListener('beforeunload', flushNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [buildPersistedUserStatePayload]);
 
   const handleSaveProfile = useCallback((next: PlayerProfile) => {
     profileRef.current = next;
@@ -2042,11 +2315,13 @@ export default function App() {
   }, []);
 
   const handleAuthSuccess = useCallback(
-    (token: string, user: AuthUser) => {
+    (token: string, user: AuthUser, userState?: PersistedUserState | null) => {
       authTokenRef.current = token;
       setAuthToken(token);
       setAuthUser(user);
       const nextProfile = authUserToProfile(user);
+      applyPersistedUserState(userState);
+      userStateHydratedRef.current = true;
       runTransition(
         'profile_save',
         () => {
@@ -2058,11 +2333,17 @@ export default function App() {
         { subtitle: user.username.toUpperCase() },
       );
     },
-    [runTransition],
+    [runTransition, applyPersistedUserState],
   );
 
   const handleLogout = useCallback(() => {
-    clearAuthSession();
+    if (userStateSyncTimerRef.current !== null) {
+      window.clearTimeout(userStateSyncTimerRef.current);
+      userStateSyncTimerRef.current = null;
+    }
+    userStateHydratedRef.current = false;
+    const prevToken = authTokenRef.current;
+    void logoutAccount(prevToken);
     authTokenRef.current = null;
     setAuthToken(null);
     setAuthUser(null);
@@ -2165,6 +2446,7 @@ export default function App() {
           soundEngine.playMatchOver(won);
           sceneRef.current?.onGameEvent(won ? 'match_over' : 'point_lose');
           if (!isTutorial) {
+            clearLocalMatchSnapshot();
             const p = profileRef.current;
             const statsMap = engine.getPlayerMatchStats();
             const myStats = statsMap[p.id] ?? null;
@@ -2383,11 +2665,16 @@ export default function App() {
     runTransition('exit_to_menu', () => {
       if (screenRef.current === 'playing_online') {
         socketRef.current?.emit('room:leave');
+        activeRoomCodeRef.current = null;
+        clearActiveRoomCode();
         setRoom(null);
         setChatMessages([]);
         setChatOpen(false);
         setChatUnread(0);
         onlineStateRef.current = null;
+      }
+      if (screenRef.current === 'playing_local') {
+        clearLocalMatchSnapshot();
       }
       localEngineRef.current = null;
       sceneRef.current?.clearPlayerMeshes();
@@ -2399,6 +2686,97 @@ export default function App() {
       setScreen('menu');
     });
   }, [runTransition, resetMatchTransitionFlags]);
+
+  // Restaurar automáticamente la última pantalla o partida local tras recarga / reinicio del navegador
+  useEffect(() => {
+    if (didRestoreScreenRef.current) return;
+    didRestoreScreenRef.current = true;
+    const initial = initialSessionRef.current;
+    if (initial.screen === 'playing_local') {
+      const savedMatch = loadLocalMatchSnapshot();
+      if (savedMatch) {
+        const participants: EngineParticipant[] = savedMatch.players.map((p) => ({
+          profile: {
+            id: p.id,
+            nickname: p.nickname,
+            avatarId: p.avatarId,
+            kitColor: p.kitColor,
+            characterId: resolveCharacterId(p.characterId),
+            racketId: resolveRacketId(p.racketId),
+            isGuest: p.isBot ? false : profileRef.current.isGuest,
+          },
+          team: p.team,
+          role: p.role,
+          isBot: p.isBot,
+        }));
+        const engine = new FrontenisMatchEngine(savedMatch.config, participants, {
+          onSfx: (ev) => {
+            soundEngine.play(ev);
+            sceneRef.current?.onGameEvent(ev);
+            replayRecorderRef.current.recordSfx(typeof ev === 'string' ? { kind: ev } : ev);
+            triggerEventVibration(ev, vibrationRef.current);
+          },
+          onPoint: (winner) => {
+            const ev = winner === 'A' ? 'point_win' : 'point_lose';
+            soundEngine.play(ev);
+            sceneRef.current?.onGameEvent(ev);
+            gamepadManager.rumble(
+              winner === 'A' ? 0.45 : 0.65,
+              winner === 'A' ? 110 : 180,
+              vibrationRef.current,
+            );
+          },
+          onMatchOver: (winner) => {
+            const won = winner === 'A';
+            soundEngine.playMatchOver(won);
+            sceneRef.current?.onGameEvent(won ? 'match_over' : 'point_lose');
+            clearLocalMatchSnapshot();
+            const p = profileRef.current;
+            const statsMap = engine.getPlayerMatchStats();
+            setLastMatchStats(statsMap[p.id] ?? null);
+            setAllMatchStats(statsMap);
+            setLastRankingUpdate(null);
+          },
+        });
+        engine.setReplayEnabled(true);
+        engine.restoreSnapshot(savedMatch);
+        replayRecorderRef.current.resetAll();
+        replaySessionRef.current.active = false;
+        replaySessionRef.current.clip = null;
+        setReplayUI(null);
+        resetMatchTransitionFlags();
+        sceneRef.current?.resetBallTrail();
+        sceneRef.current?.clearPlayerMeshes();
+        localEngineRef.current = engine;
+        setMatchState(engine.getSnapshot());
+        introActiveRef.current = false;
+        setIntroUI(null);
+        setScreen('playing_local');
+        setShowPauseModal(true);
+      } else {
+        setScreen('menu');
+      }
+    } else if (initial.screen === 'playing_practice') {
+      startPracticeSession(
+        initial.practiceConfig.subMode,
+        initial.practiceConfig.difficulty,
+        initial.practiceConfig.ruleSet,
+        initial.practiceConfig.ballType,
+      );
+    } else if (initial.screen === 'playing_tutorial' && !initial.tutorial.completed) {
+      handleStartTutorial();
+      if (initial.tutorial.stepIdx > 0 && initial.tutorial.stepIdx < TUTORIAL_STEPS.length) {
+        tutCtxRef.current.stepIdx = initial.tutorial.stepIdx;
+        setTutStepIdx(initial.tutorial.stepIdx);
+      }
+    } else if (initial.screen === 'locker') {
+      lockerReturnRef.current = initial.lockerReturn;
+      setLockerInitialTab(initial.lockerTab);
+      setScreen('locker');
+    } else if (initial.screen === 'lobby') {
+      setScreen('lobby');
+    }
+  }, [handleStartTutorial, resetMatchTransitionFlags, startPracticeSession]);
 
   const handleRefreshRooms = useCallback(() => {
     socketRef.current?.emit('room:list', (list) => {
@@ -2451,6 +2829,9 @@ export default function App() {
 
   const handleLeaveRoom = useCallback(() => {
     socketRef.current?.emit('room:leave');
+    activeRoomCodeRef.current = null;
+    clearActiveRoomCode();
+    setReconnectingRoom(false);
     setRoom(null);
     setChatMessages([]);
     setChatOpen(false);
@@ -2629,21 +3010,21 @@ export default function App() {
         />
       )}
 
-      {rejoinOffer !== undefined && (
-        <ConnectionBanners
-          room={room}
-          inOnlineMatch={screen === 'playing_online'}
-          rejoinOffer={rejoinOffer}
-          localPlayerId={profile.id}
-          localTeam={localTeam}
-          onSurrenderVote={(accept) => socketRef.current?.emit('match:surrender_vote', { accept })}
-          onRejoin={(code) => {
-            setRejoinOffer(null);
-            handleJoinRoom(code);
-          }}
-          onDismissRejoin={() => setRejoinOffer(null)}
-        />
-      )}
+      <ConnectionBanners
+        room={room}
+        inOnlineMatch={screen === 'playing_online'}
+        serverOnline={serverOnline}
+        reconnectingRoom={reconnectingRoom}
+        rejoinOffer={rejoinOffer}
+        localPlayerId={profile.id}
+        localTeam={localTeam}
+        onSurrenderVote={(accept) => socketRef.current?.emit('match:surrender_vote', { accept })}
+        onRejoin={(code) => {
+          setRejoinOffer(null);
+          handleJoinRoom(code);
+        }}
+        onDismissRejoin={() => setRejoinOffer(null)}
+      />
       {screen === 'playing_online' && room && (
         <RoomChat
           messages={chatMessages}
@@ -2730,6 +3111,7 @@ export default function App() {
               }));
             }}
             onTogglePointerLock={() => inputRef.current?.togglePointerLock()}
+            onRecenterCamera={() => inputRef.current?.resetFirstPersonLook()}
             onPrevTrack={() => {
               soundEngine.unlock();
               soundEngine.playUiClick();
@@ -3087,6 +3469,7 @@ export default function App() {
       {showSoloModal && (
         <SoloSetupModal
           profile={profile}
+          initialConfig={lastSoloConfig}
           lightingPreset={settings.lightingPreset}
           onChangeLighting={(lightingPreset) => setSettings((s) => ({ ...s, lightingPreset }))}
           courtTheme={settings.courtTheme}

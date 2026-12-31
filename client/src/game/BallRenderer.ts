@@ -12,6 +12,7 @@ import {
   type BallType,
   type BouncePrediction,
   type ShotQuality,
+  type SwingSide,
 } from '@frontenis/shared';
 import * as THREE from 'three';
 import { DEFAULT_SUN_DIRECTION } from './EnvironmentBuilder';
@@ -19,7 +20,7 @@ import { createBallRubberPBR } from './ProceduralTextures';
 import { applySubsurfaceScattering, updateSubsurfaceScattering } from './Shaders';
 
 function makeReticleTexture(
-  dir: 'center' | 'left' | 'right' | 'down-left',
+  dir: 'center' | 'left' | 'right' | 'down-left' | 'down-right',
   effect: boolean,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -73,6 +74,7 @@ function makeReticleTexture(
     ctx.translate(128, 128);
     if (dir === 'left') ctx.rotate(Math.PI);
     if (dir === 'down-left') ctx.rotate((Math.PI * 3) / 4);
+    if (dir === 'down-right') ctx.rotate(Math.PI / 4);
 
     ctx.beginPath();
     ctx.moveTo(-42, 0);
@@ -525,6 +527,8 @@ export class BallRenderer {
       right_true: makeReticleTexture('right', true),
       'down-left_false': makeReticleTexture('down-left', false),
       'down-left_true': makeReticleTexture('down-left', true),
+      'down-right_false': makeReticleTexture('down-right', false),
+      'down-right_true': makeReticleTexture('down-right', true),
     };
 
     this.reticle = new THREE.Mesh(
@@ -628,6 +632,7 @@ export class BallRenderer {
     aimWallZ = 0,
     playerPos?: { x: number; z: number },
     ballType?: BallType,
+    effectSide?: SwingSide,
   ): void {
     this.setBallType(ballType);
     const ballDef = getBallDef(this.activeBallType);
@@ -912,11 +917,15 @@ export class BallRenderer {
         this.bankFrontisDot.visible = false;
       }
 
+      const resolvedEffectSide: SwingSide =
+        effectSide ?? (playerPos && ball.x < playerPos.x ? 'backhand' : 'forehand');
       const dir =
         aimWall === 'left_wall'
           ? 'right'
           : effectActive
-            ? 'down-left'
+            ? resolvedEffectSide === 'backhand'
+              ? 'down-left'
+              : 'down-right'
             : aimX < -0.25
               ? 'left'
               : aimX > 0.25

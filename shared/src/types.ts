@@ -114,13 +114,41 @@ export interface AuthUser {
   createdAt: number;
 }
 
+export interface PersistedPracticeConfig {
+  subMode: 'wall' | 'machine' | 'bot';
+  drill: 'mixed' | 'low' | 'high' | 'fast';
+  difficulty: BotDifficulty;
+  ruleSet: RuleSet;
+  ballType: BallType;
+}
+
+export interface PersistedTutorialState {
+  stepIdx: number;
+  completed: boolean;
+}
+
+export interface PersistedUserState {
+  settings?: Record<string, unknown>;
+  lastSoloConfig?: MatchConfig;
+  practiceConfig?: PersistedPracticeConfig;
+  tutorial?: PersistedTutorialState;
+  lastRoomCode?: string | null;
+  updatedAt?: number;
+}
+
 export type AuthResponse =
-  | { ok: true; token: string; user: AuthUser }
+  | { ok: true; token: string; user: AuthUser; userState?: PersistedUserState | null }
   | { ok: false; error: string };
 
 export type AuthMeResponse =
-  | { ok: true; user: AuthUser }
+  | { ok: true; token?: string; user: AuthUser; userState?: PersistedUserState | null }
   | { ok: false; error: string };
+
+export interface UserStateResponse {
+  ok: boolean;
+  state?: PersistedUserState | null;
+  error?: string;
+}
 
 export interface CheckUsernameResponse {
   available: boolean;
@@ -238,7 +266,7 @@ export interface BallState {
   lastHitterTeam: Team | null;
   lastHitterId: string | null;
   lastShotLabel: string;
-  lastShotDir: 'left' | 'center' | 'right' | 'down-left';
+  lastShotDir: 'left' | 'center' | 'right' | 'down-left' | 'down-right';
   lastShotQuality: ShotQuality;
   lastShotSide: SwingSide;
   lastShotId: number;

@@ -1,5 +1,6 @@
 import type { ClientToServerEvents, ServerToClientEvents } from '@frontenis/shared';
 import { io, type Socket } from 'socket.io-client';
+import { loadAuthToken } from './auth';
 
 export type TypedSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -13,10 +14,16 @@ export function getSocket(): TypedSocket {
       transports: ['websocket', 'polling'],
       upgrade: true,
       rememberUpgrade: true,
+      withCredentials: true,
+      auth: (cb) => {
+        cb({ token: loadAuthToken() ?? undefined });
+      },
       autoConnect: true,
       reconnection: true,
-      reconnectionAttempts: 12,
+      reconnectionAttempts: Infinity,
       reconnectionDelay: 600,
+      reconnectionDelayMax: 5000,
+      randomizationFactor: 0.3,
     });
   }
   return socketInstance;
