@@ -474,6 +474,7 @@ export interface ClientToServerEvents {
   'room:toggle_queue_status': () => void;
   'room:turn_ready': () => void;
   'room:pass_turn': () => void;
+  'room:return_to_lobby': () => void;
   'room:chat_send': (payload: { text: string }) => void;
   'room:start': (cb: (res: { ok: boolean; error?: string }) => void) => void;
   'room:rematch': () => void;
@@ -487,6 +488,7 @@ export interface ClientToServerEvents {
 export interface ServerToClientEvents {
   'room:updated': (room: RoomState) => void;
   'room:closed': (reason: string) => void;
+  'room:returned_to_lobby': () => void;
   'room:chat_message': (message: RoomChatMessage) => void;
   'match:started': (state: MatchState) => void;
   'match:state': (state: MatchState) => void;

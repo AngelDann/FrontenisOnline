@@ -320,14 +320,14 @@ export class GameRoom {
       };
     }
 
-    if (this.status === 'lobby') {
-      const empty = this.slots.find((s) => !s.isBot && s.player === null);
+    if (this.status === 'lobby' || this.status === 'finished') {
+      const empty = this.slots.find((s) => !s.isBot && s.player === null && !s.reservedFor);
       if (empty) {
         empty.player = profile;
         empty.ready = true;
         return { ok: true, asSpectator: false };
       }
-      const botSlot = this.slots.find((s) => s.isBot);
+      const botSlot = this.slots.find((s) => s.isBot && !s.reservedFor);
       if (botSlot) {
         botSlot.isBot = false;
         botSlot.player = profile;
@@ -890,9 +890,9 @@ export class GameRoom {
     entry.inQueue = !entry.inQueue;
     if (entry.inQueue) {
       entry.joinedAt = Date.now();
-      // Si estamos en lobby y hay un hueco libre, entra directo a cancha
-      if (this.status === 'lobby') {
-        const empty = this.slots.find((s) => !s.isBot && s.player === null);
+      // Si estamos en lobby o entre partidas y hay un hueco libre/COM, entra directo a cancha
+      if (this.status === 'lobby' || this.status === 'finished') {
+        const empty = this.slots.find((s) => (!s.player || s.isBot) && !s.reservedFor);
         if (empty) {
           this.promoteNextFromQueueIntoSlot(empty);
         }
@@ -1154,7 +1154,7 @@ export class GameRoom {
       }
     }
 
-    const waitingCount = this.queue.filter((q) => q.inQueue).length;
+    const waitingCount = this.queue.filter((q) => q.inQueue && !q.disconnectedUntil).length;
     if (waitingCount === 0) {
       return;
     }
@@ -1188,6 +1188,12 @@ export class GameRoom {
     ];
     for (const slot of orderedEmptySlots) {
       this.promoteNextFromQueueIntoSlot(slot);
+    }
+    // Garantizar que ningún humano en cola quede esperando mientras haya un lugar vacío o COM
+    for (const slot of this.slots) {
+      if ((!slot.player || slot.isBot) && !slot.reservedFor) {
+        this.promoteNextFromQueueIntoSlot(slot);
+      }
     }
 
     this.turnReadyIds.clear();
@@ -1251,6 +1257,8 @@ export class GameRoom {
     if (!this.allowQueue || this.status !== 'finished') return;
     const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
     if (!slot || !slot.player) return;
+    // No dejar un hueco vacío/COM si no hay otro humano esperando en cola
+    if (this.nextQueueIdx() < 0) return;
     const profile = slot.player;
     slot.player = null;
     slot.isBot = false;
@@ -1267,6 +1275,25 @@ export class GameRoom {
       this.startTurnCountdown(15);
     }
     this.io.to(this.code).emit('room:updated', this.toState());
+  }
+
+  public returnToLobby(): boolean {
+    if (this.status !== 'finished' && this.status !== 'lobby') return false;
+    this.stopTurnTimer();
+    this.stopLoop();
+    this.turnReadyIds.clear();
+    this.status = 'lobby';
+    this.engine = null;
+    if (this.allowQueue) {
+      for (const slot of this.slots) {
+        if ((!slot.player || slot.isBot) && !slot.reservedFor) {
+          this.promoteNextFromQueueIntoSlot(slot);
+        }
+      }
+    }
+    this.io.to(this.code).emit('room:updated', this.toState());
+    this.io.to(this.code).emit('room:returned_to_lobby');
+    return true;
   }
 
   public rematch(): void {

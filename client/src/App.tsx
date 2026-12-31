@@ -1191,6 +1191,17 @@ export default function App() {
         });
       }
     };
+    const onRoomReturnedToLobby = () => {
+      if (screenRef.current !== 'playing_online') return;
+      onlineStateRef.current = null;
+      sceneRef.current?.clearPlayerMeshes();
+      introActiveRef.current = false;
+      introTimeRef.current = 0;
+      setIntroUI(null);
+      setMatchState(null);
+      resetMatchTransitionFlags();
+      setScreen('lobby');
+    };
     const onRoomChatMessage = (msg: RoomChatMessage) => {
       setChatMessages((prev) => {
         if (prev.some((m) => m.id === msg.id)) return prev;
@@ -1293,6 +1304,7 @@ export default function App() {
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('room:updated', onRoomUpdated);
+    socket.on('room:returned_to_lobby', onRoomReturnedToLobby);
     socket.on('room:chat_message', onRoomChatMessage);
     socket.on('match:started', onMatchStarted);
     socket.on('match:state', onMatchState);
@@ -1315,6 +1327,7 @@ export default function App() {
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('room:updated', onRoomUpdated);
+      socket.off('room:returned_to_lobby', onRoomReturnedToLobby);
       socket.off('room:chat_message', onRoomChatMessage);
       socket.off('match:started', onMatchStarted);
       socket.off('match:state', onMatchState);
@@ -2723,6 +2736,22 @@ export default function App() {
     runTransition('tutorial_start', () => handleStartTutorial());
   }, [runTransition, handleStartTutorial]);
 
+  const handleReturnToRoom = useCallback(() => {
+    if (screenRef.current !== 'playing_online') return;
+    if (room && room.hostId === profileRef.current.id && room.status === 'finished') {
+      socketRef.current?.emit('room:return_to_lobby');
+      return;
+    }
+    onlineStateRef.current = null;
+    sceneRef.current?.clearPlayerMeshes();
+    introActiveRef.current = false;
+    introTimeRef.current = 0;
+    setIntroUI(null);
+    setMatchState(null);
+    resetMatchTransitionFlags();
+    setScreen('lobby');
+  }, [room, resetMatchTransitionFlags]);
+
   const handleExitToMenu = useCallback(() => {
     runTransition('exit_to_menu', () => {
       if (screenRef.current === 'playing_online') {
@@ -3488,6 +3517,8 @@ export default function App() {
           onRematch={handleRematch}
           onTurnReady={() => socketRef.current?.emit('room:turn_ready')}
           onPassTurn={() => socketRef.current?.emit('room:pass_turn')}
+          onToggleQueueStatus={() => socketRef.current?.emit('room:toggle_queue_status')}
+          onReturnToLobby={screen === 'playing_online' && room ? handleReturnToRoom : undefined}
           onOpenLeaderboard={() => setShowLeaderboardModal(true)}
           onExit={handleExitToMenu}
         />

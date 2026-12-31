@@ -39,6 +39,8 @@ interface MatchOverModalProps {
   onRematch: () => void;
   onTurnReady?: () => void;
   onPassTurn?: () => void;
+  onToggleQueueStatus?: () => void;
+  onReturnToLobby?: () => void;
   onOpenLeaderboard?: () => void;
   onExit: () => void;
 }
@@ -58,12 +60,15 @@ export function MatchOverModal({
   onRematch,
   onTurnReady,
   onPassTurn,
+  onToggleQueueStatus,
+  onReturnToLobby,
   onOpenLeaderboard,
   onExit,
 }: MatchOverModalProps) {
   const winnerTeam: Team = state.matchWinner ?? 'A';
   const won = !isSpectator && winnerTeam === localTeam;
 
+  const isHost = Boolean(localPlayerId && room?.hostId === localPlayerId);
   const hasQueueFlow = Boolean(room?.allowQueue);
   const isUpForNextTurn = Boolean(
     hasQueueFlow &&
@@ -73,9 +78,22 @@ export function MatchOverModal({
   const isTurnReady = Boolean(
     localPlayerId && room?.turnReadyIds.includes(localPlayerId),
   );
-  const nextTeamA = room?.slots.filter((s) => s.team === 'A' && s.player) ?? [];
-  const nextTeamB = room?.slots.filter((s) => s.team === 'B' && s.player) ?? [];
-  const waitingQueue = room?.queue.filter((q) => q.inQueue) ?? [];
+  const nextTeamASlots = room?.slots.filter((s) => s.team === 'A') ?? [];
+  const nextTeamBSlots = room?.slots.filter((s) => s.team === 'B') ?? [];
+  const formatTeamLabel = (slots: typeof nextTeamASlots) => {
+    const names = slots
+      .filter((s) => s.player)
+      .map((s) => (s.isBot ? 'COM' : s.player!.nickname));
+    return names.length > 0 ? names.join(' / ') : 'Libre';
+  };
+  const waitingQueue = room?.queue.filter((q) => q.inQueue && !q.disconnectedUntil) ?? [];
+  const myQueueEntry = localPlayerId
+    ? room?.queue.find((q) => q.player.id === localPlayerId)
+    : undefined;
+  const myQueuePos =
+    myQueueEntry?.inQueue
+      ? waitingQueue.findIndex((q) => q.player.id === localPlayerId) + 1
+      : null;
 
   const progress = rankingUpdate ? getRankProgress(rankingUpdate.newPoints) : null;
   const accuracyPct = localStats
@@ -232,11 +250,19 @@ export function MatchOverModal({
               <div className="flex items-center gap-2 text-xs font-display font-extrabold uppercase tracking-wider text-cyan-200">
                 <Users className="w-4 h-4 text-cyan-300" />
                 <span>Siguiente turno en cancha</span>
-                {isUpForNextTurn && (
+                {isUpForNextTurn ? (
                   <span className="px-2 py-0.5 rounded-full bg-limefront text-slate-950 text-[10px] font-black">
                     ¡ES TU TURNO!
                   </span>
-                )}
+                ) : myQueuePos !== null && myQueuePos > 0 ? (
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-400/20 border border-cyan-400/40 text-cyan-200 text-[10px] font-black">
+                    EN COLA #{myQueuePos}
+                  </span>
+                ) : myQueueEntry ? (
+                  <span className="px-2 py-0.5 rounded-full bg-white/10 text-slate-300 text-[10px] font-bold">
+                    SOLO VIENDO
+                  </span>
+                ) : null}
               </div>
               {room.turnCountdownSec !== null && (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-200 font-mono text-xs font-bold">
@@ -249,11 +275,11 @@ export function MatchOverModal({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2 py-1 rounded-lg bg-limefront/15 border border-limefront/30 text-limefront font-bold">
-                  A: {nextTeamA.map((s) => s.player?.nickname).join(' / ') || 'COM'}
+                  A: {formatTeamLabel(nextTeamASlots)}
                 </span>
                 <span className="text-slate-500 font-extrabold">VS</span>
                 <span className="px-2 py-1 rounded-lg bg-orange-400/15 border border-orange-400/30 text-orange-300 font-bold">
-                  B: {nextTeamB.map((s) => s.player?.nickname).join(' / ') || 'COM'}
+                  B: {formatTeamLabel(nextTeamBSlots)}
                 </span>
                 {waitingQueue.length > 0 && (
                   <span className="text-[11px] text-slate-400">
@@ -262,7 +288,7 @@ export function MatchOverModal({
                 )}
               </div>
 
-              {isUpForNextTurn && onTurnReady && (
+              {isUpForNextTurn && onTurnReady ? (
                 <div className="flex items-center gap-2">
                   {onPassTurn && waitingQueue.length > 0 && (
                     <button
@@ -288,25 +314,47 @@ export function MatchOverModal({
                     {isTurnReady ? 'Listo' : '¡Listo para jugar!'}
                   </button>
                 </div>
-              )}
+              ) : myQueueEntry && onToggleQueueStatus ? (
+                <button
+                  type="button"
+                  onClick={onToggleQueueStatus}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                    myQueueEntry.inQueue
+                      ? 'bg-white/10 hover:bg-rose-500/25 text-slate-200 hover:text-rose-200'
+                      : 'bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold uppercase'
+                  }`}
+                >
+                  {myQueueEntry.inQueue ? 'Salir de la cola' : 'Unirme al siguiente turno'}
+                </button>
+              ) : null}
             </div>
           </div>
         )}
 
-        <div className="flex gap-2.5 max-w-md mx-auto">
+        <div className="flex flex-wrap gap-2.5 max-w-2xl mx-auto">
           <button
             type="button"
             onClick={onExit}
-            className="flex-1 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+            className="flex-1 min-w-[110px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-white font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
           >
             <Home className="w-4 h-4" />
             Menú
           </button>
+          {isOnline && room && onReturnToLobby && (
+            <button
+              type="button"
+              onClick={onReturnToLobby}
+              className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/45 text-cyan-200 font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+            >
+              <Users className="w-4 h-4" />
+              {isHost ? 'Volver a la sala' : 'Ver sala'}
+            </button>
+          )}
           {onOpenLeaderboard && (
             <button
               type="button"
               onClick={onOpenLeaderboard}
-              className="flex-1 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/40 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
+              className="flex-1 min-w-[110px] py-2.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/40 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2 transition backdrop-blur-md"
             >
               <Award className="w-4 h-4" />
               Ranking
@@ -316,7 +364,7 @@ export function MatchOverModal({
             <button
               type="button"
               onClick={onRematch}
-              className="flex-1 py-2.5 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm flex items-center justify-center gap-2 transition"
+              className="flex-1 min-w-[120px] py-2.5 px-3 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm flex items-center justify-center gap-2 transition"
             >
               <RotateCcw className="w-4 h-4" />
               Revancha

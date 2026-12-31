@@ -507,6 +507,13 @@ io.on('connection', (socket) => {
     entry.room.passTurn(entry.playerId);
   });
 
+  socket.on('room:return_to_lobby', () => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    if (entry.room.hostId !== entry.playerId) return;
+    entry.room.returnToLobby();
+  });
+
   socket.on('room:chat_send', ({ text }) => {
     const entry = roomManager.getRoomForSocket(socket.id);
     if (!entry) return;
