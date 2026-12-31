@@ -9,5 +9,7 @@ dist/
 .env
 .env.*
 reel_*.mp4
+server/data/
+data/
 .DS_Store
 Thumbs.db
