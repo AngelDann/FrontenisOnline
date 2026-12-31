@@ -221,14 +221,21 @@ export class FrontenisScene {
 
     this.scene.add(this.camera);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    setMaxTextureAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: this.graphicsQuality !== 'performance',
+      powerPreference: 'high-performance',
+    });
+    setMaxTextureAnisotropy(
+      this.graphicsQuality === 'performance' ? 1 : this.renderer.capabilities.getMaxAnisotropy(),
+    );
     const initialPr = this.getTargetPixelRatio(this.graphicsQuality);
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = this.graphicsQuality !== 'performance';
     this.renderer.shadowMap.type =
-      this.graphicsQuality === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      this.graphicsQuality === 'medium' || this.graphicsQuality === 'performance'
+        ? THREE.PCFShadowMap
+        : THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
@@ -244,7 +251,12 @@ export class FrontenisScene {
 
   private buildEnvironmentStage(): void {
     // 1) Entorno dinámico (Mañana, Atardecer, Noche): cielo HDRI, skyline, PMREM IBL y sombras suaves
-    this.environment = buildCourtEnvironment(this.scene, this.renderer, this.lightingPreset);
+    this.environment = buildCourtEnvironment(
+      this.scene,
+      this.renderer,
+      this.lightingPreset,
+      this.graphicsQuality,
+    );
   }
 
   private buildCourtStage(): void {
@@ -369,13 +381,20 @@ export class FrontenisScene {
 
   private getTargetPixelRatio(quality: GraphicsQuality): number {
     const dpr = window.devicePixelRatio || 1;
+    if (quality === 'performance') {
+      const w = Math.max(1, this.container.clientWidth);
+      const scaleByWidth = w > 1280 ? 1280 / w : 0.75;
+      return Math.max(0.58, Math.min(0.75, scaleByWidth));
+    }
     if (quality === 'medium') return 1;
     if (quality === 'high') return Math.min(dpr, 1.25);
     return Math.min(dpr, 1.75);
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
+    const prevQuality = this.graphicsQuality;
     this.graphicsQuality = quality;
+    const isPerf = quality === 'performance';
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     const pr = this.getTargetPixelRatio(quality);
@@ -384,12 +403,19 @@ export class FrontenisScene {
       this.renderer.setSize(width, height);
     }
 
+    const desiredShadowEnabled = !isPerf;
     const desiredShadowType =
-      quality === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    if (this.renderer.shadowMap.type !== desiredShadowType) {
-      this.renderer.shadowMap.type = desiredShadowType;
+      quality === 'medium' || isPerf ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    const shadowModeChanged =
+      this.renderer.shadowMap.enabled !== desiredShadowEnabled ||
+      this.renderer.shadowMap.type !== desiredShadowType;
+    this.renderer.shadowMap.enabled = desiredShadowEnabled;
+    this.renderer.shadowMap.type = desiredShadowType;
+    if (shadowModeChanged) {
       this.renderer.shadowMap.needsUpdate = true;
     }
+
+    setMaxTextureAnisotropy(isPerf ? 1 : this.renderer.capabilities.getMaxAnisotropy());
 
     this.postProcessing.setQuality(quality);
     this.postProcessing.setSize(width, height, pr);
@@ -397,6 +423,25 @@ export class FrontenisScene {
     this.environment.setShadowQuality(quality);
     this.particles.setEnabled(true);
     this.particles.setQuality(quality);
+    this.ballRenderer.setQuality(quality);
+
+    if (isPerf) {
+      this.sprintWindLines.visible = false;
+      this.sprintWindMat.opacity = 0;
+    }
+
+    if ((prevQuality === 'performance') !== isPerf) {
+      this.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const mat = obj.material;
+          if (Array.isArray(mat)) {
+            for (const m of mat) m.needsUpdate = true;
+          } else if (mat) {
+            mat.needsUpdate = true;
+          }
+        }
+      });
+    }
   }
 
   public setLightingPreset(preset: LightingPreset): void {
@@ -964,14 +1009,16 @@ export class FrontenisScene {
       mesh.sync(p, dt, playerReadySide, state.ball);
 
       // Polvo sutil en pies al correr, hacer sprint o deslizarse en plancha
-      const speed = Math.hypot(p.vx, p.vz);
-      if (p.isDiving || (!p.isJumping && (speed > 4.2 || p.sprinting))) {
-        const nextT = (this.footstepTimers.get(p.id) ?? 0) - dt;
-        if (nextT <= 0) {
-          this.particles.emitFootstepDust(p.x, p.z, p.vx, p.vz, p.sprinting || p.isDiving);
-          this.footstepTimers.set(p.id, p.isDiving ? 0.045 : p.sprinting ? 0.08 : 0.16);
-        } else {
-          this.footstepTimers.set(p.id, nextT);
+      if (this.graphicsQuality !== 'performance') {
+        const speed = Math.hypot(p.vx, p.vz);
+        if (p.isDiving || (!p.isJumping && (speed > 4.2 || p.sprinting))) {
+          const nextT = (this.footstepTimers.get(p.id) ?? 0) - dt;
+          if (nextT <= 0) {
+            this.particles.emitFootstepDust(p.x, p.z, p.vx, p.vz, p.sprinting || p.isDiving);
+            this.footstepTimers.set(p.id, p.isDiving ? 0.045 : p.sprinting ? 0.08 : 0.16);
+          } else {
+            this.footstepTimers.set(p.id, nextT);
+          }
         }
       }
     }
@@ -1067,7 +1114,7 @@ export class FrontenisScene {
     }
 
     // Estelas 3D de viento durante sprint
-    if (this.sprintCameraBlend > 0.04) {
+    if (this.graphicsQuality !== 'performance' && this.sprintCameraBlend > 0.04) {
       this.sprintWindLines.visible = true;
       this.sprintWindMat.opacity = clamp(this.sprintCameraBlend * 0.52, 0, 0.52);
       const posAttr = this.sprintWindLines.geometry.getAttribute(

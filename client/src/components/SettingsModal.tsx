@@ -803,6 +803,23 @@ export function SettingsModal({
                     <span className="font-display font-bold text-sm">1.ª Persona</span>
                   </button>
                 </div>
+                <div className="mt-2 flex items-center justify-between px-3 py-2 rounded-xl bg-slate-900/60 border border-white/10">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Crosshair className="w-4 h-4 text-cyan-300" />
+                    Cámara libre
+                    <ActionGlyph
+                      action="freelook"
+                      scheme={settings.controlScheme}
+                      bindings={settings.controlBindings}
+                      size="xs"
+                    />
+                  </span>
+                  <ToggleSwitch
+                    checked={settings.freeLookEnabled}
+                    onChange={(v) => update({ freeLookEnabled: v })}
+                    ariaLabel="Cámara libre"
+                  />
+                </div>
               </div>
 
               {/* Cancha temática */}
@@ -872,32 +889,43 @@ export function SettingsModal({
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Gráficos
                 </span>
-                <div className="grid grid-cols-3 gap-2 mt-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1.5">
                   {(
                     [
-                      { id: 'ultra', label: 'Ultra', stars: 3 },
-                      { id: 'high', label: 'Alto', stars: 2 },
-                      { id: 'medium', label: 'Fluido', stars: 1 },
+                      { id: 'ultra', label: 'Ultra', stars: 3, isPerf: false },
+                      { id: 'high', label: 'Alto', stars: 2, isPerf: false },
+                      { id: 'medium', label: 'Fluido', stars: 1, isPerf: false },
+                      { id: 'performance', label: 'Rendimiento', stars: 0, isPerf: true },
                     ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => update({ graphicsQuality: opt.id })}
-                      className={`py-3 rounded-xl border flex flex-col items-center gap-1.5 transition ${
-                        settings.graphicsQuality === opt.id
-                          ? 'border-amber-300 bg-amber-400/15 text-white'
-                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
-                      }`}
-                    >
-                      <div className="flex items-center gap-0.5 text-amber-300">
-                        {Array.from({ length: opt.stars }).map((_, i) => (
-                          <Sparkles key={i} className="w-3.5 h-3.5" />
-                        ))}
-                      </div>
-                      <span className="font-bold text-xs">{opt.label}</span>
-                    </button>
-                  ))}
+                  ).map((opt) => {
+                    const active = settings.graphicsQuality === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => update({ graphicsQuality: opt.id })}
+                        className={`py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                          active
+                            ? opt.isPerf
+                              ? 'border-limefront bg-limefront/15 text-white'
+                              : 'border-amber-300 bg-amber-400/15 text-white'
+                            : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                        }`}
+                      >
+                        {opt.isPerf ? (
+                          <Zap className="w-3.5 h-3.5 text-limefront" />
+                        ) : (
+                          <div className="flex items-center gap-0.5 text-amber-300">
+                            {Array.from({ length: opt.stars }).map((_, i) => (
+                              <Sparkles key={i} className="w-3.5 h-3.5" />
+                            ))}
+                          </div>
+                        )}
+                        <span className="font-bold text-xs leading-none">{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

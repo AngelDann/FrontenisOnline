@@ -43,7 +43,7 @@ function writeGuestCookie(profile: PlayerProfile): void {
   }
 }
 
-export type GraphicsQuality = 'ultra' | 'high' | 'medium';
+export type GraphicsQuality = 'ultra' | 'high' | 'medium' | 'performance';
 export type FpsLimit = 30 | 60 | 'unlimited';
 export type CourtTheme = CourtThemeId;
 export type TouchControlsMode = 'auto' | 'on' | 'off';
@@ -64,6 +64,7 @@ export function detectDefaultGraphicsQuality(): GraphicsQuality {
     const nav = navigator as Navigator & { deviceMemory?: number };
     const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
     const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
+    if (mem <= 2 || cores <= 2) return 'performance';
     if (mem <= 4 || cores <= 4) return 'medium';
     if (mem <= 8 || cores <= 6) return 'high';
     return 'ultra';
@@ -75,6 +76,7 @@ export function detectDefaultGraphicsQuality(): GraphicsQuality {
 export interface GameSettings {
   controlScheme: ControlScheme;
   cameraMode: CameraMode;
+  freeLookEnabled: boolean;
   graphicsQuality: GraphicsQuality;
   fpsLimit: FpsLimit;
   lightingPreset: LightingPreset;
@@ -178,6 +180,7 @@ export function defaultSettings(): GameSettings {
   return {
     controlScheme: 'mouse-keyboard',
     cameraMode: 'third-person',
+    freeLookEnabled: false,
     graphicsQuality: detectDefaultGraphicsQuality(),
     fpsLimit: 'unlimited',
     lightingPreset: 'golden',
@@ -226,10 +229,15 @@ export function sanitizeGameSettings(
       parsed.cameraMode === 'first-person' || parsed.cameraMode === 'third-person'
         ? parsed.cameraMode
         : base.cameraMode,
+    freeLookEnabled:
+      typeof parsed.freeLookEnabled === 'boolean'
+        ? parsed.freeLookEnabled
+        : base.freeLookEnabled,
     graphicsQuality:
       parsed.graphicsQuality === 'ultra' ||
       parsed.graphicsQuality === 'high' ||
-      parsed.graphicsQuality === 'medium'
+      parsed.graphicsQuality === 'medium' ||
+      parsed.graphicsQuality === 'performance'
         ? parsed.graphicsQuality
         : base.graphicsQuality,
     fpsLimit:

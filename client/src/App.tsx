@@ -729,6 +729,8 @@ export default function App() {
       screen === 'playing_practice' ||
       screen === 'playing_tutorial' ||
       screen === 'playing_online';
+    const shouldReleasePointerLock =
+      !isPlaying || isMatchOverlayOpen || chatOpen || isMatchOver;
     inputRef.current?.setEnabled(
       isSceneReady &&
         isPlaying &&
@@ -737,9 +739,10 @@ export default function App() {
         !isReplayActive &&
         !isIntroActive &&
         !isTransitionCovering,
+      shouldReleasePointerLock,
     );
-    if ((isReplayActive || isIntroActive || isMatchOverlayOpen) && document.pointerLockElement) {
-      document.exitPointerLock?.();
+    if (shouldReleasePointerLock && document.pointerLockElement) {
+      inputRef.current?.releasePointerLockForUi();
     }
     if (!isPlaying) {
       sceneRef.current?.setTutorialTarget(null);
@@ -763,6 +766,7 @@ export default function App() {
     screen,
     isMatchOverlayOpen,
     chatOpen,
+    isMatchOver,
     isReplayActive,
     isIntroActive,
     isTransitionCovering,
@@ -781,10 +785,13 @@ export default function App() {
     inputRef.current?.setSensitivity(settings.mouseSensitivity);
     inputRef.current?.setDeadzone(settings.gamepadDeadzone);
     inputRef.current?.setCameraMode(settings.cameraMode);
+    inputRef.current?.setFreeLookEnabled(settings.freeLookEnabled);
     inputRef.current?.setTouchMode(touchControlsActive);
     vibrationRef.current = settings.gamepadVibration;
     sceneRef.current?.setCameraMode(settings.cameraMode);
     sceneRef.current?.setGraphicsQuality(settings.graphicsQuality);
+    document.documentElement.dataset.perfMode =
+      settings.graphicsQuality === 'performance' ? 'true' : 'false';
     if (screen !== 'locker') {
       sceneRef.current?.setCourtTheme(activeCourtTheme);
     }
@@ -1410,6 +1417,7 @@ export default function App() {
       settingsRef.current.controlBindings,
     );
     inputCtrl.setCameraMode(settingsRef.current.cameraMode);
+    inputCtrl.setFreeLookEnabled(settingsRef.current.freeLookEnabled);
     inputCtrl.setTouchMode(touchControlsActive);
     inputCtrl.setActionCallbacks({
       onToggleCamera: () => {
@@ -1418,6 +1426,9 @@ export default function App() {
           ...s,
           cameraMode: s.cameraMode === 'first-person' ? 'third-person' : 'first-person',
         }));
+      },
+      onFreeLookChange: (enabled) => {
+        setSettings((s) => (s.freeLookEnabled === enabled ? s : { ...s, freeLookEnabled: enabled }));
       },
       onToggleSettings: () => {
         soundEngine.playUiClick();

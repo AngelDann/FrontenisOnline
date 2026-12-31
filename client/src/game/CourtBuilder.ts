@@ -406,6 +406,26 @@ export function buildFrontenisCourt(
   const sunShaftMaterials: THREE.ShaderMaterial[] = [];
   const sunShaftMeshes: THREE.Mesh[] = [];
   const reflectSkipObjects: THREE.Object3D[] = [];
+  const perfHiddenExtras: THREE.Object3D[] = [];
+  const pbrSimplifiable: Array<{
+    mat: THREE.MeshStandardMaterial;
+    normalMap: THREE.Texture | null;
+    roughnessMap: THREE.Texture | null;
+    aoMap: THREE.Texture | null;
+    normalRoughness: number;
+    perfRoughness: number;
+  }> = [];
+
+  const registerPerfPbr = (mat: THREE.MeshStandardMaterial, perfRoughness: number) => {
+    pbrSimplifiable.push({
+      mat,
+      normalMap: mat.normalMap,
+      roughnessMap: mat.roughnessMap,
+      aoMap: mat.aoMap,
+      normalRoughness: mat.roughness,
+      perfRoughness,
+    });
+  };
 
   let volumetricsEnabled = true;
   let activeLightingPreset: LightingPreset = 'golden';
@@ -516,6 +536,7 @@ export function buildFrontenisCourt(
   grass.position.set(10, -0.05, 16);
   grass.receiveShadow = true;
   courtGroup.add(grass);
+  registerPerfPbr(grassMat, 0.94);
 
   // Concrete perimeter curb edging along contracancha & front apron
   const concreteMat = new THREE.MeshStandardMaterial({
@@ -557,6 +578,7 @@ export function buildFrontenisCourt(
   courtFloor.position.set(floorWidth / 2 - 0.1, 0, COURT_LENGTH / 2 + 0.5);
   courtFloor.receiveShadow = true;
   courtGroup.add(courtFloor);
+  registerPerfPbr(floorMat, 0.82);
 
   // Planar Fresnel + roughness-masked reflection (multisample 0 + selective culling saves ~40% GPU)
   const reflectorGeo = new THREE.PlaneGeometry(floorWidth, floorLength);
@@ -623,6 +645,7 @@ export function buildFrontenisCourt(
   frontis.receiveShadow = true;
   frontis.castShadow = true;
   courtGroup.add(frontis);
+  registerPerfPbr(frontisMat, 0.85);
 
   // Top concrete coping cap trim & rear structural buttress pilasters fused into 1 draw call
   const concreteParts: THREE.BoxGeometry[] = [];
@@ -668,6 +691,7 @@ export function buildFrontenisCourt(
   chapa.receiveShadow = true;
   chapa.castShadow = true;
   courtGroup.add(chapa);
+  registerPerfPbr(chapaMat, 0.48);
 
   // Red official boundary lines on frontis (fused)
   const redMat = new THREE.MeshStandardMaterial({
@@ -708,6 +732,7 @@ export function buildFrontenisCourt(
   leftWall.receiveShadow = true;
   leftWall.castShadow = true;
   courtGroup.add(leftWall);
+  registerPerfPbr(leftWallMat, 0.85);
 
   // Crisp left wall signage
   if (!art) {
@@ -766,6 +791,7 @@ export function buildFrontenisCourt(
   backWall.position.set(COURT_WIDTH / 2, WALL_HEIGHT / 2, COURT_LENGTH);
   backWall.rotation.y = Math.PI;
   courtGroup.add(backWall);
+  registerPerfPbr(backWallMat, 0.85);
 
   const BACK_WALL_OUTER_OPACITY = 0.22;
   const BACK_WALL_BORDER_OPACITY = 0.48;
@@ -955,6 +981,7 @@ export function buildFrontenisCourt(
     );
     courtGroup.add(benches);
     reflectSkipObjects.push(benches);
+    perfHiddenExtras.push(benches);
   }
 
   // Stadium floodlight towers (batched poles/arms/heads/LEDs + volumetric cones)
@@ -1109,6 +1136,7 @@ export function buildFrontenisCourt(
     const treesGroup = buildInstancedTrees(treeCoords, trunkMat, foliageMat, contactAoTex);
     courtGroup.add(treesGroup);
     reflectSkipObjects.push(treesGroup);
+    perfHiddenExtras.push(treesGroup);
 
     bushMat = applySubsurfaceScattering(
       new THREE.MeshStandardMaterial({
@@ -1151,6 +1179,7 @@ export function buildFrontenisCourt(
       bushes.receiveShadow = false;
       courtGroup.add(bushes);
       reflectSkipObjects.push(bushes);
+      perfHiddenExtras.push(bushes);
     }
   }
 
@@ -1161,6 +1190,31 @@ export function buildFrontenisCourt(
   courtGroup.add(crowd.group);
   reflectSkipObjects.push(crowd.group);
   scene.add(courtGroup);
+
+  const syncPerformanceMaterials = () => {
+    const isPerf = activeQuality === 'performance';
+    for (const entry of pbrSimplifiable) {
+      const targetNormal = isPerf ? null : entry.normalMap;
+      const targetRoughMap = isPerf ? null : entry.roughnessMap;
+      const targetAoMap = isPerf ? null : entry.aoMap;
+      const changed =
+        entry.mat.normalMap !== targetNormal ||
+        entry.mat.roughnessMap !== targetRoughMap ||
+        entry.mat.aoMap !== targetAoMap;
+      if (changed) {
+        entry.mat.normalMap = targetNormal;
+        entry.mat.roughnessMap = targetRoughMap;
+        entry.mat.aoMap = targetAoMap;
+        entry.mat.needsUpdate = true;
+      }
+      if (isPerf) {
+        entry.mat.roughness =
+          entry.mat === floorMat && activeLightingPreset === 'rain' ? 0.52 : entry.perfRoughness;
+      } else if (changed && entry.mat !== floorMat && entry.mat !== grassMat) {
+        entry.mat.roughness = entry.normalRoughness;
+      }
+    }
+  };
 
   const syncVolumetricsVisibility = () => {
     const showFlood =
@@ -1459,6 +1513,7 @@ export function buildFrontenisCourt(
     crowd.setPreset(preset);
 
     syncVolumetricsVisibility();
+    syncPerformanceMaterials();
   };
 
   return {
@@ -1473,10 +1528,16 @@ export function buildFrontenisCourt(
     },
     setQuality(quality: GraphicsQuality) {
       activeQuality = quality;
-      reflector.visible = quality !== 'medium';
-      volumetricsEnabled = quality !== 'medium';
+      const isPerf = quality === 'performance';
+      reflector.visible = quality !== 'medium' && !isPerf;
+      volumetricsEnabled = quality !== 'medium' && !isPerf;
+      for (const obj of perfHiddenExtras) {
+        obj.visible = !isPerf;
+      }
+      decor?.setPerformanceMode(isPerf);
       crowd.setQuality(quality);
       syncVolumetricsVisibility();
+      syncPerformanceMaterials();
     },
     setLightingPreset: applyLightingPreset,
     setRearWallCameraZ(cameraZ: number) {
@@ -1499,8 +1560,10 @@ export function buildFrontenisCourt(
     update(dt: number, elapsedTime: number) {
       decor?.update(dt, elapsedTime);
       crowd.update(dt, elapsedTime);
-      for (const mat of volumetricMaterials) {
-        mat.uniforms.uTime.value = elapsedTime;
+      if (volumetricsEnabled) {
+        for (const mat of volumetricMaterials) {
+          mat.uniforms.uTime.value = elapsedTime;
+        }
       }
     },
     dispose() {

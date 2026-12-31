@@ -503,12 +503,14 @@ export function buildCourtEnvironment(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   initialPreset: LightingPreset = 'golden',
+  initialQuality: GraphicsQuality = 'high',
 ): EnvironmentHandle {
   const disposables: Array<{ dispose(): void }> = [];
   const envCache = new Map<LightingPreset, THREE.WebGLRenderTarget>();
   const sunDirection = DEFAULT_SUN_DIRECTION.clone();
   let currentPreset: LightingPreset = initialPreset;
-  let highShadows = true;
+  let currentQuality: GraphicsQuality = initialQuality;
+  let highShadows = initialQuality === 'ultra' || initialQuality === 'high';
 
   const bgColor = new THREE.Color();
   const fog = new THREE.FogExp2('#c2a595', 0.0045);
@@ -542,6 +544,7 @@ export function buildCourtEnvironment(
       uCloudSpeed: { value: 1.0 },
       uStarIntensity: { value: 0.0 },
       uIsNight: { value: 0.0 },
+      uLowQuality: { value: initialQuality === 'performance' ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
@@ -573,6 +576,7 @@ export function buildCourtEnvironment(
       uniform float uCloudSpeed;
       uniform float uStarIntensity;
       uniform float uIsNight;
+      uniform float uLowQuality;
       varying vec3 vWorldDir;
 
       float hash(vec2 p) {
@@ -622,20 +626,22 @@ export function buildCourtEnvironment(
         }
         sky += (sunHalo + sunTight + sunCore) * smoothstep(-0.08, 0.06, elev);
 
-        // Precomputed tileable FBM noise texture lookup (2 fetches instead of 8 procedural octaves)
+        // Precomputed tileable FBM noise texture lookup (1 fetch in performance mode, 2 normally)
         float cloudMask = 0.0;
         if (elev > 0.02) {
           vec2 cloudUv = dir.xz / (elev + 0.18) * 0.36;
           cloudUv += vec2(uTime * 0.003 * uCloudSpeed, uTime * 0.001 * uCloudSpeed);
           float c1 = texture2D(uCloudNoise, cloudUv).r;
-          float c2 = texture2D(uCloudNoise, cloudUv * 1.95 - vec2(uTime * 0.002 * uCloudSpeed, 0.0)).g;
+          float cBlend = uLowQuality > 0.5
+            ? c1
+            : c1 * 0.72 + texture2D(uCloudNoise, cloudUv * 1.95 - vec2(uTime * 0.002 * uCloudSpeed, 0.0)).g * 0.28;
           float cloudLo = max(0.08, 0.45 - uCloudCover);
           float cloudHi = max(cloudLo + 0.18, 0.74 - uCloudCover * 0.65);
-          float cloudDensity = smoothstep(cloudLo, cloudHi, c1 * 0.72 + c2 * 0.28);
+          float cloudDensity = smoothstep(cloudLo, cloudHi, cBlend);
           cloudDensity *= smoothstep(0.02, 0.18, elev) * smoothstep(0.95, 0.35, elev);
           cloudMask = cloudDensity;
 
-          if (uStarIntensity > 0.01) {
+          if (uStarIntensity > 0.01 && uLowQuality < 0.5) {
             vec2 skyAng = vec2(atan(dir.z, dir.x), asin(clamp(elev, 0.0, 1.0)));
             float s1 = starLayer(skyAng * 58.0, 0.88, 0.14, uTime);
             float s2 = starLayer(skyAng * 105.0 + vec2(19.3, 7.1), 0.91, 0.11, uTime * 1.3);
@@ -720,15 +726,28 @@ export function buildCourtEnvironment(
     stadiumLights.push(pt);
   }
 
+  const PERF_LIGHT_COMP: Record<
+    LightingPreset,
+    { sun: number; hemi: number; hemiSky?: string; hemiGround?: string }
+  > = {
+    morning: { sun: 3.9, hemi: 2.15 },
+    golden: { sun: 3.15, hemi: 1.78 },
+    night: { sun: 3.05, hemi: 1.42, hemiSky: '#6388be', hemiGround: '#24344f' },
+    rain: { sun: 2.55, hemi: 1.78 },
+    snow: { sun: 2.85, hemi: 2.15 },
+  };
+
   const applyPreset = (preset: LightingPreset) => {
     currentPreset = preset;
     const cfg = PRESETS[preset];
+    const isPerf = currentQuality === 'performance';
 
     bgColor.set(cfg.background);
     fog.color.set(cfg.fogColor);
     fog.density = cfg.fogDensity;
     renderer.toneMappingExposure = cfg.exposure;
     skylineMat.color.set(cfg.skylineTint);
+    skyline.visible = !isPerf;
 
     // Update sky dome uniforms
     const skyBodyDir = new THREE.Vector3(...cfg.skyBodyPos).normalize();
@@ -754,45 +773,64 @@ export function buildCourtEnvironment(
     skyMat.uniforms.uCloudSpeed.value = cfg.cloudSpeed;
     skyMat.uniforms.uStarIntensity.value = cfg.starIntensity;
     skyMat.uniforms.uIsNight.value = cfg.isNight;
+    skyMat.uniforms.uLowQuality.value = isPerf ? 1.0 : 0.0;
 
-    // Lazy-cached PMREM HDRI environment
-    let envRT = envCache.get(preset);
-    if (!envRT) {
-      envRT = generatePresetPMREM(renderer, cfg);
-      envCache.set(preset, envRT);
+    // Lazy-cached PMREM HDRI environment (disabled in performance mode to eliminate per-pixel IBL cubeUV sampling)
+    if (isPerf) {
+      scene.environment = null;
+      scene.environmentIntensity = 0;
+    } else {
+      let envRT = envCache.get(preset);
+      if (!envRT) {
+        envRT = generatePresetPMREM(renderer, cfg);
+        envCache.set(preset, envRT);
+      }
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = cfg.envIntensity;
     }
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = cfg.envIntensity;
 
-    // Update lights
+    // Update lights (in performance mode: 1 DirectionalLight + 1 HemisphereLight only, compensated cleanly)
     sunLight.position.set(...cfg.keyLightPos);
     sunLight.target.position.set(...cfg.keyLightTarget);
     sunLight.target.updateMatrixWorld();
     sunLight.color.set(cfg.keyLightColor);
-    sunLight.intensity = cfg.keyLightIntensity;
+    sunLight.castShadow = !isPerf;
     sunLight.shadow.radius = highShadows ? cfg.shadowRadiusHigh : cfg.shadowRadiusLow;
 
-    hemiLight.color.set(cfg.hemiSky);
-    hemiLight.groundColor.set(cfg.hemiGround);
-    hemiLight.intensity = cfg.hemiIntensity;
+    if (isPerf) {
+      const comp = PERF_LIGHT_COMP[preset];
+      sunLight.intensity = comp.sun;
+      hemiLight.color.set(comp.hemiSky ?? cfg.hemiSky);
+      hemiLight.groundColor.set(comp.hemiGround ?? cfg.hemiGround);
+      hemiLight.intensity = comp.hemi;
+      coolFill.visible = false;
+      floodBounce.visible = false;
+      for (const pt of stadiumLights) pt.visible = false;
+    } else {
+      sunLight.intensity = cfg.keyLightIntensity;
+      hemiLight.color.set(cfg.hemiSky);
+      hemiLight.groundColor.set(cfg.hemiGround);
+      hemiLight.intensity = cfg.hemiIntensity;
 
-    coolFill.position.set(...cfg.fillPos);
-    coolFill.color.set(cfg.fillColor);
-    coolFill.intensity = cfg.fillIntensity;
+      coolFill.visible = true;
+      coolFill.position.set(...cfg.fillPos);
+      coolFill.color.set(cfg.fillColor);
+      coolFill.intensity = cfg.fillIntensity;
 
-    floodBounce.position.set(...cfg.floodBouncePos);
-    floodBounce.color.set(cfg.floodBounceColor);
-    floodBounce.intensity = cfg.floodBounceIntensity;
-    floodBounce.distance = cfg.floodBounceDistance;
-    floodBounce.decay = cfg.floodBounceDecay;
-    floodBounce.visible = cfg.floodBounceIntensity > 0.01;
+      floodBounce.position.set(...cfg.floodBouncePos);
+      floodBounce.color.set(cfg.floodBounceColor);
+      floodBounce.intensity = cfg.floodBounceIntensity;
+      floodBounce.distance = cfg.floodBounceDistance;
+      floodBounce.decay = cfg.floodBounceDecay;
+      floodBounce.visible = cfg.floodBounceIntensity > 0.01;
 
-    for (const pt of stadiumLights) {
-      pt.color.set(cfg.stadiumColor);
-      pt.intensity = cfg.stadiumIntensity;
-      pt.distance = cfg.stadiumDecay > 0 ? cfg.stadiumDistance : 42;
-      pt.decay = cfg.stadiumDecay;
-      pt.visible = cfg.stadiumIntensity > 0.01;
+      for (const pt of stadiumLights) {
+        pt.color.set(cfg.stadiumColor);
+        pt.intensity = cfg.stadiumIntensity;
+        pt.distance = cfg.stadiumDecay > 0 ? cfg.stadiumDistance : 42;
+        pt.decay = cfg.stadiumDecay;
+        pt.visible = cfg.stadiumIntensity > 0.01;
+      }
     }
   };
 
@@ -808,15 +846,25 @@ export function buildCourtEnvironment(
       skyMat.uniforms.uTime.value = elapsed;
     },
     setShadowQuality(quality: GraphicsQuality) {
-      highShadows = quality !== 'medium';
-      const targetSize = quality === 'ultra' ? 2048 : 1024;
-      if (sunLight.shadow.mapSize.x !== targetSize) {
-        sunLight.shadow.mapSize.set(targetSize, targetSize);
-        sunLight.shadow.map?.dispose();
-        sunLight.shadow.map = null;
+      currentQuality = quality;
+      const isPerf = quality === 'performance';
+      highShadows = quality === 'ultra' || quality === 'high';
+      if (isPerf) {
+        sunLight.castShadow = false;
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+      } else {
+        sunLight.castShadow = true;
+        const targetSize = quality === 'ultra' ? 2048 : 1024;
+        if (sunLight.shadow.mapSize.x !== targetSize) {
+          sunLight.shadow.mapSize.set(targetSize, targetSize);
+          sunLight.shadow.map?.dispose();
+          sunLight.shadow.map = null;
+        }
       }
-      const cfg = PRESETS[currentPreset];
-      sunLight.shadow.radius = highShadows ? cfg.shadowRadiusHigh : cfg.shadowRadiusLow;
+      applyPreset(currentPreset);
     },
     setPreset(preset: LightingPreset) {
       applyPreset(preset);

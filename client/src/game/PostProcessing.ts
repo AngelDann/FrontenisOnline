@@ -293,9 +293,9 @@ export class PostProcessingPipeline {
     const prevQuality = this.quality;
     this.quality = quality;
 
-    if (quality === 'medium') {
+    if (quality === 'medium' || quality === 'performance') {
       this.useComposer = false;
-      // Release all offscreen FBOs so 4 GB integrated systems reclaim VRAM/RAM immediately
+      // Release all offscreen FBOs so integrated GPUs reclaim VRAM/RAM immediately
       this.disposeComposer();
       return;
     }

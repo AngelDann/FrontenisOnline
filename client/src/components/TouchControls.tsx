@@ -197,6 +197,23 @@ export function TouchControls({
     moved: false,
   });
   const [pressedShot, setPressedShot] = useState<string | null>(null);
+  const shotDragRef = useRef<{
+    pointerId: number | null;
+    id: string | null;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    dragging: boolean;
+  }>({
+    pointerId: null,
+    id: null,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    dragging: false,
+  });
 
   useEffect(() => {
     return () => {
@@ -302,13 +319,42 @@ export function TouchControls({
       e.stopPropagation();
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
+      shotDragRef.current = {
+        pointerId: e.pointerId,
+        id,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        dragging: false,
+      };
       setPressedShot(id);
       triggerTouchHaptic(14, hapticsEnabled);
       input?.startTouchShot(type, side);
     },
+    onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = shotDragRef.current;
+      if (drag.pointerId !== e.pointerId || drag.id !== id) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const dx = e.clientX - drag.lastX;
+      const dy = e.clientY - drag.lastY;
+      drag.lastX = e.clientX;
+      drag.lastY = e.clientY;
+      if (!drag.dragging) {
+        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 3) return;
+        drag.dragging = true;
+      }
+      input?.addTouchCameraDelta(dx * 1.15, dy * 1.15);
+    },
     onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       e.preventDefault();
+      if (shotDragRef.current.pointerId === e.pointerId) {
+        shotDragRef.current.pointerId = null;
+        shotDragRef.current.id = null;
+        shotDragRef.current.dragging = false;
+      }
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
@@ -319,10 +365,20 @@ export function TouchControls({
     },
     onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
+      if (shotDragRef.current.pointerId === e.pointerId) {
+        shotDragRef.current.pointerId = null;
+        shotDragRef.current.id = null;
+        shotDragRef.current.dragging = false;
+      }
       setPressedShot((cur) => (cur === id ? null : cur));
       input?.cancelTouchShot();
     },
     onLostPointerCapture: () => {
+      if (shotDragRef.current.id === id) {
+        shotDragRef.current.pointerId = null;
+        shotDragRef.current.id = null;
+        shotDragRef.current.dragging = false;
+      }
       setPressedShot((cur) => (cur === id ? null : cur));
       input?.cancelTouchShot();
     },

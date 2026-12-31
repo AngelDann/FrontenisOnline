@@ -16,6 +16,7 @@ import {
   type SwingSide,
 } from '@frontenis/shared';
 import * as THREE from 'three';
+import type { GraphicsQuality } from '../lib/storage';
 import { DEFAULT_SUN_DIRECTION } from './EnvironmentBuilder';
 import { createBallRubberPBR } from './ProceduralTextures';
 import { applySubsurfaceScattering, updateSubsurfaceScattering } from './Shaders';
@@ -335,6 +336,7 @@ export class BallRenderer {
   private qualityTimer = 0;
   private qualityDuration = 0.85;
   private lastSeenShotId = 0;
+  private isPerfQuality = false;
 
   constructor(scene: THREE.Scene) {
     const ballPBR = createBallRubberPBR();
@@ -607,6 +609,20 @@ export class BallRenderer {
     scene.add(this.group);
   }
 
+  public setQuality(quality: GraphicsQuality): void {
+    this.isPerfQuality = quality === 'performance';
+    this.ballMesh.castShadow = !this.isPerfQuality;
+    if (this.isPerfQuality) {
+      this.velocityStreak.visible = false;
+      this.velocityStreakMat.opacity = 0;
+      this.ballHalo.visible = false;
+      this.ballHaloMat.opacity = 0;
+      this.trailGlowMesh.count = 0;
+    } else {
+      this.ballHalo.visible = true;
+    }
+  }
+
   public setBallType(ballType?: BallType): void {
     const resolved = resolveBallType(ballType);
     if (resolved === this.activeBallType) return;
@@ -667,7 +683,7 @@ export class BallRenderer {
       this.ballMesh.rotation.y += dt * 1.1;
     }
 
-    if (ball.speedKmh > 65) {
+    if (!this.isPerfQuality && ball.speedKmh > 65) {
       this.velDir.set(ball.vx, ball.vy, ball.vz);
       const vLen = this.velDir.length();
       if (vLen > 0.1) {
@@ -761,16 +777,18 @@ export class BallRenderer {
       this.trailRing[this.trailHead].copy(this.ballMesh.position);
       if (this.trailLen < ringSize) this.trailLen += 1;
 
-      this.ballHaloMat.opacity = qStyle.haloOpacity;
-      this.ballHaloMat.color.set(
-        hasSlice && quality !== 'remate'
-          ? '#67e8f9'
-          : quality === 'bueno'
-            ? ballDef.visual.trailOuterColor
-            : qStyle.outer,
-      );
-      const haloPulse = (0.95 + Math.sin(performance.now() * 0.025) * 0.15) * bScale;
-      this.ballHalo.scale.setScalar(haloPulse);
+      if (!this.isPerfQuality) {
+        this.ballHaloMat.opacity = qStyle.haloOpacity;
+        this.ballHaloMat.color.set(
+          hasSlice && quality !== 'remate'
+            ? '#67e8f9'
+            : quality === 'bueno'
+              ? ballDef.visual.trailOuterColor
+              : qStyle.outer,
+        );
+        const haloPulse = (0.95 + Math.sin(performance.now() * 0.025) * 0.15) * bScale;
+        this.ballHalo.scale.setScalar(haloPulse);
+      }
       this.ballMat.emissive.set(
         quality === 'remate'
           ? '#ff6a00'
@@ -791,9 +809,12 @@ export class BallRenderer {
       this.ballMat.emissiveIntensity = ballDef.visual.emissiveIntensity;
     }
 
-    const activeTrailNodes = Math.min(Math.max(0, this.trailLen - 1), qStyle.nodes);
+    const maxNodes = this.isPerfQuality ? Math.min(qStyle.nodes, 6) : qStyle.nodes;
+    const activeTrailNodes = Math.min(Math.max(0, this.trailLen - 1), maxNodes);
     const showGlowLayer =
-      activeTrailNodes > 0 && (quality === 'remate' || quality === 'perfecto' || quality === 'bueno');
+      !this.isPerfQuality &&
+      activeTrailNodes > 0 &&
+      (quality === 'remate' || quality === 'perfecto' || quality === 'bueno');
 
     if (activeTrailNodes > 0) {
       const useBallSignatureTrail = quality === 'bueno' || quality === 'regular';

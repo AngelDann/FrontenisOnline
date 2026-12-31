@@ -12,6 +12,7 @@ export interface ThemeDecor {
   group: THREE.Group;
   update(dt: number, elapsed: number): void;
   setPreset(preset: LightingPreset): void;
+  setPerformanceMode(perf: boolean): void;
   dispose(): void;
 }
 
@@ -46,6 +47,8 @@ export function createThemeDecor(
   const ownTextures: THREE.Texture[] = [];
   const animators: Array<(dt: number, t: number) => void> = [];
   const presetHooks: Array<(preset: LightingPreset) => void> = [];
+  const perfHidden: THREE.Object3D[] = [];
+  let perfMode = false;
 
   const neonBar = (
     w: number,
@@ -121,6 +124,7 @@ export function createThemeDecor(
       s.userData.skipGtao = true;
       group.add(s);
       flames.push({ s, w, h, ph });
+      perfHidden.push(s);
     };
     const r = rng(17);
     for (let z = 1.2; z < COURT_LENGTH; z += 2.4) {
@@ -400,6 +404,7 @@ export function createThemeDecor(
   // Entorno exterior (edificios, torres, árboles, rocas, etc.)
   const scenery = new THREE.Group();
   group.add(scenery);
+  perfHidden.push(scenery);
   addScenery(theme, {
     group: scenery,
     reg: (mat) => neon.push({ mat, base: mat.color.clone() }),
@@ -410,12 +415,19 @@ export function createThemeDecor(
   return {
     group,
     update(dt, elapsed) {
+      if (perfMode) return;
       for (const a of animators) a(dt, elapsed);
     },
     setPreset(preset) {
       const k = neonK[preset];
       for (const n of neon) n.mat.color.copy(n.base).multiplyScalar(k);
       for (const h of presetHooks) h(preset);
+    },
+    setPerformanceMode(perf) {
+      perfMode = perf;
+      for (const obj of perfHidden) {
+        obj.visible = !perf;
+      }
     },
     dispose() {
       for (const t of ownTextures) t.dispose();

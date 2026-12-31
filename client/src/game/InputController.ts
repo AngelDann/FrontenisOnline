@@ -19,6 +19,7 @@ import { gamepadManager } from './GamepadManager';
 export interface InputActionCallbacks {
   onToggleCamera?: () => void;
   onToggleSettings?: () => void;
+  onFreeLookChange?: (enabled: boolean) => void;
 }
 
 export interface ProjectedCourtAim {
@@ -126,6 +127,8 @@ export class InputController {
   private camZoom = 10.5;
   private lookBackBlend = 0;
   private pointerLocked = false;
+  private freeLookEnabled = false;
+  private exitingPointerLockInternally = false;
   private middleDragging = false;
 
   private onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
@@ -140,7 +143,20 @@ export class InputController {
     }
   };
   private onPointerLockChangeBound = () => {
-    this.pointerLocked = document.pointerLockElement === this.element;
+    const wasLocked = this.pointerLocked;
+    const nowLocked = document.pointerLockElement === this.element;
+    this.pointerLocked = nowLocked;
+    if (nowLocked) {
+      this.exitingPointerLockInternally = false;
+    } else if (wasLocked) {
+      const internal = this.exitingPointerLockInternally;
+      this.exitingPointerLockInternally = false;
+      // Si el usuario salió manualmente (ej. Esc en juego activo), desactivar cámara libre persistente
+      if (!internal && this.enabled && this.freeLookEnabled) {
+        this.freeLookEnabled = false;
+        this.callbacks.onFreeLookChange?.(false);
+      }
+    }
   };
   private onTouchStartWindowBound = () => {
     this.lastTouchTime = performance.now();
@@ -244,13 +260,52 @@ export class InputController {
     if (this.cameraMode === mode) return;
     this.cameraMode = mode;
     this.resetFirstPersonLook();
-    if (document.pointerLockElement === this.element) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // ignore
-      }
+    if (!this.freeLookEnabled && document.pointerLockElement === this.element) {
+      this.exitPointerLockInternal();
     }
+  }
+
+  public setFreeLookEnabled(enabled: boolean): void {
+    this.freeLookEnabled = enabled;
+    if (!enabled && this.element && document.pointerLockElement === this.element) {
+      this.exitPointerLockInternal();
+    } else if (enabled && this.enabled && !this.pointerLocked && !this.touchModeEnabled) {
+      this.requestPointerLockSafe();
+    }
+  }
+
+  private requestPointerLockSafe(): void {
+    if (!this.element || this.touchModeEnabled) return;
+    if (document.pointerLockElement === this.element) return;
+    try {
+      const maybePromise = this.element.requestPointerLock?.() as unknown;
+      if (
+        maybePromise &&
+        typeof maybePromise === 'object' &&
+        'catch' in maybePromise &&
+        typeof (maybePromise as Promise<void>).catch === 'function'
+      ) {
+        (maybePromise as Promise<void>).catch(() => {
+          // Navegador requiere gesto del usuario; se reintentará en el siguiente clic/tecla
+        });
+      }
+    } catch {
+      // Navegador no soporta pointer lock o lo bloqueó
+    }
+  }
+
+  private exitPointerLockInternal(): void {
+    if (!this.element || document.pointerLockElement !== this.element) return;
+    this.exitingPointerLockInternally = true;
+    try {
+      document.exitPointerLock?.();
+    } catch {
+      this.exitingPointerLockInternally = false;
+    }
+  }
+
+  public releasePointerLockForUi(): void {
+    this.exitPointerLockInternal();
   }
 
   public setSensitivity(val: number): void {
@@ -312,14 +367,14 @@ export class InputController {
 
   public togglePointerLock(): void {
     if (!this.element) return;
-    try {
-      if (document.pointerLockElement === this.element) {
-        document.exitPointerLock?.();
-      } else {
-        this.element.requestPointerLock?.();
-      }
-    } catch {
-      // Navegador no soporta pointer lock o lo bloqueó
+    if (document.pointerLockElement === this.element) {
+      this.freeLookEnabled = false;
+      this.callbacks.onFreeLookChange?.(false);
+      this.exitPointerLockInternal();
+    } else {
+      this.freeLookEnabled = true;
+      this.callbacks.onFreeLookChange?.(true);
+      this.requestPointerLockSafe();
     }
   }
 
@@ -334,7 +389,7 @@ export class InputController {
     };
   }
 
-  public setEnabled(enabled: boolean): void {
+  public setEnabled(enabled: boolean, releasePointerLock = true): void {
     this.enabled = enabled;
     if (!enabled) {
       this.keys.clear();
@@ -344,13 +399,11 @@ export class InputController {
       this.middleDragging = false;
       this.clearTouchState();
       this.cancelCharge();
-      if (this.element && document.pointerLockElement === this.element) {
-        try {
-          document.exitPointerLock?.();
-        } catch {
-          // ignore
-        }
+      if (releasePointerLock) {
+        this.exitPointerLockInternal();
       }
+    } else if (this.freeLookEnabled && !this.pointerLocked && !this.touchModeEnabled) {
+      this.requestPointerLockSafe();
     }
   }
 
@@ -620,6 +673,9 @@ export class InputController {
       this.togglePointerLock();
       return;
     }
+    if (this.freeLookEnabled && !this.pointerLocked && !this.touchModeEnabled && code !== 'Escape') {
+      this.requestPointerLockSafe();
+    }
     if (this.matchesKey('centerCam', code)) {
       this.resetFirstPersonLook();
       return;
@@ -751,6 +807,9 @@ export class InputController {
       e.preventDefault();
       this.togglePointerLock();
       return;
+    }
+    if (this.freeLookEnabled && !this.pointerLocked && !this.touchModeEnabled) {
+      this.requestPointerLockSafe();
     }
     if (this.matchesMouse('centerCam', e.button)) {
       e.preventDefault();

@@ -105,6 +105,11 @@ class ParticlePool {
 
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  public hasActive(): boolean {
+    return this.activeCount > 0;
   }
 
   public spawn(
@@ -148,10 +153,14 @@ class ParticlePool {
     this.sizes[i] = startSize;
     this.alphas[i] = startAlpha;
     this.colorsDirty = true;
+    this.points.visible = true;
   }
 
   public update(dt: number): void {
-    if (this.activeCount === 0) return;
+    if (this.activeCount === 0) {
+      this.points.visible = false;
+      return;
+    }
 
     for (let i = 0; i < this.capacity; i++) {
       const s = this.slots[i];
@@ -188,6 +197,7 @@ class ParticlePool {
     }
     this.sizeAttr.needsUpdate = true;
     this.alphaAttr.needsUpdate = true;
+    this.points.visible = this.activeCount > 0;
   }
 
   public dispose(): void {
@@ -214,6 +224,7 @@ export class ParticleSystem {
   private snowMat: THREE.ShaderMaterial;
   private glowTex: THREE.CanvasTexture;
   private enabled = true;
+  private quality: GraphicsQuality = 'high';
   private activePreset: LightingPreset = 'golden';
   private tempColor = new THREE.Color();
   private tempNormal = new THREE.Vector3();
@@ -588,16 +599,28 @@ export class ParticleSystem {
     scene.add(this.group);
   }
 
+  private syncVisibility(): void {
+    const isPerf = this.quality === 'performance';
+    this.dustPool.points.visible = !isPerf && this.dustPool.hasActive();
+    this.sparkPool.points.visible = !isPerf && this.sparkPool.hasActive();
+    this.motePoints.visible = !isPerf && this.activePreset !== 'rain' && this.activePreset !== 'snow';
+    this.rainMesh.visible = this.activePreset === 'rain';
+    this.rainSplashMesh.visible = !isPerf && this.activePreset === 'rain';
+    this.snowPoints.visible = this.activePreset === 'snow';
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     this.group.visible = enabled;
   }
 
   public setQuality(quality: GraphicsQuality): void {
-    const scale = quality === 'medium' ? 0.55 : 1.0;
+    this.quality = quality;
+    const scale = quality === 'performance' ? 0.22 : quality === 'medium' ? 0.55 : 1.0;
     this.rainGeo.setDrawRange(0, Math.round(this.rainCount * scale) * 6);
     this.rainSplashGeo.setDrawRange(0, Math.round(this.rainSplashCount * scale) * 6);
     this.snowGeo.setDrawRange(0, Math.round(this.snowCount * scale));
+    this.syncVisibility();
   }
 
   public setLightingPreset(preset: LightingPreset): void {
@@ -609,10 +632,7 @@ export class ParticleSystem {
     } else {
       this.moteMat.uniforms.uColor.value.set('#ffe0a3');
     }
-    this.motePoints.visible = preset !== 'rain' && preset !== 'snow';
-    this.rainMesh.visible = preset === 'rain';
-    this.rainSplashMesh.visible = preset === 'rain';
-    this.snowPoints.visible = preset === 'snow';
+    this.syncVisibility();
   }
 
   public emitWallImpact(
@@ -623,7 +643,7 @@ export class ParticleSystem {
     intensity = 0.7,
     isChapa = false,
   ): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.quality === 'performance') return;
     this.tempNormal.copy(normal).normalize();
 
     if (isChapa) {
@@ -718,7 +738,7 @@ export class ParticleSystem {
   }
 
   public emitFloorBounce(x: number, z: number, intensity = 0.6): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.quality === 'performance') return;
     const count = Math.round(10 + intensity * 6);
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
@@ -755,7 +775,7 @@ export class ParticleSystem {
     quality: ShotQuality,
     effectActive: boolean,
   ): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.quality === 'performance') return;
     const isSmash = quality === 'remate';
     const isPerfect = quality === 'perfecto';
     const count = isSmash ? 34 : isPerfect ? 24 : quality === 'bueno' ? 16 : 10;
@@ -818,7 +838,7 @@ export class ParticleSystem {
   }
 
   public emitJumpDust(x: number, z: number, isLanding: boolean): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.quality === 'performance') return;
     const count = isLanding ? 20 : 14;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
@@ -855,7 +875,7 @@ export class ParticleSystem {
     vz: number,
     sprinting: boolean,
   ): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.quality === 'performance') return;
     const count = sprinting ? 6 : 3;
     const speed = Math.max(0.1, Math.hypot(vx, vz));
     const bx = -vx / speed;
@@ -889,14 +909,18 @@ export class ParticleSystem {
 
   public update(dt: number, elapsedTime: number): void {
     if (!this.enabled) return;
-    this.dustPool.update(dt);
-    this.sparkPool.update(dt);
+    if (this.quality !== 'performance') {
+      this.dustPool.update(dt);
+      this.sparkPool.update(dt);
+    }
     if (this.motePoints.visible) {
       this.moteMat.uniforms.uTime.value = elapsedTime;
     }
     if (this.rainMesh.visible) {
       this.rainMat.uniforms.uTime.value = elapsedTime;
-      this.rainSplashMat.uniforms.uTime.value = elapsedTime;
+      if (this.rainSplashMesh.visible) {
+        this.rainSplashMat.uniforms.uTime.value = elapsedTime;
+      }
     }
     if (this.snowPoints.visible) {
       this.snowMat.uniforms.uTime.value = elapsedTime;

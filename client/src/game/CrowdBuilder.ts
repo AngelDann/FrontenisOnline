@@ -319,6 +319,8 @@ export function buildCrowdAndBleachers(theme: CourtTheme): CrowdHandle {
   let smoothBallX = 5;
   let idleAccumDt = 0;
   let isMediumQuality = false;
+  let isPerfQuality = false;
+  let lastElapsedTime = 0;
 
   const REACTION_DURATIONS: Record<CrowdReactionKind, number> = {
     hard_hit: 0.72,
@@ -493,11 +495,20 @@ export function buildCrowdAndBleachers(theme: CourtTheme): CrowdHandle {
   return {
     group,
     update(dt, elapsedTime) {
+      lastElapsedTime = elapsedTime;
+      if (isPerfQuality) return;
       updatePoses(dt, elapsedTime, false);
     },
     setQuality(quality) {
+      const wasPerf = isPerfQuality;
       isMediumQuality = quality === 'medium';
-      bodies.castShadow = quality !== 'medium';
+      isPerfQuality = quality === 'performance';
+      bodies.visible = !isPerfQuality;
+      heads.visible = !isPerfQuality;
+      bodies.castShadow = quality === 'ultra' || quality === 'high';
+      if (wasPerf && !isPerfQuality) {
+        updatePoses(0.016, lastElapsedTime, true);
+      }
     },
     triggerReaction(kind, intensity = 0.85, originZ) {
       const priority: Record<CrowdReactionKind, number> = {
