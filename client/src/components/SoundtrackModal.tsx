@@ -148,7 +148,7 @@ export function SoundtrackModal({
                 Banda Sonora &amp; Créditos
               </h2>
               <p className="text-xs text-slate-300 mt-1 truncate">
-                {SOUNDTRACK_TRACKS.length} pistas · NCS: The Top 50 Biggest Songs
+                {SOUNDTRACK_TRACKS.length} pistas · NCS Top 50 · Drift Phonk · Dance Rock · Pop y más
               </p>
             </div>
           </div>
