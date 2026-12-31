@@ -13,6 +13,7 @@ import {
   type LeaderboardResponse,
   type LeaderboardSort,
   type MatchFormat,
+  type PlayTier,
   type PlayerMatchStats,
   type PlayerRankingUpdate,
   type RacketId,
@@ -68,6 +69,7 @@ export interface RecordPlayerMatchInput {
   isRegistered: boolean;
   won: boolean;
   isOnline: boolean;
+  playTier?: PlayTier;
   format: MatchFormat;
   botDifficulty?: BotDifficulty;
   setsWon: number;
@@ -374,6 +376,7 @@ export class LeaderboardStore {
       const breakdown = calculateMatchPoints({
         won: matchInput.won,
         isOnline: matchInput.isOnline,
+        playTier: matchInput.playTier,
         format: matchInput.format,
         botDifficulty: matchInput.botDifficulty,
         setsWon: clampInt(matchInput.setsWon, 0, 3),

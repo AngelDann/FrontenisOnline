@@ -1,4 +1,4 @@
-import { resolveCharacterId, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type PlayTier, type PlayerProfile } from '@frontenis/shared';
+import { COURT_THEME_IDS, resolveCharacterId, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type CourtThemeId, type PlayTier, type PlayerProfile } from '@frontenis/shared';
 import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
 import {
   getTouchLayoutPreset,
@@ -44,11 +44,12 @@ function writeGuestCookie(profile: PlayerProfile): void {
 }
 
 export type GraphicsQuality = 'ultra' | 'high' | 'medium';
+export type FpsLimit = 30 | 60 | 'unlimited';
 export type LightingPreset = 'morning' | 'golden' | 'night';
-export type CourtTheme = 'clasica' | 'pelotari' | 'alba' | 'kai' | 'bruno';
+export type CourtTheme = CourtThemeId;
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 export type TouchControlsSize = 'compact' | 'normal' | 'large';
-export const COURT_THEME_IDS: readonly CourtTheme[] = ['clasica', 'pelotari', 'alba', 'kai', 'bruno'];
+export { COURT_THEME_IDS };
 
 /**
  * Estima una calidad inicial apropiada para el hardware del usuario (ej. móvil, 4 GB RAM / iGPU).
@@ -76,6 +77,7 @@ export interface GameSettings {
   controlScheme: ControlScheme;
   cameraMode: CameraMode;
   graphicsQuality: GraphicsQuality;
+  fpsLimit: FpsLimit;
   lightingPreset: LightingPreset;
   courtTheme: CourtTheme;
   muted: boolean;
@@ -178,6 +180,7 @@ export function defaultSettings(): GameSettings {
     controlScheme: 'mouse-keyboard',
     cameraMode: 'third-person',
     graphicsQuality: detectDefaultGraphicsQuality(),
+    fpsLimit: 'unlimited',
     lightingPreset: 'golden',
     courtTheme: 'clasica',
     muted: false,
@@ -230,6 +233,12 @@ export function sanitizeGameSettings(
       parsed.graphicsQuality === 'medium'
         ? parsed.graphicsQuality
         : base.graphicsQuality,
+    fpsLimit:
+      parsed.fpsLimit === 30 ||
+      parsed.fpsLimit === 60 ||
+      parsed.fpsLimit === 'unlimited'
+        ? parsed.fpsLimit
+        : base.fpsLimit,
     lightingPreset:
       parsed.lightingPreset === 'morning' ||
       parsed.lightingPreset === 'night' ||

@@ -718,6 +718,7 @@ export class FrontenisScene {
   private renderWithPostProcessing(dt: number, sprintBlur: number): void {
     this.elapsedTime += dt;
     this.environment.update(dt);
+    this.court.setRearWallCameraZ(this.camera.position.z);
     this.court.update(dt, this.elapsedTime);
     this.particles.update(dt, this.elapsedTime);
 
@@ -1192,7 +1193,7 @@ export class FrontenisScene {
         const rawCamZ = localPlayer.z + cosY * orbitZoom;
 
         const clampedCamX = clamp(rawCamX, 0.9, 24.0);
-        const clampedCamZ = clamp(rawCamZ, 1.2, COURT_LENGTH + 6.5);
+        const clampedCamZ = Math.max(1.2, rawCamZ);
 
         this.camTargetPos.set(clampedCamX + shakeX, camHeight + shakeY, clampedCamZ);
         const lookAheadDist = 11.0;
@@ -1214,7 +1215,7 @@ export class FrontenisScene {
         const focusX = baseFocusX + (chargedFocusX - baseFocusX) * this.chargeFocusBlend * 0.65;
 
         const focusZ = localPlayer
-          ? clamp(localPlayer.z + orbitZoom, 14.5, COURT_LENGTH + 6.0)
+          ? Math.max(14.5, localPlayer.z + orbitZoom)
           : 31.0;
         const playerJumpY = localPlayer?.y ?? 0;
         const focusY = localPlayer

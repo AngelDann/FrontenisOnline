@@ -1,5 +1,6 @@
-import { resolvePlayTier } from '@frontenis/shared';
+import { resolveCourtThemeId, resolvePlayTier } from '@frontenis/shared';
 import type {
+  CourtThemeId,
   GameMode,
   MatchConfig,
   PlayTier,
@@ -43,13 +44,15 @@ export class RoomManager {
       if (!room.isPublic) continue;
       const canJoinLobby = room.status === 'lobby' && room.humanCount < room.maxPlayers;
       const canJoinQueue = room.allowQueue && room.totalHumans < room.maxOccupancy;
-      if (canJoinLobby || canJoinQueue) {
+      const canReplaceBot = room.hasReplaceableBot;
+      if (canJoinLobby || canJoinQueue || canReplaceBot) {
         out.push(room.toSummary());
       }
     }
     return out.sort((a, b) => {
-      if (a.status === 'lobby' && b.status !== 'lobby') return -1;
-      if (a.status !== 'lobby' && b.status === 'lobby') return 1;
+      const rank = (r: RoomSummary) => (r.status === 'lobby' ? 0 : r.canReplaceBot ? 1 : 2);
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
       return b.totalHumans - a.totalHumans;
     });
   }
@@ -129,6 +132,7 @@ export class RoomManager {
     room?: GameRoom;
     asSpectator?: boolean;
     reconnected?: boolean;
+    replacedBot?: boolean;
     error?: string;
   } {
     const code = codeRaw.trim().toUpperCase();
@@ -141,7 +145,7 @@ export class RoomManager {
     }
 
     const returning = room.canReconnect(profile.id) || room.hasPlayer(profile.id);
-    if (!returning && room.status !== 'lobby' && !room.allowQueue) {
+    if (!returning && room.status !== 'lobby' && !room.allowQueue && !room.hasReplaceableBot) {
       return { ok: false, error: 'Esa partida ya comenzó.' };
     }
 
@@ -154,16 +158,42 @@ export class RoomManager {
 
     this.socketToRoom.set(socketId, code);
     this.socketToPlayerId.set(socketId, profile.id);
-    return { ok: true, room, asSpectator: added.asSpectator, reconnected: added.reconnected };
+    return {
+      ok: true,
+      room,
+      asSpectator: added.asSpectator,
+      reconnected: added.reconnected,
+      replacedBot: added.replacedBot,
+    };
   }
 
-  public quickMatch(socketId: string, mode: GameMode, profile: PlayerProfile): GameRoom {
+  public quickMatch(
+    socketId: string,
+    mode: GameMode,
+    profile: PlayerProfile,
+    courtTheme?: CourtThemeId,
+  ): GameRoom {
+    // 1) Priorizar salas públicas casuales en lobby con cupo
     for (const room of this.rooms.values()) {
       if (
         room.isPublic &&
+        !room.isCompetitive &&
         room.status === 'lobby' &&
         room.config.mode === mode &&
         room.humanCount < room.maxPlayers
+      ) {
+        const res = this.joinRoom(socketId, room.code, profile);
+        if (res.ok && res.room) return res.room;
+      }
+    }
+    // 2) En casual, entrar directamente a una partida en curso reemplazando a un COM
+    for (const room of this.rooms.values()) {
+      if (
+        room.isPublic &&
+        !room.isCompetitive &&
+        room.status === 'playing' &&
+        room.config.mode === mode &&
+        room.hasReplaceableBot
       ) {
         const res = this.joinRoom(socketId, room.code, profile);
         if (res.ok && res.room) return res.room;
@@ -179,6 +209,7 @@ export class RoomManager {
         format: mode === '2v2' ? 'set15' : 'quick7',
         botDifficulty: 'medio',
         ballType: 'olimpica',
+        courtTheme: resolveCourtThemeId(courtTheme),
       },
       true,
     );

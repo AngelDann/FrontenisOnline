@@ -8,11 +8,14 @@ import {
   getRequiredSwingSide,
   resolveBallType,
   resolveCharacterId,
+  resolveCourtThemeId,
   resolvePlayTier,
   resolveRacketId,
   type AuthUser,
   type BallType,
   type BotDifficulty,
+  type CourtThemeId,
+  type CourtVoteChoice,
   type EngineParticipant,
   type GameMode,
   type LeaderboardEntry,
@@ -356,6 +359,17 @@ export default function App() {
         ? resolvePlayTier(room.config.playTier)
         : settings.playTier;
   const isCompetitiveMode = activePlayTier === 'competitive';
+  // Cancha efectiva: en partida online o sala manda la config del partido/sala; en menús, la preferencia local.
+  const activeCourtTheme: CourtThemeId =
+    screen === 'playing_online' && matchState?.config.courtTheme
+      ? resolveCourtThemeId(matchState.config.courtTheme)
+      : screen === 'playing_online' && room?.config.courtTheme
+        ? resolveCourtThemeId(room.config.courtTheme)
+        : screen === 'lobby' && room?.config.courtTheme
+          ? resolveCourtThemeId(room.config.courtTheme)
+          : settings.courtTheme;
+  const activeCourtThemeRef = useRef<CourtThemeId>(activeCourtTheme);
+  activeCourtThemeRef.current = activeCourtTheme;
   // Ayudas visuales: siempre activas en tutorial; siempre desactivadas en Competitivo; opcionales en Casual.
   const assistsEnabled =
     screen === 'playing_tutorial' || (!isCompetitiveMode && !settings.noAssists);
@@ -760,11 +774,13 @@ export default function App() {
     vibrationRef.current = settings.gamepadVibration;
     sceneRef.current?.setCameraMode(settings.cameraMode);
     sceneRef.current?.setGraphicsQuality(settings.graphicsQuality);
-    sceneRef.current?.setCourtTheme(settings.courtTheme);
+    if (screen !== 'locker') {
+      sceneRef.current?.setCourtTheme(activeCourtTheme);
+    }
     sceneRef.current?.setLightingPreset(settings.lightingPreset);
     sceneRef.current?.setAssistsEnabled(assistsEnabled);
     saveSettings(settings);
-  }, [settings, assistsEnabled, touchControlsActive]);
+  }, [settings, assistsEnabled, touchControlsActive, activeCourtTheme, screen]);
 
   const cycleLightingPreset = useCallback(() => {
     const order: LightingPreset[] = ['morning', 'golden', 'night'];
@@ -998,8 +1014,13 @@ export default function App() {
         if (cur === 'locker') {
           soundEngine.playUiClick();
           runTransitionRef.current('locker_close', () => {
-            sceneRef.current?.setCourtTheme(settings.courtTheme);
-            setScreen(lockerReturnRef.current);
+            const target = lockerReturnRef.current;
+            const restoreCourt =
+              target === 'lobby' && roomRef.current?.config.courtTheme
+                ? resolveCourtThemeId(roomRef.current.config.courtTheme)
+                : settings.courtTheme;
+            sceneRef.current?.setCourtTheme(restoreCourt);
+            setScreen(target);
           });
           return;
         }
@@ -1238,6 +1259,7 @@ export default function App() {
       replaySessionRef.current.clip = null;
       setReplayUI(null);
       resetMatchTransitionFlags();
+      sceneRef.current?.setCourtTheme(resolveCourtThemeId(state.config.courtTheme));
       sceneRef.current?.resetBallTrail();
       sceneRef.current?.clearPlayerMeshes();
       setMatchState(state);
@@ -1405,6 +1427,7 @@ export default function App() {
     inputRef.current = inputCtrl;
 
     let lastTime = performance.now();
+    let nextFrameAtMs = lastTime;
     let accumulator = 0;
     let uiThrottle = 0;
     let netSendThrottle = 0;
@@ -1415,15 +1438,31 @@ export default function App() {
       const loop = (now: number) => {
         if (cancelled) return;
         rafId = requestAnimationFrame(loop);
+
+        // No gastar GPU/CPU renderizando cuando la pestaña está oculta
+        if (document.hidden) {
+          accumulator = 0;
+          lastTime = now;
+          nextFrameAtMs = now;
+          return;
+        }
+
+        // Límite de FPS configurable (30 / 60 / ilimitado) sin drift en monitores de 60/120/144 Hz
+        const fpsLimit = settingsRef.current.fpsLimit;
+        if (fpsLimit !== 'unlimited') {
+          const intervalMs = 1000 / fpsLimit;
+          if (now < nextFrameAtMs - 1.5) {
+            return;
+          }
+          nextFrameAtMs =
+            now - nextFrameAtMs > intervalMs ? now + intervalMs : nextFrameAtMs + intervalMs;
+        } else {
+          nextFrameAtMs = now;
+        }
+
         const rawDt = (now - lastTime) / 1000;
         lastTime = now;
         const dt = Math.min(rawDt, 0.05);
-
-      // No gastar GPU/CPU renderizando cuando la pestaña está oculta
-      if (document.hidden) {
-        accumulator = 0;
-        return;
-      }
 
       const curScreen = screenRef.current;
 
@@ -1858,15 +1897,33 @@ export default function App() {
               0,
               Math.min(MATCH_INTRO_DURATION, MATCH_INTRO_DURATION - state.phaseTimer),
             );
-            introActiveRef.current = true;
-            introTimeRef.current = serverIntroTime;
-            if (serverIntroTime >= 8.34 && !introLineupWipedRef.current) {
+            // Avanzar localmente con dt para cámara fluida (el servidor envía intro a 10 Hz);
+            // corregir suavemente solo si hay deriva apreciable o salto grande (ej. espectador o pestaña oculta).
+            if (!introActiveRef.current) {
+              introActiveRef.current = true;
+              introTimeRef.current = serverIntroTime;
+            } else {
+              const drift = serverIntroTime - introTimeRef.current;
+              if (Math.abs(drift) > 0.75) {
+                introTimeRef.current = serverIntroTime;
+              } else {
+                introTimeRef.current = Math.min(MATCH_INTRO_DURATION, introTimeRef.current + dt);
+                if (Math.abs(drift) > 0.25) {
+                  introTimeRef.current = Math.max(
+                    0,
+                    Math.min(MATCH_INTRO_DURATION, introTimeRef.current + drift * Math.min(1, dt * 4)),
+                  );
+                }
+              }
+            }
+            const smoothIntroTime = introTimeRef.current;
+            if (smoothIntroTime >= 8.34 && !introLineupWipedRef.current) {
               introLineupWipedRef.current = true;
               runTransitionRef.current('intro_lineup', () => {});
             }
             if (
-              state.phaseTimer <= 0.35 &&
-              state.phaseTimer > 0 &&
+              (smoothIntroTime >= MATCH_INTRO_DURATION - 0.35 ||
+                (state.phaseTimer <= 0.35 && state.phaseTimer > 0)) &&
               !onlineIntroAnticipatedRef.current
             ) {
               onlineIntroAnticipatedRef.current = true;
@@ -1875,20 +1932,13 @@ export default function App() {
             scene.syncIntroAndRender(
               state,
               pid,
-              serverIntroTime,
+              smoothIntroTime,
               isPausedRef.current ? 0 : dt,
             );
             uiThrottle += dt;
             if (uiThrottle >= 0.05) {
               uiThrottle = 0;
-              setMatchState({
-                ...state,
-                scores: { ...state.scores },
-                setsWon: { ...state.setsWon },
-                players: state.players.map((p) => ({ ...p })),
-                ball: { ...state.ball },
-              });
-              setIntroUI(serverIntroTime);
+              setIntroUI(smoothIntroTime);
             }
             return;
           } else if (introActiveRef.current) {
@@ -2150,7 +2200,7 @@ export default function App() {
         const latest = settingsRef.current;
         scene.setCameraMode(latest.cameraMode);
         scene.setGraphicsQuality(latest.graphicsQuality);
-        scene.setCourtTheme(latest.courtTheme);
+        scene.setCourtTheme(activeCourtThemeRef.current);
         scene.setLightingPreset(latest.lightingPreset);
         scene.setAssistsEnabled(assistsEnabledRef.current);
 
@@ -2527,8 +2577,13 @@ export default function App() {
       runTransition(
         saved ? 'customization_save' : 'locker_close',
         () => {
-          sceneRef.current?.setCourtTheme(settings.courtTheme);
-          setScreen(lockerReturnRef.current);
+          const target = lockerReturnRef.current;
+          const restoreCourt =
+            target === 'lobby' && roomRef.current?.config.courtTheme
+              ? resolveCourtThemeId(roomRef.current.config.courtTheme)
+              : settings.courtTheme;
+          sceneRef.current?.setCourtTheme(restoreCourt);
+          setScreen(target);
         },
         saved
           ? { subtitle: `${charDef.name} · ${racketDef.name} · ${courtDef.label}` }
@@ -2964,15 +3019,19 @@ export default function App() {
 
   const handleQuickMatch = useCallback((mode: GameMode) => {
     setLobbyError(null);
-    socketRef.current?.emit('room:quick_match', { mode, profile: profileRef.current }, (res) => {
-      if (!res.ok) setLobbyError(res.error ?? 'No se encontró partida.');
-      else if (res.room) {
-        setChatMessages(res.room.chatHistory ?? []);
-        setChatUnread(0);
-        setRoom(res.room);
-      }
-    });
-  }, []);
+    socketRef.current?.emit(
+      'room:quick_match',
+      { mode, profile: profileRef.current, courtTheme: settings.courtTheme },
+      (res) => {
+        if (!res.ok) setLobbyError(res.error ?? 'No se encontró partida.');
+        else if (res.room) {
+          setChatMessages(res.room.chatHistory ?? []);
+          setChatUnread(0);
+          setRoom(res.room);
+        }
+      },
+    );
+  }, [settings.courtTheme]);
 
   const handleLeaveRoom = useCallback(() => {
     socketRef.current?.emit('room:leave');
@@ -2997,29 +3056,42 @@ export default function App() {
     });
   }, []);
 
-  const handleRematch = useCallback(() => {
-    if (screen === 'playing_online') {
-      socketRef.current?.emit('room:rematch');
-    } else if (screen === 'playing_local') {
-      runTransition(
-        'rematch',
-        () => startLocalMatch(lastSoloConfig, false),
-        {
-          subtitle: `${lastSoloConfig.mode.toUpperCase()} · ${lastSoloConfig.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(lastSoloConfig.ballType).name.toUpperCase()}`,
-        },
-      );
-    } else if (screen === 'playing_practice') {
-      runTransition('rematch', () => startPracticeSession(), {
-        title: 'REINICIAR PRÁCTICA',
-        subtitle: 'FRONTÓN LIBRE',
-      });
-    } else if (screen === 'playing_tutorial') {
-      runTransition('rematch', () => handleStartTutorial(), {
-        title: 'REINICIAR TUTORIAL',
-        subtitle: 'PRÁCTICA EN CANCHA',
-      });
-    }
-  }, [screen, lastSoloConfig, startLocalMatch, startPracticeSession, handleStartTutorial, runTransition]);
+  const handleRematch = useCallback(
+    (nextCourtTheme?: CourtThemeId) => {
+      if (screen === 'playing_online') {
+        socketRef.current?.emit('room:rematch');
+      } else if (screen === 'playing_local') {
+        const nextConfig = nextCourtTheme
+          ? { ...lastSoloConfig, courtTheme: nextCourtTheme }
+          : lastSoloConfig;
+        if (nextCourtTheme) {
+          setSettings((s) => ({ ...s, courtTheme: nextCourtTheme }));
+        }
+        runTransition(
+          'rematch',
+          () => startLocalMatch(nextConfig, false),
+          {
+            subtitle: `${nextConfig.mode.toUpperCase()} · ${nextConfig.ruleSet === 'olimpico' ? 'OLÍMPICO' : 'PREOLÍMPICO'} · ${getBallDef(nextConfig.ballType).name.toUpperCase()}`,
+          },
+        );
+      } else if (screen === 'playing_practice') {
+        runTransition('rematch', () => startPracticeSession(), {
+          title: 'REINICIAR PRÁCTICA',
+          subtitle: 'FRONTÓN LIBRE',
+        });
+      } else if (screen === 'playing_tutorial') {
+        runTransition('rematch', () => handleStartTutorial(), {
+          title: 'REINICIAR TUTORIAL',
+          subtitle: 'PRÁCTICA EN CANCHA',
+        });
+      }
+    },
+    [screen, lastSoloConfig, startLocalMatch, startPracticeSession, handleStartTutorial, runTransition],
+  );
+
+  const handleVoteCourt = useCallback((choice: CourtVoteChoice) => {
+    socketRef.current?.emit('room:vote_court', { choice });
+  }, []);
 
   const isHostOnline = room ? room.hostId === profile.id : false;
   const isSpectatingOnline = Boolean(
@@ -3345,7 +3417,7 @@ export default function App() {
         introUI !== null && (
           <MatchIntroOverlay
             state={matchState}
-            courtTheme={settings.courtTheme}
+            courtTheme={activeCourtTheme}
             introTime={introUI}
             waitingForOthers={screen === 'playing_online' && introWaitingOthers}
             onSkip={handleSkipIntro}
@@ -3572,6 +3644,8 @@ export default function App() {
           allMatchStats={allMatchStats ?? matchState.playerStats}
           rankingUpdate={isSpectatingOnline ? null : lastRankingUpdate}
           onRematch={handleRematch}
+          onVoteCourt={screen === 'playing_online' ? handleVoteCourt : undefined}
+          showLocalCourtVote={screen === 'playing_local'}
           onTurnReady={() => socketRef.current?.emit('room:turn_ready')}
           onPassTurn={() => socketRef.current?.emit('room:pass_turn')}
           onToggleQueueStatus={() => socketRef.current?.emit('room:toggle_queue_status')}

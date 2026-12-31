@@ -45,6 +45,7 @@ export interface CourtHandle {
   setVolumetricsEnabled(enabled: boolean): void;
   setQuality(quality: GraphicsQuality): void;
   setLightingPreset(preset: LightingPreset, lightDir: THREE.Vector3): void;
+  setRearWallCameraZ(cameraZ: number): void;
   triggerCrowdReaction(kind: CrowdReactionKind, intensity?: number, originZ?: number): void;
   setCrowdBallFocus(x: number, y: number, z: number, rallyCount: number): void;
   update(dt: number, elapsedTime: number): void;
@@ -749,7 +750,8 @@ export function buildFrontenisCourt(
   ao4.dispose();
   courtGroup.add(edgeAoMesh);
 
-  // Rear rebound wall (z = 40m) — FrontSide facing -Z so trailing camera is never occluded
+  // Rear rebound wall (z = 40m) — inner face (-Z) solid-ish, outer face (+Z) translucent ghost wall
+  // so the trailing 3P camera passes freely behind the wall and still reads its bounds & ball bounce
   const backWallMat = new THREE.MeshStandardMaterial({
     map: art ? art.frontisMap : frontisPBR!.map,
     normalMap: needStucco ? frontisPBR!.normalMap : null,
@@ -764,6 +766,55 @@ export function buildFrontenisCourt(
   backWall.position.set(COURT_WIDTH / 2, WALL_HEIGHT / 2, COURT_LENGTH);
   backWall.rotation.y = Math.PI;
   courtGroup.add(backWall);
+
+  const BACK_WALL_OUTER_OPACITY = 0.22;
+  const BACK_WALL_BORDER_OPACITY = 0.48;
+  const backWallOuterMat = new THREE.MeshBasicMaterial({
+    map: art ? art.frontisMap : frontisPBR!.map,
+    color: '#fde6c4',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+  const backWallOuter = new THREE.Mesh(
+    new THREE.PlaneGeometry(COURT_WIDTH, WALL_HEIGHT),
+    backWallOuterMat,
+  );
+  backWallOuter.position.set(COURT_WIDTH / 2, WALL_HEIGHT / 2, COURT_LENGTH);
+  backWallOuter.visible = false;
+  backWallOuter.userData.skipGtao = true;
+  courtGroup.add(backWallOuter);
+  reflectSkipObjects.push(backWallOuter);
+
+  const bwT = 0.1;
+  const bwTop = new THREE.PlaneGeometry(COURT_WIDTH, bwT);
+  bwTop.translate(COURT_WIDTH / 2, WALL_HEIGHT - bwT / 2, COURT_LENGTH + 0.004);
+  const bwBot = new THREE.PlaneGeometry(COURT_WIDTH, bwT);
+  bwBot.translate(COURT_WIDTH / 2, bwT / 2, COURT_LENGTH + 0.004);
+  const bwLeft = new THREE.PlaneGeometry(bwT, WALL_HEIGHT);
+  bwLeft.translate(bwT / 2, WALL_HEIGHT / 2, COURT_LENGTH + 0.004);
+  const bwRight = new THREE.PlaneGeometry(bwT, WALL_HEIGHT);
+  bwRight.translate(COURT_WIDTH - bwT / 2, WALL_HEIGHT / 2, COURT_LENGTH + 0.004);
+  const backWallOuterBorderMat = new THREE.MeshBasicMaterial({
+    color: art?.lineColor ?? '#f1f5f9',
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+  const backWallOuterBorder = new THREE.Mesh(
+    mergeGeometries([bwTop, bwBot, bwLeft, bwRight], false),
+    backWallOuterBorderMat,
+  );
+  bwTop.dispose();
+  bwBot.dispose();
+  bwLeft.dispose();
+  bwRight.dispose();
+  backWallOuterBorder.visible = false;
+  backWallOuterBorder.userData.skipGtao = true;
+  courtGroup.add(backWallOuterBorder);
+  reflectSkipObjects.push(backWallOuterBorder);
 
   // Painted court lines kept ABOVE reflector (y = 0.012..0.015)
   const lineRedFloor = new THREE.Mesh(
@@ -1144,6 +1195,7 @@ export function buildFrontenisCourt(
       reflMat.uniforms.uReflectStrength.value = 0.80;
       reflMat.uniforms.uTint.value.set('#d8ecff');
       fenceMat.color.set('#ffffff');
+      backWallOuterMat.color.set('#e2e8f0');
 
       if (foliageMat) {
         updateSubsurfaceScattering(foliageMat, {
@@ -1183,6 +1235,7 @@ export function buildFrontenisCourt(
       reflMat.uniforms.uReflectStrength.value = 1.06;
       reflMat.uniforms.uTint.value.set('#9bc2f2');
       fenceMat.color.set('#6f88a8');
+      backWallOuterMat.color.set('#94a3b8');
 
       if (foliageMat) {
         updateSubsurfaceScattering(foliageMat, {
@@ -1228,6 +1281,7 @@ export function buildFrontenisCourt(
       reflMat.uniforms.uReflectStrength.value = 0.92;
       reflMat.uniforms.uTint.value.set('#c8dff8');
       fenceMat.color.set('#ffffff');
+      backWallOuterMat.color.set('#fde6c4');
 
       if (foliageMat) {
         updateSubsurfaceScattering(foliageMat, {
@@ -1288,6 +1342,17 @@ export function buildFrontenisCourt(
       syncVolumetricsVisibility();
     },
     setLightingPreset: applyLightingPreset,
+    setRearWallCameraZ(cameraZ: number) {
+      const t = THREE.MathUtils.clamp((cameraZ - (COURT_LENGTH + 0.05)) / 1.35, 0, 1);
+      const fade = t * t * (3 - 2 * t);
+      const visible = fade > 0.01;
+      backWallOuter.visible = visible;
+      backWallOuterBorder.visible = visible;
+      if (visible) {
+        backWallOuterMat.opacity = BACK_WALL_OUTER_OPACITY * fade;
+        backWallOuterBorderMat.opacity = BACK_WALL_BORDER_OPACITY * fade;
+      }
+    },
     triggerCrowdReaction(kind: CrowdReactionKind, intensity?: number, originZ?: number) {
       crowd.triggerReaction(kind, intensity, originZ);
     },

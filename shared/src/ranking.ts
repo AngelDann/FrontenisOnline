@@ -1,6 +1,6 @@
-import type { CharacterId } from './characters.js';
+import { resolvePlayTier, type CharacterId } from './characters.js';
 import type { RacketId } from './rackets.js';
-import type { BotDifficulty, MatchFormat, Team } from './types.js';
+import type { BotDifficulty, MatchFormat, PlayTier, Team } from './types.js';
 
 export type RankId = 'rookie' | 'competidor' | 'veterano' | 'maestro';
 
@@ -197,6 +197,7 @@ export function getPerformanceScore(
 export interface MatchPointsInput {
   won: boolean;
   isOnline: boolean;
+  playTier?: PlayTier;
   format: MatchFormat;
   botDifficulty?: BotDifficulty;
   setsWon: number;
@@ -232,10 +233,10 @@ export interface PlayerRankingUpdate {
  * Combina resultado (victoria/derrota), sets, winners, precisión técnica, jugadas destacadas y errores no forzados.
  */
 export function calculateMatchPoints(input: MatchPointsInput): MatchPointsBreakdown {
-  const { won, isOnline, format, setsWon, currentPoints, stats } = input;
+  const { won, isOnline, playTier, format, setsWon, currentPoints, stats } = input;
 
-  // Las partidas contra COM no otorgan ni restan puntos de ELO/ranking
-  if (!isOnline) {
+  // Solo las partidas competitivas online otorgan o restan puntos de ELO/ranking
+  if (!isOnline || resolvePlayTier(playTier) !== 'competitive') {
     return {
       baseResult: 0,
       winnersBonus: 0,

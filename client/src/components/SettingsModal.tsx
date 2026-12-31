@@ -10,6 +10,7 @@ import {
   Eye,
   Gamepad2,
   HelpCircle,
+  Infinity as InfinityIcon,
   Keyboard,
   Layers,
   ListMusic,
@@ -921,6 +922,43 @@ export function SettingsModal({
                         ))}
                       </div>
                       <span className="font-bold text-xs">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Límite de FPS para ahorrar recursos */}
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Límite FPS
+                </span>
+                <div className="grid grid-cols-3 gap-2 mt-1.5">
+                  {(
+                    [
+                      { id: 30, label: 'FPS' },
+                      { id: 60, label: 'FPS' },
+                      { id: 'unlimited', label: 'Ilimitado' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.id)}
+                      type="button"
+                      onClick={() => update({ fpsLimit: opt.id })}
+                      aria-pressed={settings.fpsLimit === opt.id}
+                      className={`py-2.5 rounded-xl border flex flex-col items-center justify-center gap-1 transition ${
+                        settings.fpsLimit === opt.id
+                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      {opt.id === 'unlimited' ? (
+                        <InfinityIcon className="w-4 h-4 text-cyan-300" />
+                      ) : (
+                        <span className="font-display font-extrabold text-base leading-none text-cyan-300 tabular-nums">
+                          {opt.id}
+                        </span>
+                      )}
+                      <span className="font-bold text-xs leading-none">{opt.label}</span>
                     </button>
                   ))}
                 </div>

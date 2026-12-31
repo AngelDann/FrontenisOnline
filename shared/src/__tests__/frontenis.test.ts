@@ -1682,12 +1682,13 @@ test('Cálculo de puntos de partida y detección de ascenso de rango', () => {
   const breakdown = calculateMatchPoints({
     won: true,
     isOnline: true,
+    playTier: 'competitive',
     format: 'set15',
     setsWon: 1,
     currentPoints: 920,
     stats,
   });
-  assert.ok(breakdown.totalDelta > 150, `Victoria destacada online debería dar >150 pts (fue ${breakdown.totalDelta})`);
+  assert.ok(breakdown.totalDelta > 150, `Victoria destacada online competitiva debería dar >150 pts (fue ${breakdown.totalDelta})`);
 
   const update = buildRankingUpdate('u1', 920, breakdown);
   assert.equal(update.previousRank, 'rookie');
@@ -1695,9 +1696,31 @@ test('Cálculo de puntos de partida y detección de ascenso de rango', () => {
   assert.equal(update.promoted, true);
   assert.equal(update.demoted, false);
 
+  const casualBreakdown = calculateMatchPoints({
+    won: true,
+    isOnline: true,
+    playTier: 'casual',
+    format: 'set15',
+    setsWon: 1,
+    currentPoints: 920,
+    stats,
+  });
+  assert.equal(casualBreakdown.totalDelta, 0, 'Online casual no debe otorgar puntos de ELO');
+
+  const unspecifiedTierBreakdown = calculateMatchPoints({
+    won: true,
+    isOnline: true,
+    format: 'set15',
+    setsWon: 1,
+    currentPoints: 920,
+    stats,
+  });
+  assert.equal(unspecifiedTierBreakdown.totalDelta, 0, 'Online sin playTier competitivo no debe otorgar puntos de ELO');
+
   const soloBreakdown = calculateMatchPoints({
     won: true,
     isOnline: false,
+    playTier: 'competitive',
     format: 'set15',
     botDifficulty: 'medio',
     setsWon: 1,
@@ -2036,4 +2059,126 @@ test('Pared izquierda de concreto (dos paredes): el giro lateral spinX modifica 
     Math.abs(vzPos - vzNeg) > 1.5,
     `El giro lateral debe alterar notablemente la salida de la pared izquierda (vzPos=${vzPos.toFixed(2)}, vzNeg=${vzNeg.toFixed(2)})`,
   );
+});
+
+test('Votación de escenario: elige 2 canchas distintas excluyendo la actual y resuelve votos/empate/aleatorio', async () => {
+  const {
+    COURT_THEME_IDS,
+    pickRandomCourtVoteOptions,
+    resolveCourtVoteWinner,
+  } = await import('../types.js');
+
+  for (const current of COURT_THEME_IDS) {
+    const [a, b] = pickRandomCourtVoteOptions(current);
+    assert.ok(COURT_THEME_IDS.includes(a), `Opción A válida: ${a}`);
+    assert.ok(COURT_THEME_IDS.includes(b), `Opción B válida: ${b}`);
+    assert.notEqual(a, b, 'Las 2 opciones deben ser distintas');
+    assert.notEqual(a, current, 'Opción A no debe repetir la cancha actual');
+    assert.notEqual(b, current, 'Opción B no debe repetir la cancha actual');
+  }
+
+  // Ganador claro
+  const clear = resolveCourtVoteWinner(
+    {
+      options: ['pelotari', 'kai'],
+      votes: { p1: 'kai', p2: 'kai', p3: 'pelotari' },
+      resolvedTheme: null,
+      resolvedByRandom: false,
+    },
+    'clasica',
+  );
+  assert.equal(clear.theme, 'kai');
+  assert.equal(clear.byRandom, false);
+  assert.equal(clear.hadVotes, true);
+
+  // Voto aleatorio
+  const rnd = resolveCourtVoteWinner(
+    {
+      options: ['pelotari', 'kai'],
+      votes: { p1: 'random', p2: 'random', p3: 'pelotari' },
+      resolvedTheme: null,
+      resolvedByRandom: false,
+    },
+    'clasica',
+    () => 0.4,
+  );
+  assert.ok(COURT_THEME_IDS.includes(rnd.theme));
+  assert.equal(rnd.byRandom, true);
+  assert.equal(rnd.hadVotes, true);
+
+  // Sin votos mantiene fallback
+  const empty = resolveCourtVoteWinner(
+    {
+      options: ['alba', 'bruno'],
+      votes: {},
+      resolvedTheme: null,
+      resolvedByRandom: false,
+    },
+    'pelotari',
+  );
+  assert.equal(empty.theme, 'pelotari');
+  assert.equal(empty.hadVotes, false);
+
+  // Engine normaliza courtTheme en su snapshot inicial
+  const eng = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+  );
+  assert.equal(eng.state.config.courtTheme, 'clasica');
+  assert.equal(eng.getNetworkSnapshot().config.courtTheme, 'clasica');
+});
+
+test('replaceParticipant reemplaza COM en vivo conservando equipo/posición y limpiando estado de carga', () => {
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', playTier: 'casual', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'bot-1', nickname: 'COM Alba', avatarId: 1, kitColor: 'white', characterId: 'alba', racketId: 'canon' }, team: 'B', role: 'solo', isBot: true },
+    ],
+  );
+  const bot = engine.state.players[1];
+  bot.x = 6.4;
+  bot.z = 19.2;
+  bot.chargeActive = true;
+  bot.chargeLevel = 0.72;
+  bot.serveCharging = true;
+  bot.wrongSideTimer = 0.4;
+  engine.state.serverPlayerId = 'bot-1';
+  engine.state.ball.lastHitterId = 'bot-1';
+
+  const replaced = engine.replaceParticipant('bot-1', {
+    id: 'p2',
+    nickname: 'Carlos',
+    avatarId: 2,
+    kitColor: 'emerald',
+    characterId: 'kai',
+    racketId: 'bisturi',
+  });
+  assert.equal(replaced, true);
+
+  const p2 = engine.state.players[1];
+  assert.equal(p2.id, 'p2');
+  assert.equal(p2.nickname, 'Carlos');
+  assert.equal(p2.isBot, false);
+  assert.equal(p2.inactive ?? false, false);
+  assert.equal(p2.team, 'B');
+  assert.equal(p2.role, 'solo');
+  assert.equal(p2.x, 6.4);
+  assert.equal(p2.z, 19.2);
+  assert.equal(p2.characterId, 'kai');
+  assert.equal(p2.racketId, 'bisturi');
+  assert.equal(p2.chargeActive, false);
+  assert.equal(p2.chargeLevel, 0);
+  assert.equal(p2.serveCharging, false);
+  assert.equal(p2.wrongSideTimer, 0);
+  assert.equal(engine.state.serverPlayerId, 'p2');
+  assert.equal(engine.state.ball.lastHitterId, 'p2');
+
+  const stats = engine.getPlayerMatchStats();
+  assert.ok(stats['p2'], 'Debe crear estadísticas nuevas para el jugador entrante');
+  assert.equal(stats['bot-1'], undefined, 'El bot saliente no debe seguir activo en estadísticas');
+  assert.equal(stats['left:bot-1'], undefined, 'getPlayerMatchStats omite claves archivadas left:*');
 });

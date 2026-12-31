@@ -76,8 +76,9 @@ import {
   createEmptyPlayerMatchStats,
   type PlayerMatchStats,
 } from './ranking.js';
-import type {
-  MatchConfig,
+import {
+  resolveCourtThemeId,
+  type MatchConfig,
   MatchState,
   PlayerInput,
   PlayerProfile,
@@ -231,6 +232,7 @@ export class FrontenisMatchEngine {
         ...config,
         playTier: resolvePlayTier(config.playTier),
         ballType: resolveBallType(config.ballType),
+        courtTheme: resolveCourtThemeId(config.courtTheme),
       },
       phase: 'serve_ready',
       scores: { A: 0, B: 0 },
@@ -467,6 +469,12 @@ export class FrontenisMatchEngine {
     p.characterId = resolveCharacterId(profile.characterId);
     p.racketId = resolveRacketId(profile.racketId);
     p.isBot = false;
+    p.inactive = false;
+    p.chargeActive = false;
+    p.chargeLevel = 0;
+    p.serveCharging = false;
+    p.wrongSideTimer = 0;
+    p.expectedSide = null;
     if (s.ball.lastHitterId === oldId) s.ball.lastHitterId = profile.id;
     if (s.serverPlayerId === oldId) s.serverPlayerId = profile.id;
     if (s.lastPointScorerId === oldId) s.lastPointScorerId = profile.id;

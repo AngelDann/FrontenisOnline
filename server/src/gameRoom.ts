@@ -2,11 +2,17 @@ import {
   FrontenisMatchEngine,
   FIXED_DT,
   SURRENDER_UNLOCK_SECONDS,
+  pickRandomCourtVoteOptions,
   resolveBallType,
+  resolveCourtThemeId,
+  resolveCourtVoteWinner,
   resolvePlayTier,
 } from '@frontenis/shared';
 import type {
   ChatSenderRole,
+  CourtThemeId,
+  CourtVoteChoice,
+  CourtVoteState,
   EngineParticipant,
   MatchConfig,
   MatchPhase,
@@ -123,6 +129,7 @@ export class GameRoom {
   private abandonedIds = new Set<string>();
   private forfeitInProgress = false;
   private surrenderVote: SurrenderVoteState | null = null;
+  private courtVote: CourtVoteState | null = null;
   /** Lo asigna el RoomManager: se invoca cuando la sala queda sin nadie. */
   public onEmpty?: () => void;
 
@@ -144,6 +151,7 @@ export class GameRoom {
       ...config,
       playTier: resolvePlayTier(config.playTier),
       ballType: resolveBallType(config.ballType),
+      courtTheme: resolveCourtThemeId(config.courtTheme),
     };
     this.isPublic = isPublic;
     this.allowQueue = Boolean(allowQueue);
@@ -164,6 +172,13 @@ export class GameRoom {
 
   public get humanCount(): number {
     return this.slots.filter((s) => !s.isBot && s.player !== null).length;
+  }
+
+  public get hasReplaceableBot(): boolean {
+    if (this.isCompetitive || this.status !== 'playing' || !this.engine) return false;
+    return this.slots.some(
+      (s) => s.isBot && (!s.reservedFor || !this.reconnects.has(s.reservedFor)),
+    );
   }
 
   public get queueCount(): number {
@@ -277,7 +292,13 @@ export class GameRoom {
 
   public addPlayer(
     profile: PlayerProfile,
-  ): { ok: boolean; asSpectator: boolean; error?: string; reconnected?: boolean } {
+  ): {
+    ok: boolean;
+    asSpectator: boolean;
+    error?: string;
+    reconnected?: boolean;
+    replacedBot?: boolean;
+  } {
     if (this.canReconnect(profile.id)) {
       return this.reconnectPlayer(profile);
     }
@@ -293,6 +314,23 @@ export class GameRoom {
 
     if (!this.allowQueue) {
       if (this.status !== 'lobby') {
+        if (this.status === 'playing' && !this.isCompetitive && this.engine) {
+          const botSlot = this.slots.find(
+            (s) => s.isBot && (!s.reservedFor || !this.reconnects.has(s.reservedFor)),
+          );
+          const oldId = botSlot?.player?.id;
+          if (botSlot && oldId && this.engine.replaceParticipant(oldId, profile)) {
+            botSlot.isBot = false;
+            botSlot.player = profile;
+            botSlot.ready = true;
+            botSlot.reservedFor = null;
+            botSlot.disconnectedUntil = null;
+            this.comCover.delete(botSlot.slotIndex);
+            this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+            this.pushSystemMessage(`${profile.nickname} entra a la cancha reemplazando a COM.`);
+            return { ok: true, asSpectator: false, replacedBot: true };
+          }
+        }
         return { ok: false, asSpectator: false, error: 'Esa partida ya comenzó.' };
       }
       const empty = this.slots.find((s) => !s.isBot && s.player === null);
@@ -342,9 +380,14 @@ export class GameRoom {
       joinedAt: Date.now(),
       inQueue: true,
     });
-    // Casual: si hay un COM cubriendo a alguien que ya no vuelve, este jugador toma ese lugar
-    this.fillAbandonedSlots();
-    return { ok: true, asSpectator: !this.isActivePlayer(profile.id) };
+    // Casual: si hay un COM en cancha (sin ventana de reconexión activa), se reemplaza de inmediato
+    const replacedAny = this.fillAbandonedSlots();
+    const isNowActive = this.isActivePlayer(profile.id);
+    return {
+      ok: true,
+      asSpectator: !isNowActive,
+      replacedBot: replacedAny && isNowActive,
+    };
   }
 
   // ───────────── Desconexión / reconexión ─────────────
@@ -531,19 +574,27 @@ export class GameRoom {
     this.broadcast();
   }
 
-  /** Casual: cede los lugares cubiertos por COM (sin ventana de reconexión activa) a la cola. */
-  private fillAbandonedSlots(): void {
-    if (this.status !== 'playing' || !this.engine || this.isCompetitive) return;
-    for (const idx of Array.from(this.comCover)) {
-      const slot = this.slots[idx];
-      if (!slot || !slot.isBot) {
-        this.comCover.delete(idx);
+  /** Casual: cede los lugares ocupados por COM (sin ventana de reconexión activa) a la cola. */
+  private fillAbandonedSlots(): boolean {
+    if (this.status !== 'playing' || !this.engine || this.isCompetitive) return false;
+    // Prioridad 1: COM que cubren a un jugador desconectado que ya expiró.
+    // Prioridad 2: cualquier otro COM jugando en la cancha en partida casual.
+    const candidateSlots = [
+      ...Array.from(this.comCover)
+        .map((idx) => this.slots[idx])
+        .filter((s): s is RoomSlot => Boolean(s)),
+      ...this.slots.filter((s) => s.isBot && !this.comCover.has(s.slotIndex)),
+    ];
+    let replacedAny = false;
+    for (const slot of candidateSlots) {
+      if (!slot.isBot) {
+        this.comCover.delete(slot.slotIndex);
         continue;
       }
       const holder = slot.reservedFor ?? null;
       if (holder && this.reconnects.has(holder)) continue; // aún dentro de la ventana de reserva
       const nextIdx = this.nextQueueIdx();
-      if (nextIdx < 0) return;
+      if (nextIdx < 0) break;
       const [next] = this.queue.splice(nextIdx, 1);
       const oldId = slot.player?.id;
       if (!oldId || !this.engine.replaceParticipant(oldId, next.player)) {
@@ -555,9 +606,14 @@ export class GameRoom {
       slot.ready = true;
       slot.reservedFor = null;
       slot.disconnectedUntil = null;
-      this.comCover.delete(idx);
-      this.pushSystemMessage(`${next.player.nickname} entra a la cancha desde la cola.`);
+      this.comCover.delete(slot.slotIndex);
+      replacedAny = true;
+      this.pushSystemMessage(`${next.player.nickname} entra a la cancha reemplazando a COM.`);
     }
+    if (replacedAny) {
+      this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+    }
+    return replacedAny;
   }
 
   private reconnectPlayer(
@@ -737,6 +793,7 @@ export class GameRoom {
   /** Salida voluntaria (o expulsión definitiva). No reserva el lugar. */
   public removePlayer(playerId: string): boolean {
     this.turnReadyIds.delete(playerId);
+    if (this.courtVote) delete this.courtVote.votes[playerId];
     this.clearTicket(playerId);
 
     const qIdx = this.queue.findIndex((q) => q.player.id === playerId);
@@ -945,6 +1002,7 @@ export class GameRoom {
     const nextConfig = { ...this.config, ...partial };
     nextConfig.playTier = resolvePlayTier(nextConfig.playTier);
     nextConfig.ballType = resolveBallType(nextConfig.ballType);
+    nextConfig.courtTheme = resolveCourtThemeId(nextConfig.courtTheme);
     this.config = nextConfig;
     if (this.isCompetitive) {
       for (const slot of this.slots) {
@@ -970,6 +1028,7 @@ export class GameRoom {
     this.clearAllTickets();
     this.comCover.clear();
     this.pauseUsed.clear();
+    this.applyResolvedCourtVote();
 
     // Competitivo: sin COM. Se limpian bots heredados de otra configuración
     if (this.isCompetitive) {
@@ -1058,6 +1117,7 @@ export class GameRoom {
         if (this.allowQueue) {
           this.rotateQueueAfterMatch(winner);
         }
+        this.initCourtVote();
         this.io.to(this.code).emit('room:updated', this.toState());
       },
     });
@@ -1264,6 +1324,7 @@ export class GameRoom {
     slot.isBot = false;
     slot.ready = false;
     this.turnReadyIds.delete(playerId);
+    if (this.courtVote) delete this.courtVote.votes[playerId];
 
     this.promoteNextFromQueueIntoSlot(slot);
     this.queue.push({
@@ -1277,11 +1338,65 @@ export class GameRoom {
     this.io.to(this.code).emit('room:updated', this.toState());
   }
 
+  private initCourtVote(): void {
+    const current = resolveCourtThemeId(this.config.courtTheme);
+    this.courtVote = {
+      options: pickRandomCourtVoteOptions(current),
+      votes: {},
+      resolvedTheme: null,
+      resolvedByRandom: false,
+    };
+  }
+
+  private applyResolvedCourtVote(): void {
+    if (!this.courtVote) return;
+    const vote = this.courtVote;
+    this.courtVote = null;
+    if (vote.resolvedTheme) {
+      this.config.courtTheme = resolveCourtThemeId(vote.resolvedTheme);
+      return;
+    }
+    const current = resolveCourtThemeId(this.config.courtTheme);
+    const result = resolveCourtVoteWinner(vote, current);
+    if (result.hadVotes) {
+      this.config.courtTheme = result.theme;
+      const labels: Record<CourtThemeId, string> = {
+        clasica: 'Clásica',
+        pelotari: 'Pelotari',
+        alba: 'Alba',
+        kai: 'Kai',
+        bruno: 'Bruno',
+      };
+      this.pushSystemMessage(
+        result.byRandom
+          ? `Siguiente cancha (aleatorio): ${labels[result.theme]}.`
+          : `Siguiente cancha votada: ${labels[result.theme]}.`,
+      );
+    }
+  }
+
+  public voteCourt(playerId: string, choice: CourtVoteChoice): boolean {
+    if (this.status !== 'finished' || !this.courtVote || this.courtVote.resolvedTheme) {
+      return false;
+    }
+    if (!this.isActivePlayer(playerId)) return false;
+    const valid =
+      choice === this.courtVote.options[0] ||
+      choice === this.courtVote.options[1] ||
+      choice === 'random';
+    if (!valid) return false;
+    if (this.courtVote.votes[playerId] === choice) return true;
+    this.courtVote.votes[playerId] = choice;
+    this.io.to(this.code).emit('room:updated', this.toState());
+    return true;
+  }
+
   public returnToLobby(): boolean {
     if (this.status !== 'finished' && this.status !== 'lobby') return false;
     this.stopTurnTimer();
     this.stopLoop();
     this.turnReadyIds.clear();
+    this.applyResolvedCourtVote();
     this.status = 'lobby';
     this.engine = null;
     if (this.allowQueue) {
@@ -1445,6 +1560,14 @@ export class GameRoom {
             expiresAt: this.surrenderVote.expiresAt,
           }
         : null,
+      courtVote: this.courtVote
+        ? {
+            options: [this.courtVote.options[0], this.courtVote.options[1]],
+            votes: { ...this.courtVote.votes },
+            resolvedTheme: this.courtVote.resolvedTheme,
+            resolvedByRandom: this.courtVote.resolvedByRandom,
+          }
+        : null,
       chatHistory: this.chatHistory.slice(-50),
       createdAt: this.createdAt,
     };
@@ -1462,6 +1585,7 @@ export class GameRoom {
       ruleSet: this.config.ruleSet,
       format: this.config.format,
       ballType: resolveBallType(this.config.ballType),
+      courtTheme: resolveCourtThemeId(this.config.courtTheme),
       humanCount: this.humanCount,
       maxPlayers: this.maxPlayers,
       allowQueue: this.allowQueue,
@@ -1469,6 +1593,7 @@ export class GameRoom {
       maxOccupancy: this.maxOccupancy,
       queueCount: this.queueCount,
       status: this.status,
+      canReplaceBot: this.hasReplaceableBot,
     };
   }
 }

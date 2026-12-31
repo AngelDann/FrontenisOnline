@@ -1,5 +1,10 @@
 import {
   getRankProgress,
+  pickRandomCourtVoteOptions,
+  resolveCourtThemeId,
+  resolveCourtVoteWinner,
+  type CourtThemeId,
+  type CourtVoteChoice,
   type MatchState,
   type PlayerMatchStats,
   type PlayerRankingUpdate,
@@ -20,6 +25,9 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { soundEngine } from '../lib/soundEngine';
+import { CourtVoteSelector, type CourtVoterMeta } from './CourtVoteSelector';
 import { MatchScoreboard } from './MatchScoreboard';
 import { RankBadge } from './RankBadge';
 
@@ -35,7 +43,9 @@ interface MatchOverModalProps {
   localStats?: PlayerMatchStats | null;
   allMatchStats?: Record<string, PlayerMatchStats> | null;
   rankingUpdate?: PlayerRankingUpdate | null;
-  onRematch: () => void;
+  onRematch: (nextCourtTheme?: CourtThemeId) => void;
+  onVoteCourt?: (choice: CourtVoteChoice) => void;
+  showLocalCourtVote?: boolean;
   onTurnReady?: () => void;
   onPassTurn?: () => void;
   onToggleQueueStatus?: () => void;
@@ -56,6 +66,8 @@ export function MatchOverModal({
   allMatchStats,
   rankingUpdate,
   onRematch,
+  onVoteCourt,
+  showLocalCourtVote = false,
   onTurnReady,
   onPassTurn,
   onToggleQueueStatus,
@@ -94,6 +106,50 @@ export function MatchOverModal({
       : null;
 
   const progress = rankingUpdate ? getRankProgress(rankingUpdate.newPoints) : null;
+
+  // Selector local (solo vs COM) con 2 canchas aleatorias + Aleatorio
+  const localCourtOptions = useMemo<[CourtThemeId, CourtThemeId]>(
+    () => pickRandomCourtVoteOptions(resolveCourtThemeId(state.config.courtTheme)),
+    [state.config.courtTheme],
+  );
+  const [localCourtChoice, setLocalCourtChoice] = useState<CourtVoteChoice | null>(null);
+
+  const onlineCourtVote = isOnline ? room?.courtVote ?? null : null;
+  const canVoteOnline = Boolean(
+    onlineCourtVote &&
+      !onlineCourtVote.resolvedTheme &&
+      localPlayerId &&
+      room?.slots.some((s) => !s.isBot && s.player?.id === localPlayerId),
+  );
+  const onlineVoters: CourtVoterMeta[] = useMemo(() => {
+    if (!room) return [];
+    const out: CourtVoterMeta[] = [];
+    for (const s of room.slots) {
+      if (!s.isBot && s.player) {
+        out.push({ id: s.player.id, nickname: s.player.nickname, team: s.team });
+      }
+    }
+    return out;
+  }, [room]);
+  const onlineSelectedChoice: CourtVoteChoice | null =
+    onlineCourtVote && localPlayerId ? onlineCourtVote.votes[localPlayerId] ?? null : null;
+
+  const handleRematchClick = () => {
+    if (!isOnline && showLocalCourtVote && localCourtChoice) {
+      const resolved = resolveCourtVoteWinner(
+        {
+          options: localCourtOptions,
+          votes: { local: localCourtChoice },
+          resolvedTheme: null,
+          resolvedByRandom: false,
+        },
+        resolveCourtThemeId(state.config.courtTheme),
+      );
+      onRematch(resolved.theme);
+      return;
+    }
+    onRematch();
+  };
 
   return (
     <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between gap-2 [@media(max-height:520px)]:gap-1.5 p-3 sm:p-5 [@media(max-height:520px)]:p-2 safe-area-inset overflow-y-auto scroll-thin">
@@ -280,6 +336,35 @@ export function MatchOverModal({
           </div>
         )}
 
+        {/* Selector / votación de siguiente escenario */}
+        {onlineCourtVote && (
+          <CourtVoteSelector
+            options={onlineCourtVote.options}
+            votes={onlineCourtVote.votes}
+            selectedChoice={onlineSelectedChoice}
+            voters={onlineVoters}
+            canVote={canVoteOnline}
+            label={canVoteOnline ? 'Vota siguiente cancha' : 'Votación de cancha'}
+            onVote={(choice) => {
+              soundEngine.playUiClick();
+              onVoteCourt?.(choice);
+            }}
+          />
+        )}
+
+        {!isOnline && showLocalCourtVote && canRematch && (
+          <CourtVoteSelector
+            options={localCourtOptions}
+            selectedChoice={localCourtChoice}
+            canVote
+            label="Siguiente cancha"
+            onVote={(choice) => {
+              soundEngine.playUiClick();
+              setLocalCourtChoice(choice);
+            }}
+          />
+        )}
+
         <div className="flex flex-wrap [@media(max-height:520px)]:flex-nowrap gap-2.5 [@media(max-height:520px)]:gap-2 max-w-2xl mx-auto">
           <button
             type="button"
@@ -312,7 +397,7 @@ export function MatchOverModal({
           {canRematch && (
             <button
               type="button"
-              onClick={onRematch}
+              onClick={handleRematchClick}
               className="flex-1 min-w-[120px] [@media(max-height:520px)]:min-w-0 py-2.5 [@media(max-height:520px)]:py-1.5 px-3 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm [@media(max-height:520px)]:text-xs flex items-center justify-center gap-2 transition"
             >
               <RotateCcw className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5 shrink-0" />

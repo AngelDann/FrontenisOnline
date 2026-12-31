@@ -5,6 +5,7 @@ import {
   getCharacterDef,
   getRacketDef,
   resolveBallType,
+  resolveCourtThemeId,
   resolveCharacterId,
   resolvePlayTier,
   type BallType,
@@ -53,6 +54,7 @@ import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
 import { BallIcon, BallTypePicker } from './BallTypePicker';
+import { CourtThemePicker } from './CourtThemePicker';
 import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
 import { RoomChat } from './RoomChat';
@@ -131,6 +133,7 @@ export function LobbyScreen({
   const [mode, setMode] = useState<GameMode>(initialDraft.mode);
   const [ruleSet, setRuleSet] = useState<RuleSet>(initialDraft.ruleSet);
   const [ballType, setBallType] = useState<BallType>(resolveBallType(initialDraft.ballType));
+  const [newRoomCourt, setNewRoomCourt] = useState<CourtTheme>(courtTheme);
   const [format, setFormat] = useState<MatchFormat>(initialDraft.format);
   const [timeLimitSec, setTimeLimitSec] = useState<number>(initialDraft.timeLimitSec);
   const [isPublic, setIsPublic] = useState(initialDraft.isPublic);
@@ -283,6 +286,20 @@ export function LobbyScreen({
               <span className="px-2 py-1 rounded-lg bg-white/10 text-white font-bold inline-flex items-center gap-1">
                 <BallIcon ballType={resolveBallType(room.config.ballType)} size="xs" />
                 <span className="hidden sm:inline">{roomBallDef.shortName}</span>
+              </span>
+              <span
+                className="px-2 py-1 rounded-lg bg-white/10 text-white font-bold inline-flex items-center gap-1.5"
+                title={`Cancha de la sala: ${getCourtThemeInfo(resolveCourtThemeId(room.config.courtTheme)).label}`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: getCourtThemeInfo(resolveCourtThemeId(room.config.courtTheme)).accent,
+                  }}
+                />
+                <span className="truncate max-w-[78px] sm:max-w-none">
+                  {getCourtThemeInfo(resolveCourtThemeId(room.config.courtTheme)).label}
+                </span>
               </span>
               {isHost && (
                 <button
@@ -458,6 +475,21 @@ export function LobbyScreen({
                       );
                     })}
                   </div>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Cancha de la sala
+                </span>
+                <div className="mt-1">
+                  <CourtThemePicker
+                    value={resolveCourtThemeId(room.config.courtTheme)}
+                    onChange={(nextTheme) => {
+                      soundEngine.playUiClick();
+                      onUpdateConfig({ courtTheme: nextTheme });
+                    }}
+                  />
                 </div>
               </div>
             </div>
@@ -1168,6 +1200,19 @@ export function LobbyScreen({
                     />
                   </div>
 
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Cancha
+                    </span>
+                    <CourtThemePicker
+                      value={newRoomCourt}
+                      onChange={(next) => {
+                        soundEngine.playUiClick();
+                        setNewRoomCourt(next);
+                      }}
+                    />
+                  </div>
+
                   <div className="flex items-center justify-between text-xs text-slate-300 pt-0.5">
                     <span className="font-semibold">Sala pública</span>
                     <ToggleSwitch
@@ -1229,7 +1274,7 @@ export function LobbyScreen({
               disabled={!serverOnline}
               onClick={() =>
                 onCreateRoom(
-                  { mode, playTier, ruleSet, ballType, format, botDifficulty: 'medio', timeLimitSec },
+                  { mode, playTier, ruleSet, ballType, courtTheme: newRoomCourt, format, botDifficulty: 'medio', timeLimitSec },
                   isPublic,
                   allowQueue,
                   allowQueue ? Math.max(maxOccupancy, mode === '2v2' ? 4 : 2) : mode === '2v2' ? 4 : 2,
@@ -1299,12 +1344,17 @@ export function LobbyScreen({
                           <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-limefront/20 text-limefront">
                             {r.code}
                           </span>
-                          {r.status === 'playing' && (
+                          {r.status === 'playing' && r.canReplaceBot ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-limefront/20 text-limefront text-[9px] font-extrabold uppercase">
+                              <Bot className="w-2.5 h-2.5" />
+                              VS COM
+                            </span>
+                          ) : r.status === 'playing' ? (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/25 text-rose-300 text-[9px] font-extrabold uppercase">
                               <Eye className="w-2.5 h-2.5" />
                               En vivo
                             </span>
-                          )}
+                          ) : null}
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 font-mono flex-wrap">
                           <span
@@ -1346,14 +1396,26 @@ export function LobbyScreen({
                         type="button"
                         onClick={() => onJoinRoom(r.code)}
                         className={`h-8 px-2.5 rounded-lg flex items-center justify-center gap-1 font-bold text-[11px] hover:brightness-110 transition shrink-0 ${
-                          r.status === 'playing'
+                          r.status === 'playing' && !r.canReplaceBot
                             ? 'bg-cyan-400 text-slate-950'
                             : 'bg-limefront text-slate-950'
                         }`}
-                        title={r.status === 'playing' ? 'Ver partido' : 'Unirse'}
-                        aria-label={r.status === 'playing' ? 'Ver partido' : 'Unirse'}
+                        title={
+                          r.status === 'playing' && r.canReplaceBot
+                            ? 'Reemplazar COM'
+                            : r.status === 'playing'
+                              ? 'Ver partido'
+                              : 'Unirse'
+                        }
+                        aria-label={
+                          r.status === 'playing' && r.canReplaceBot
+                            ? 'Reemplazar COM'
+                            : r.status === 'playing'
+                              ? 'Ver partido'
+                              : 'Unirse'
+                        }
                       >
-                        {r.status === 'playing' ? (
+                        {r.status === 'playing' && !r.canReplaceBot ? (
                           <Eye className="w-3.5 h-3.5" />
                         ) : (
                           <Play className="w-3.5 h-3.5 fill-current" />

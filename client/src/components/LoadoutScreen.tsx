@@ -114,7 +114,6 @@ export function LoadoutScreen({
   const [hoveredRacket, setHoveredRacket] = useState<RacketId | null>(null);
   const [hoveredCourt, setHoveredCourt] = useState<CourtTheme | null>(null);
   const [userYaw, setUserYaw] = useState(0);
-  const [mobileShowStats, setMobileShowStats] = useState(false);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   const previewCharId = hoveredChar ?? characterId;
@@ -299,57 +298,27 @@ export function LoadoutScreen({
       </div>
 
       {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
-      <div
-        className={`flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2.5 items-stretch overflow-hidden ${
-          mobileShowStats
-            ? '[@media(max-height:520px)]:grid-cols-[1fr_240px]'
-            : '[@media(max-height:520px)]:grid-cols-[248px_1fr]'
-        }`}
-      >
-        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba; en horizontal corto se adapta al lado libre) */}
+      <div className="flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid [@media(max-height:520px)]:grid-cols-[184px_1fr_210px] sm:[@media(max-height:520px)]:grid-cols-[196px_1fr_220px] lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2 items-stretch overflow-hidden">
+        {/* ESCENARIO CENTRAL 3D INTERACTIVO */}
         <div
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
-          className={`order-1 lg:order-2 flex-1 min-h-0 flex flex-col items-center justify-end pb-1 lg:pb-2 pointer-events-auto touch-none ${
-            mobileShowStats ? '[@media(max-height:520px)]:order-1' : '[@media(max-height:520px)]:order-2'
-          } ${
+          className={`order-1 [@media(max-height:520px)]:order-2 lg:order-2 flex-1 min-h-0 flex flex-col items-center justify-end pb-1 lg:pb-2 pointer-events-auto touch-none ${
             tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {tab !== 'court' && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/65 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 backdrop-blur-md">
-                <Rotate3d className="w-3.5 h-3.5 text-limefront" />
-                <span>Arrastra 360°</span>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                soundEngine.playUiClick();
-                setMobileShowStats((v) => !v);
-              }}
-              className={`lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-extrabold uppercase tracking-wider backdrop-blur-md transition ${
-                mobileShowStats
-                  ? 'bg-limefront text-slate-950 border-white'
-                  : 'bg-slate-950/75 text-white border-white/25'
-              }`}
-            >
-              <Gauge className="w-3.5 h-3.5" />
-              <span>{mobileShowStats ? 'Lista' : 'Stats'}</span>
-            </button>
-          </div>
+          {tab !== 'court' && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/65 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 backdrop-blur-md">
+              <Rotate3d className="w-3.5 h-3.5 text-limefront" />
+              <span>Arrastra 360°</span>
+            </div>
+          )}
         </div>
 
         {/* PANEL IZQUIERDO / BANDEJA INFERIOR COMPACTA EN MÓVIL (lateral en horizontal corto) */}
-        <div
-          className={`order-2 [@media(max-height:520px)]:order-1 lg:order-1 shrink-0 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:h-full lg:shrink pointer-events-auto flex flex-col min-h-0 lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 shadow-hud overflow-hidden ${
-            mobileShowStats ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
+        <div className="order-2 [@media(max-height:520px)]:order-1 lg:order-1 shrink-0 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:h-full lg:shrink pointer-events-auto flex flex-col min-h-0 lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 shadow-hud overflow-hidden">
           <div className="hidden lg:flex items-center justify-between mb-2.5 px-0.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {tab === 'character'
@@ -606,11 +575,7 @@ export function LoadoutScreen({
         </div>
 
         {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
-        <div
-          className={`order-3 [@media(max-height:520px)]:order-3 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[38dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-4 [@media(max-height:520px)]:p-2 shadow-hud overflow-y-auto scroll-thin ${
-            mobileShowStats ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
+        <div className="order-3 [@media(max-height:520px)]:order-3 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[34dvh] lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 shadow-hud overflow-y-auto scroll-thin">
           {tab === 'court' ? (
             <div className="space-y-4 [@media(max-height:520px)]:space-y-2">
               {/* Banner de cancha */}

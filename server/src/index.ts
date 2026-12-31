@@ -5,13 +5,14 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import type {
-  AuthUser,
-  ClientToServerEvents,
-  LeaderboardFilter,
-  LeaderboardSort,
-  PlayerRankingUpdate,
-  ServerToClientEvents,
+import {
+  resolvePlayTier,
+  type AuthUser,
+  type ClientToServerEvents,
+  type LeaderboardFilter,
+  type LeaderboardSort,
+  type PlayerRankingUpdate,
+  type ServerToClientEvents,
 } from '@frontenis/shared';
 import { openDatabase } from './database.js';
 import { LeaderboardStore } from './leaderboardStore.js';
@@ -56,6 +57,11 @@ const leaderboardStore = new LeaderboardStore(database.db, dataDir);
 
 const roomManager = new RoomManager(io, (result) => {
   const updates: Record<string, PlayerRankingUpdate> = {};
+  const playTier = resolvePlayTier(result.config.playTier);
+  // Solo las partidas competitivas online generan puntos de ranking
+  if (playTier !== 'competitive') {
+    return updates;
+  }
   // No contar puntos de ELO si el equipo rival está compuesto únicamente por COM bots
   const teamsWithHumans = new Set(result.humanParticipants.map((hp) => hp.team));
   if (teamsWithHumans.size < 2) {
@@ -87,6 +93,7 @@ const roomManager = new RoomManager(io, (result) => {
       isRegistered,
       won: hp.team === result.winner,
       isOnline: true,
+      playTier,
       format: result.config.format,
       botDifficulty: result.config.botDifficulty,
       setsWon: result.setsWon[hp.team],
@@ -419,8 +426,8 @@ io.on('connection', (socket) => {
     io.to(res.room.code).emit('room:updated', state);
     cb({ ok: true, room: state });
 
-    // Las reconexiones ya anuncian su propio mensaje desde la sala
-    if (!res.reconnected) {
+    // Las reconexiones y relevos de COM ya anuncian su propio mensaje desde la sala
+    if (!res.reconnected && !res.replacedBot) {
       res.room.pushSystemMessage(
         res.asSpectator
           ? `${profile.nickname} entró a las gradas.`
@@ -437,12 +444,19 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('room:quick_match', ({ mode, profile }, cb) => {
-    const room = roomManager.quickMatch(socket.id, mode, profile);
+  socket.on('room:quick_match', ({ mode, profile, courtTheme }, cb) => {
+    const room = roomManager.quickMatch(socket.id, mode, profile, courtTheme);
     socket.join(room.code);
     const state = room.toState();
     io.to(room.code).emit('room:updated', state);
     cb({ ok: true, room: state });
+
+    if (room.status === 'playing' || room.status === 'finished') {
+      const snap = room.getCurrentMatchSnapshot();
+      if (snap) {
+        socket.emit('match:started', snap);
+      }
+    }
   });
 
   socket.on('room:leave', () => {
@@ -512,6 +526,12 @@ io.on('connection', (socket) => {
     if (!entry) return;
     if (entry.room.hostId !== entry.playerId) return;
     entry.room.returnToLobby();
+  });
+
+  socket.on('room:vote_court', ({ choice }) => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.voteCourt(entry.playerId, choice);
   });
 
   socket.on('room:chat_send', ({ text }) => {

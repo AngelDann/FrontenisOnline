@@ -16,6 +16,94 @@ export type ShotQuality = 'malo' | 'regular' | 'bueno' | 'perfecto' | 'remate';
 export type BotDifficulty = 'facil' | 'medio' | 'dificil';
 export type ControlScheme = 'mouse-keyboard' | 'keyboard-only' | 'gamepad';
 export type CameraMode = 'third-person' | 'first-person';
+export type CourtThemeId = 'clasica' | 'pelotari' | 'alba' | 'kai' | 'bruno';
+export type CourtVoteChoice = CourtThemeId | 'random';
+export const COURT_THEME_IDS: readonly CourtThemeId[] = [
+  'clasica',
+  'pelotari',
+  'alba',
+  'kai',
+  'bruno',
+];
+export function resolveCourtThemeId(raw: unknown): CourtThemeId {
+  return typeof raw === 'string' && COURT_THEME_IDS.includes(raw as CourtThemeId)
+    ? (raw as CourtThemeId)
+    : 'clasica';
+}
+
+export interface CourtVoteState {
+  /** Los 2 escenarios concretos elegidos al azar para esta votación. */
+  options: [CourtThemeId, CourtThemeId];
+  /** Voto actual por jugador (playerId -> courtId | 'random'). */
+  votes: Record<string, CourtVoteChoice>;
+  /** Escenario ganador ya resuelto (null mientras la votación sigue abierta). */
+  resolvedTheme: CourtThemeId | null;
+  /** true si el ganador provino de la opción aleatoria o de un desempate. */
+  resolvedByRandom: boolean;
+}
+
+/** Elige 2 escenarios distintos al azar (excluyendo la cancha recién jugada cuando es posible). */
+export function pickRandomCourtVoteOptions(
+  currentCourt?: CourtThemeId,
+  rng: () => number = Math.random,
+): [CourtThemeId, CourtThemeId] {
+  const normalizedCurrent = currentCourt ? resolveCourtThemeId(currentCourt) : null;
+  const filtered = normalizedCurrent
+    ? COURT_THEME_IDS.filter((id) => id !== normalizedCurrent)
+    : [...COURT_THEME_IDS];
+  const pool = filtered.length >= 2 ? [...filtered] : [...COURT_THEME_IDS];
+  const firstIdx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
+  const [first] = pool.splice(firstIdx, 1);
+  const secondIdx = Math.min(pool.length - 1, Math.max(0, Math.floor(rng() * pool.length)));
+  const [second] = pool.splice(secondIdx, 1);
+  return [first, second];
+}
+
+/** Resuelve el escenario ganador de una votación (con desempate o tirada aleatoria). */
+export function resolveCourtVoteWinner(
+  vote: CourtVoteState,
+  fallbackTheme?: CourtThemeId,
+  rng: () => number = Math.random,
+): { theme: CourtThemeId; byRandom: boolean; hadVotes: boolean } {
+  const allowed = new Set<CourtVoteChoice>([vote.options[0], vote.options[1], 'random']);
+  const counts = new Map<CourtVoteChoice, number>([
+    [vote.options[0], 0],
+    [vote.options[1], 0],
+    ['random', 0],
+  ]);
+  let totalVotes = 0;
+  for (const choice of Object.values(vote.votes)) {
+    if (allowed.has(choice)) {
+      counts.set(choice, (counts.get(choice) ?? 0) + 1);
+      totalVotes += 1;
+    }
+  }
+  if (totalVotes === 0) {
+    return {
+      theme: fallbackTheme ? resolveCourtThemeId(fallbackTheme) : vote.options[0],
+      byRandom: false,
+      hadVotes: false,
+    };
+  }
+  let maxVotes = 0;
+  for (const c of counts.values()) {
+    if (c > maxVotes) maxVotes = c;
+  }
+  const winners = Array.from(counts.entries())
+    .filter(([, count]) => count === maxVotes)
+    .map(([choice]) => choice);
+
+  const pickIdx = Math.min(winners.length - 1, Math.max(0, Math.floor(rng() * winners.length)));
+  const pickedChoice = winners[pickIdx];
+  if (pickedChoice === 'random') {
+    const tIdx = Math.min(
+      COURT_THEME_IDS.length - 1,
+      Math.max(0, Math.floor(rng() * COURT_THEME_IDS.length)),
+    );
+    return { theme: COURT_THEME_IDS[tIdx], byRandom: true, hadVotes: true };
+  }
+  return { theme: pickedChoice, byRandom: winners.length > 1, hadVotes: true };
+}
 export type SpectatorCameraMode =
   | 'auto'
   | 'stands'
@@ -162,6 +250,8 @@ export interface MatchConfig {
   format: MatchFormat;
   botDifficulty: BotDifficulty;
   ballType?: BallType;
+  /** Cancha seleccionada para la partida (sincronizada entre todos los jugadores). */
+  courtTheme?: CourtThemeId;
   /** Límite de tiempo de juego en segundos (0 o undefined = sin límite). */
   timeLimitSec?: number;
 }
@@ -419,6 +509,8 @@ export interface RoomState {
   paused?: { playerId: string; nickname: string; until: number } | null;
   /** Votación de rendición activa de un equipo. */
   surrenderVote?: { team: Team; yesIds: string[]; startedAt: number; expiresAt: number } | null;
+  /** Votación de escenario al terminar un partido (2 escenarios aleatorios + aleatorio). */
+  courtVote?: CourtVoteState | null;
   chatHistory: RoomChatMessage[];
   createdAt: number;
 }
@@ -431,6 +523,7 @@ export interface RoomSummary {
   ruleSet: RuleSet;
   format: MatchFormat;
   ballType?: BallType;
+  courtTheme?: CourtThemeId;
   humanCount: number;
   maxPlayers: number;
   allowQueue: boolean;
@@ -438,6 +531,8 @@ export interface RoomSummary {
   maxOccupancy: number;
   queueCount: number;
   status: 'lobby' | 'playing' | 'finished';
+  /** true si es una partida casual en curso con al menos un COM reemplazable sin espera. */
+  canReplaceBot?: boolean;
 }
 
 export interface ClientToServerEvents {
@@ -458,7 +553,7 @@ export interface ClientToServerEvents {
     cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
   ) => void;
   'room:quick_match': (
-    payload: { mode: GameMode; profile: PlayerProfile },
+    payload: { mode: GameMode; profile: PlayerProfile; courtTheme?: CourtThemeId },
     cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
   ) => void;
   'room:leave': () => void;
@@ -476,6 +571,7 @@ export interface ClientToServerEvents {
   'room:turn_ready': () => void;
   'room:pass_turn': () => void;
   'room:return_to_lobby': () => void;
+  'room:vote_court': (payload: { choice: CourtVoteChoice }) => void;
   'room:chat_send': (payload: { text: string }) => void;
   'room:start': (cb: (res: { ok: boolean; error?: string }) => void) => void;
   'room:rematch': () => void;
