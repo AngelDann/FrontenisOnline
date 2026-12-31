@@ -296,9 +296,21 @@ export function stepBallPhysics(
       }
 
       // Si ya dio un primer bote válido en cancha, un segundo bote (incluso en contracancha) es doble bote
+      // Aun así reflejamos la velocidad con restitución elástica para que los botes siguientes sigan naturales en el follow-through
       if (ball.bouncesAfterFrontis >= 1) {
         ball.bouncesAfterFrontis += 1;
-        events.push({ kind: 'bounce', intensity: 0.55, x: ball.x, y: 0, z: ball.z, ballType: resolvedBallType });
+        const bounceImpactVy = Math.abs(ball.vy);
+        ball.vy = bounceImpactVy * bp.floorRestitution;
+        ball.vx *= bp.floorFriction;
+        ball.vz *= bp.floorFriction;
+        events.push({
+          kind: 'bounce',
+          intensity: clamp((bounceImpactVy - 1.2) / 14, 0.14, 0.8),
+          x: ball.x,
+          y: 0,
+          z: ball.z,
+          ballType: resolvedBallType,
+        });
         return { fault: 'doble_bote', pasa: false, events };
       }
 

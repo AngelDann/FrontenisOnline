@@ -848,8 +848,8 @@ export class FrontenisMatchEngine {
       if (state.phase === 'point_over') {
         this.pointFollowThrough += dt;
         const bp = getBallPhysics(state.config.ballType);
-        if (state.ball.y > bp.radius + 0.03) {
-          stepBallPhysics(state.ball, dt * 0.65, state.config.ruleSet, state.config.ballType);
+        if (state.ball.y > bp.radius + 0.03 || Math.abs(state.ball.vy) > 0.45) {
+          stepBallPhysics(state.ball, dt * 0.85, state.config.ruleSet, state.config.ballType);
         }
       }
       if (state.phaseTimer <= 0) {
