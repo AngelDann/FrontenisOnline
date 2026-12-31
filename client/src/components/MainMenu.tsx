@@ -126,12 +126,12 @@ export function MainMenu({
   const LightingIcon = lightingMeta.icon;
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 p-3.5 sm:p-5 md:p-9 safe-area-inset overflow-y-auto scroll-thin pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 [@media(max-height:520px)]:gap-1.5 p-3.5 sm:p-5 md:p-9 [@media(max-height:520px)]:p-2.5 safe-area-inset overflow-y-auto scroll-thin pointer-events-none">
       {/* Barra superior compacta orientada a iconos */}
       <div className="flex items-center justify-between gap-2 sm:gap-4 pointer-events-auto shrink-0">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-limefront flex items-center justify-center shadow-lg shrink-0">
-            <svg viewBox="0 0 32 32" className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-2xl [@media(max-height:520px)]:rounded-xl bg-limefront flex items-center justify-center shadow-lg shrink-0">
+            <svg viewBox="0 0 32 32" className="w-5 h-5 sm:w-6 sm:h-6 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4" aria-hidden="true">
               <circle cx="16" cy="16" r="11" fill="#0f172a" />
               <path
                 d="M8 10 C15 12, 17 20, 24 22"
@@ -149,12 +149,12 @@ export function MainMenu({
               />
             </svg>
           </div>
-          <h1 className="font-display text-lg sm:text-2xl md:text-3xl font-bold tracking-tight text-white italic leading-none drop-shadow truncate">
+          <h1 className="font-display text-lg sm:text-2xl md:text-3xl [@media(max-height:520px)]:text-lg font-bold tracking-tight text-white italic leading-none drop-shadow whitespace-nowrap">
             FRONTENIS <span className="text-limefront">ONLINE</span>
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 [@media(max-height:520px)]:gap-1.5 min-w-0">
           {/* Mando conectado (solo icono + tooltip) */}
           {gamepadConnected && (
             <div
@@ -167,7 +167,7 @@ export function MainMenu({
 
           {/* Estado de red compacto */}
           <div
-            className="hidden sm:flex items-center gap-1.5 h-9 px-3 rounded-full hud-glass text-xs font-mono font-bold text-slate-200"
+            className="hidden sm:flex items-center gap-1.5 h-9 [@media(max-height:520px)]:h-8 px-3 [@media(max-height:520px)]:px-2 rounded-full hud-glass text-xs font-mono font-bold text-slate-200 shrink-0"
             title={serverOnline ? 'Servidor en línea' : 'Modo local'}
           >
             <span
@@ -182,19 +182,19 @@ export function MainMenu({
           <button
             type="button"
             onClick={click(onCycleLighting)}
-            className={`h-9 px-3 rounded-full hud-glass flex items-center gap-1.5 text-xs font-bold transition ${lightingMeta.tone}`}
+            className={`h-9 [@media(max-height:520px)]:h-8 px-3 [@media(max-height:520px)]:px-2 rounded-full hud-glass flex items-center gap-1.5 text-xs font-bold transition shrink-0 ${lightingMeta.tone}`}
             title={`Iluminación: ${lightingMeta.label} (clic para cambiar)`}
             aria-label={`Cambiar iluminación del mapa, actual ${lightingMeta.label}`}
           >
             <LightingIcon className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline text-white">{lightingMeta.label}</span>
+            <span className="hidden sm:inline [@media(max-height:520px)]:hidden text-white">{lightingMeta.label}</span>
           </button>
 
           {/* Toggle rápido de música */}
           <button
             type="button"
             onClick={click(onToggleMusic)}
-            className={`w-9 h-9 rounded-full hud-glass flex items-center justify-center transition ${
+            className={`w-9 h-9 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-full hud-glass flex items-center justify-center transition shrink-0 ${
               musicEnabled && !muted
                 ? 'text-limefront border-limefront/45 hover:border-limefront'
                 : 'text-slate-400 hover:text-white'
@@ -226,12 +226,12 @@ export function MainMenu({
           <button
             type="button"
             onClick={click(onLeaderboard)}
-            className="flex items-center gap-1.5 h-9 px-2.5 rounded-full hud-glass hover:border-amber-400/60 transition"
+            className="flex items-center gap-1.5 h-9 [@media(max-height:520px)]:h-8 px-2.5 [@media(max-height:520px)]:px-2 rounded-full hud-glass hover:border-amber-400/60 transition shrink-0"
             title="Abrir Leaderboard"
             aria-label="Abrir Leaderboard"
           >
-            <Trophy className="w-4 h-4 text-amber-300 shrink-0 sm:hidden" />
-            <span className="hidden sm:inline-flex items-center gap-1.5">
+            <Trophy className="w-4 h-4 text-amber-300 shrink-0 sm:hidden [@media(max-height:520px)]:block" />
+            <span className="hidden sm:inline-flex [@media(max-height:520px)]:hidden items-center gap-1.5">
               <RankBadge points={myRanking?.points ?? 0} showPoints size="xs" />
               {myRanking?.position && (
                 <span className="text-[11px] font-mono font-bold text-limefront">
@@ -245,7 +245,7 @@ export function MainMenu({
           <button
             type="button"
             onClick={click(onEditProfile)}
-            className="flex items-center gap-2 pl-1.5 pr-3 py-1 rounded-full hud-glass hover:border-limefront/60 transition"
+            className="flex items-center gap-2 [@media(max-height:520px)]:gap-1.5 pl-1.5 pr-3 [@media(max-height:520px)]:pr-2 py-1 rounded-full hud-glass hover:border-limefront/60 transition shrink-0"
             title={
               authUser
                 ? `Ver perfil y stats · ${authUser.username} · ${activeChar.name} + ${activeRacket.name}`
@@ -253,7 +253,7 @@ export function MainMenu({
             }
           >
             <AvatarBadge avatarId={profile.avatarId} size="sm" />
-            <span className="hidden sm:flex flex-col items-start leading-none">
+            <span className="hidden sm:flex [@media(max-height:520px)]:hidden flex-col items-start leading-none">
               <span className="text-xs font-bold text-white max-w-[115px] truncate flex items-center gap-1">
                 <span className="truncate">{profile.nickname}</span>
                 {authUser ? (
@@ -284,8 +284,8 @@ export function MainMenu({
       </div>
 
       {/* Centro-izquierda: Menú de juego limpio (la cancha 3D respira al fondo) */}
-      <div className="w-full max-w-sm my-auto pointer-events-auto space-y-2.5 sm:space-y-3 shrink-0">
-        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl hud-glass">
+      <div className="w-full max-w-sm [@media(max-height:520px)]:max-w-[300px] my-auto pointer-events-auto space-y-2.5 sm:space-y-3 [@media(max-height:520px)]:space-y-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
             Modo
           </span>
@@ -299,21 +299,21 @@ export function MainMenu({
         <button
           type="button"
           onClick={click(onSolo)}
-          className="group w-full p-3.5 sm:p-4 rounded-2xl bg-limefront text-slate-950 text-left shadow-hud hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3 animate-pulse-lime"
+          className="group w-full p-3.5 sm:p-4 [@media(max-height:520px)]:p-2.5 rounded-2xl [@media(max-height:520px)]:rounded-xl bg-limefront text-slate-950 text-left shadow-hud hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3 animate-pulse-lime"
         >
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
-              <Bot className="w-6 h-6" />
+          <div className="flex items-center gap-3.5 [@media(max-height:520px)]:gap-2.5">
+            <div className="w-12 h-12 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-xl [@media(max-height:520px)]:rounded-lg bg-slate-950/15 flex items-center justify-center shrink-0">
+              <Bot className="w-6 h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5" />
             </div>
             <div>
-              <div className="font-display font-extrabold text-xl tracking-tight leading-none">
+              <div className="font-display font-extrabold text-xl [@media(max-height:520px)]:text-base tracking-tight leading-none">
                 VS COM
               </div>
-              <div className="flex items-center gap-1.5 mt-1.5">
-                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
+              <div className="flex items-center gap-1.5 mt-1.5 [@media(max-height:520px)]:mt-1">
+                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] [@media(max-height:520px)]:text-[9px] font-extrabold uppercase">
                   1v1
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] font-extrabold uppercase">
+                <span className="px-1.5 py-0.5 rounded bg-slate-950/15 text-[10px] [@media(max-height:520px)]:text-[9px] font-extrabold uppercase">
                   2v2
                 </span>
               </div>
@@ -325,14 +325,14 @@ export function MainMenu({
         <button
           type="button"
           onClick={click(onMultiplayer)}
-          className="group w-full p-3.5 sm:p-4 rounded-2xl hud-glass-bright text-white text-left shadow-hud hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3"
+          className="group w-full p-3.5 sm:p-4 [@media(max-height:520px)]:p-2.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass-bright text-white text-left shadow-hud hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-cyan-400/20 text-cyan-300 flex items-center justify-center shrink-0">
-              <Globe className="w-6 h-6" />
+          <div className="flex items-center gap-3.5 [@media(max-height:520px)]:gap-2.5">
+            <div className="w-12 h-12 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-xl [@media(max-height:520px)]:rounded-lg bg-cyan-400/20 text-cyan-300 flex items-center justify-center shrink-0">
+              <Globe className="w-6 h-6 [@media(max-height:520px)]:w-5 [@media(max-height:520px)]:h-5" />
             </div>
             <div>
-              <div className="font-display font-extrabold text-xl tracking-tight leading-none flex items-center gap-2">
+              <div className="font-display font-extrabold text-xl [@media(max-height:520px)]:text-base tracking-tight leading-none flex items-center gap-2">
                 ONLINE
                 <span
                   className={`w-2 h-2 rounded-full ${
@@ -340,11 +340,11 @@ export function MainMenu({
                   }`}
                 />
               </div>
-              <div className="flex items-center gap-1.5 mt-1.5">
-                <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 text-cyan-200 text-[10px] font-bold uppercase">
+              <div className="flex items-center gap-1.5 mt-1.5 [@media(max-height:520px)]:mt-1">
+                <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 text-cyan-200 text-[10px] [@media(max-height:520px)]:text-[9px] font-bold uppercase">
                   Salas
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px] font-bold uppercase">
+                <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px] [@media(max-height:520px)]:text-[9px] font-bold uppercase">
                   Rápida
                 </span>
               </div>
@@ -356,14 +356,14 @@ export function MainMenu({
         <button
           type="button"
           onClick={click(() => onOpenLoadout('character'))}
-          className="group w-full p-3.5 rounded-2xl hud-glass hover:border-limefront/55 text-white text-left shadow-hud hover:-translate-y-0.5 transition flex items-center justify-between gap-3"
+          className="group w-full p-3.5 [@media(max-height:520px)]:p-2.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass hover:border-limefront/55 text-white text-left shadow-hud hover:-translate-y-0.5 transition flex items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-limefront/15 border border-limefront/35 text-limefront flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
+          <div className="flex items-center gap-3 [@media(max-height:520px)]:gap-2.5 min-w-0">
+            <div className="w-11 h-11 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-xl [@media(max-height:520px)]:rounded-lg bg-limefront/15 border border-limefront/35 text-limefront flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4" />
             </div>
             <div className="min-w-0">
-              <div className="font-display font-extrabold text-base tracking-tight leading-none flex items-center gap-2">
+              <div className="font-display font-extrabold text-base [@media(max-height:520px)]:text-sm tracking-tight leading-none flex items-center gap-2">
                 EQUIPAMIENTO
                 {playTier === 'competitive' && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-extrabold uppercase tracking-wider">
@@ -371,7 +371,7 @@ export function MainMenu({
                   </span>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 mt-1.5 text-[11px] font-semibold text-slate-300 truncate">
+              <div className="flex items-center gap-1.5 mt-1.5 [@media(max-height:520px)]:mt-1 text-[11px] [@media(max-height:520px)]:text-[10px] font-semibold text-slate-300 truncate">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: activeChar.accentColor }}
@@ -396,47 +396,47 @@ export function MainMenu({
         </button>
 
         {/* Barra secundaria icon-first */}
-        <div className="grid grid-cols-4 gap-2 pt-1">
+        <div className="grid grid-cols-4 gap-2 [@media(max-height:520px)]:gap-1.5 pt-1 [@media(max-height:520px)]:pt-0.5">
           <button
             type="button"
             onClick={click(onPractice)}
-            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-amber-400/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 [@media(max-height:520px)]:py-2 px-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass hover:border-amber-400/55 text-white flex flex-col items-center justify-center gap-1.5 [@media(max-height:520px)]:gap-1 transition hover:-translate-y-0.5"
           >
-            <Target className="w-5 h-5 text-amber-300" />
-            <span className="text-[10.5px] font-bold tracking-wide">Práctica</span>
+            <Target className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4 text-amber-300" />
+            <span className="text-[10.5px] [@media(max-height:520px)]:text-[9.5px] font-bold tracking-wide">Práctica</span>
           </button>
 
           <button
             type="button"
             onClick={click(onTutorial)}
-            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-limefront/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 [@media(max-height:520px)]:py-2 px-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass hover:border-limefront/55 text-white flex flex-col items-center justify-center gap-1.5 [@media(max-height:520px)]:gap-1 transition hover:-translate-y-0.5"
           >
-            <GraduationCap className="w-5 h-5 text-limefront" />
-            <span className="text-[10.5px] font-bold tracking-wide">Tutorial</span>
+            <GraduationCap className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4 text-limefront" />
+            <span className="text-[10.5px] [@media(max-height:520px)]:text-[9.5px] font-bold tracking-wide">Tutorial</span>
           </button>
 
           <button
             type="button"
             onClick={click(onRules)}
-            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-cyan-400/55 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 [@media(max-height:520px)]:py-2 px-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass hover:border-cyan-400/55 text-white flex flex-col items-center justify-center gap-1.5 [@media(max-height:520px)]:gap-1 transition hover:-translate-y-0.5"
           >
-            <BookOpen className="w-5 h-5 text-cyan-300" />
-            <span className="text-[10.5px] font-bold tracking-wide">Reglas</span>
+            <BookOpen className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4 text-cyan-300" />
+            <span className="text-[10.5px] [@media(max-height:520px)]:text-[9.5px] font-bold tracking-wide">Reglas</span>
           </button>
 
           <button
             type="button"
             onClick={click(onSettings)}
-            className="py-3 px-1.5 rounded-2xl hud-glass hover:border-white/40 text-white flex flex-col items-center justify-center gap-1.5 transition hover:-translate-y-0.5"
+            className="py-3 [@media(max-height:520px)]:py-2 px-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass hover:border-white/40 text-white flex flex-col items-center justify-center gap-1.5 [@media(max-height:520px)]:gap-1 transition hover:-translate-y-0.5"
           >
-            <Settings className="w-5 h-5 text-slate-200" />
-            <span className="text-[10.5px] font-bold tracking-wide">Ajustes</span>
+            <Settings className="w-5 h-5 [@media(max-height:520px)]:w-4 [@media(max-height:520px)]:h-4 text-slate-200" />
+            <span className="text-[10.5px] [@media(max-height:520px)]:text-[9.5px] font-bold tracking-wide">Ajustes</span>
           </button>
         </div>
       </div>
 
       {/* Mini reproductor compacto en esquina inferior derecha (estilo Rocket League) */}
-      <div className="flex items-center justify-end pointer-events-none">
+      <div className="flex items-center justify-end pointer-events-none [@media(max-height:520px)]:fixed [@media(max-height:520px)]:bottom-2.5 [@media(max-height:520px)]:right-2.5 [@media(max-height:520px)]:z-30">
         <div
           className="pointer-events-auto inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-full hud-glass shadow-hud max-w-full"
           style={{ borderColor: `${playback.track.accentColor}44` }}

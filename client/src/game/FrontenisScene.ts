@@ -808,37 +808,53 @@ export class FrontenisScene {
     updatePonytail(this.showcaseRig, 'standby', animPhase);
 
     const idleSway = options.focus === 'court' ? 0 : Math.sin(this.showcaseClock * 0.45) * 0.14;
-    const baseYaw = options.focus === 'racket' ? -0.45 : 0.22;
+    const baseYaw = options.focus === 'racket' ? -0.92 : 0.22;
     this.showcaseRig.root.rotation.y = baseYaw + idleSway + options.userYaw;
 
     if (this.showcaseRingMat) {
       this.showcaseRingMat.opacity = 0.65 + Math.sin(this.showcaseClock * 2.6) * 0.18;
     }
 
-    // Encuadre de cámara dinámico por pestaña
+    // Encuadre de cámara dinámico por pestaña y relación de aspecto (retrato/móvil vs escritorio)
     const px = this.showcaseGroup.position.x;
     const pz = this.showcaseGroup.position.z;
+    const aspect = this.camera.aspect || 1;
+    // En pantallas verticales (aspect < 0.95), alejamos la cámara para compensar el FOV horizontal estrecho
+    // y bajamos ligeramente el punto de mira para situar al personaje arriba de la bandeja inferior.
+    const portraitFactor = aspect < 0.95 ? clamp((0.95 - aspect) / 0.52, 0, 1.15) : 0;
     let targetFov = 42;
     const desiredPos = this.tmpVecA;
     const desiredLook = this.tmpVecB;
 
     if (options.focus === 'racket') {
-      targetFov = 38;
-      desiredPos.set(px + 0.58, 1.24, pz + 2.68);
-      desiredLook.set(px + 0.12, 1.02, pz + 0.04);
+      targetFov = 38 + portraitFactor * 8;
+      desiredPos.set(
+        px + 0.85 + portraitFactor * 0.35,
+        1.18 + portraitFactor * 0.18,
+        pz + 3.05 + portraitFactor * 1.95,
+      );
+      desiredLook.set(
+        px + 0.16,
+        0.96 - portraitFactor * 0.34,
+        pz + 0.04,
+      );
     } else if (options.focus === 'court') {
-      targetFov = 52;
+      targetFov = 52 + portraitFactor * 10;
       this.orbitAngle += dt * 0.12;
       desiredPos.set(
         6.9 + Math.sin(this.orbitAngle) * 2.4,
-        6.4 + Math.cos(this.orbitAngle * 0.7) * 0.5,
-        26.5 + Math.cos(this.orbitAngle) * 1.4,
+        6.4 + Math.cos(this.orbitAngle * 0.7) * 0.5 + portraitFactor * 1.2,
+        26.5 + Math.cos(this.orbitAngle) * 1.4 + portraitFactor * 4.2,
       );
-      desiredLook.set(4.5, 2.3, 5.5);
+      desiredLook.set(4.5, 2.3 - portraitFactor * 1.1, 5.5);
     } else {
-      targetFov = 40;
-      desiredPos.set(px + 0.65, 1.38, pz + 3.45);
-      desiredLook.set(px, 0.95, pz);
+      targetFov = 40 + portraitFactor * 8;
+      desiredPos.set(
+        px + 0.65 - portraitFactor * 0.25,
+        1.32 + portraitFactor * 0.12,
+        pz + 3.65 + portraitFactor * 2.15,
+      );
+      desiredLook.set(px, 0.92 - portraitFactor * 0.36, pz);
     }
 
     if (!this.showcaseCamReady) {

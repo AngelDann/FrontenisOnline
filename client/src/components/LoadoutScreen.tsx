@@ -192,20 +192,21 @@ export function LoadoutScreen({
   const ShownCourtIcon = COURT_ICONS[shownCourt.id];
 
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-4 md:p-6 safe-area-inset pointer-events-none select-none">
-      {/* BARRA SUPERIOR */}
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pointer-events-auto">
-        <div className="flex items-center gap-2">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-4 md:p-6 [@media(max-height:520px)]:p-2 safe-area-inset overflow-hidden pointer-events-none select-none">
+      {/* BARRA SUPERIOR (1 sola fila compacta en móvil) */}
+      <div className="flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 pointer-events-auto">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onBack(false);
             }}
-            className="h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 sm:gap-2 transition"
+            aria-label="Volver al menú"
+            className="h-9 w-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-xl hud-glass hover:border-limefront/60 text-white font-display font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 sm:gap-2 transition"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden xs:inline sm:inline">Menú</span>
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Menú</span>
           </button>
           <h1 className="hidden md:block font-display text-lg md:text-xl font-extrabold italic tracking-tight text-white drop-shadow">
             EQUIPAMIENTO
@@ -213,45 +214,49 @@ export function LoadoutScreen({
         </div>
 
         {/* Pestañas con contador de elementos disponibles */}
-        <div className="flex items-center gap-1 p-1 rounded-2xl hud-glass shadow-hud">
+        <div className="flex-1 sm:flex-initial min-w-0 flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl hud-glass shadow-hud">
           {(
             [
               {
                 id: 'character' as const,
                 label: 'Personajes',
+                shortLabel: 'Avatar',
                 count: CHARACTER_ROSTER.length,
                 icon: User,
               },
               {
                 id: 'racket' as const,
                 label: 'Raquetas',
+                shortLabel: 'Raquetas',
                 count: RACKET_ROSTER.length,
                 icon: Sparkles,
               },
               {
                 id: 'court' as const,
                 label: 'Canchas',
+                shortLabel: 'Canchas',
                 count: COURT_THEME_INFO.length,
                 icon: Map,
               },
             ] as const
-          ).map(({ id, label, count, icon: Icon }) => {
+          ).map(({ id, label, shortLabel, count, icon: Icon }) => {
             const active = tab === id;
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => switchTab(id)}
-                className={`h-9 px-3 md:px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                className={`flex-1 sm:flex-initial justify-center h-8 sm:h-9 px-1.5 sm:px-3 md:px-4 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                   active
                     ? 'bg-limefront text-slate-950 shadow'
                     : 'text-slate-200 hover:text-white hover:bg-white/10 transition-colors'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{label}</span>
+                <span className="sm:hidden truncate">{shortLabel}</span>
+                <span className="hidden sm:inline">{label}</span>
                 <span
-                  className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold leading-none ${
+                  className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold leading-none ${
                     active ? 'bg-slate-950/20 text-slate-950' : 'bg-white/10 text-slate-300'
                   }`}
                 >
@@ -263,7 +268,7 @@ export function LoadoutScreen({
         </div>
 
         {/* Modo Casual/Competitivo + Iluminación rápida */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="hidden sm:flex items-center h-10 px-2 rounded-xl hud-glass">
             <PlayTierPicker
               value={playTier}
@@ -275,11 +280,12 @@ export function LoadoutScreen({
           <button
             type="button"
             onClick={cycleLighting}
-            className="h-10 px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center gap-1.5 transition"
+            aria-label="Cambiar momento del día"
+            className="h-9 w-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center justify-center gap-1.5 transition"
             title="Cambiar momento del día"
           >
             <LightingIcon
-              className={`w-4 h-4 ${
+              className={`w-4 h-4 shrink-0 ${
                 lightingPreset === 'morning'
                   ? 'text-sky-300'
                   : lightingPreset === 'night'
@@ -293,20 +299,20 @@ export function LoadoutScreen({
       </div>
 
       {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
-      <div className="flex-1 min-h-0 my-2 sm:my-3 flex flex-col lg:grid lg:grid-cols-[310px_1fr_310px] gap-2.5 sm:gap-4 items-stretch">
-        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba y arrastrable para rotar) */}
+      <div className="flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid [@media(max-height:520px)]:grid-cols-[248px_1fr] lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2.5 items-stretch overflow-hidden">
+        {/* ESCENARIO CENTRAL 3D INTERACTIVO (en móvil arriba; en móvil horizontal a la derecha) */}
         <div
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}
           onPointerCancel={handleStagePointerUp}
-          className={`order-1 lg:order-2 flex-1 min-h-[120px] lg:min-h-0 flex flex-col items-center justify-end pb-1.5 lg:pb-2 pointer-events-auto touch-none ${
+          className={`order-1 [@media(max-height:520px)]:order-2 lg:order-2 flex-1 min-h-0 flex flex-col items-center justify-end pb-1 lg:pb-2 pointer-events-auto touch-none ${
             tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
           <div className="flex items-center gap-2">
             {tab !== 'court' && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/60 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-300 backdrop-blur-md">
+              <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/65 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 backdrop-blur-md">
                 <Rotate3d className="w-3.5 h-3.5 text-limefront" />
                 <span>Arrastra 360°</span>
               </div>
@@ -321,7 +327,7 @@ export function LoadoutScreen({
               className={`lg:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-extrabold uppercase tracking-wider backdrop-blur-md transition ${
                 mobileShowStats
                   ? 'bg-limefront text-slate-950 border-white'
-                  : 'bg-slate-950/70 text-white border-white/20'
+                  : 'bg-slate-950/75 text-white border-white/25'
               }`}
             >
               <Gauge className="w-3.5 h-3.5" />
@@ -330,13 +336,13 @@ export function LoadoutScreen({
           </div>
         </div>
 
-        {/* PANEL IZQUIERDO: Catálogo de elementos disponibles */}
+        {/* PANEL IZQUIERDO / BANDEJA INFERIOR COMPACTA EN MÓVIL (lateral en horizontal corto) */}
         <div
-          className={`order-2 lg:order-1 pointer-events-auto flex flex-col min-h-0 max-h-[42dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-3.5 shadow-hud overflow-hidden ${
+          className={`order-2 [@media(max-height:520px)]:order-1 lg:order-1 shrink-0 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:h-full lg:shrink pointer-events-auto flex flex-col min-h-0 lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 shadow-hud overflow-hidden ${
             mobileShowStats ? 'hidden lg:flex' : 'flex'
           }`}
         >
-          <div className="flex items-center justify-between mb-2.5 px-0.5">
+          <div className="hidden lg:flex items-center justify-between mb-2.5 px-0.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {tab === 'character'
                 ? 'Personajes disponibles'
@@ -353,7 +359,7 @@ export function LoadoutScreen({
             </span>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-2 pr-0.5">
+          <div className="flex flex-row [@media(max-height:520px)]:flex-col lg:flex-col overflow-x-auto [@media(max-height:520px)]:overflow-x-visible [@media(max-height:520px)]:overflow-y-auto lg:overflow-x-visible lg:overflow-y-auto gap-2 [@media(max-height:520px)]:gap-1.5 lg:space-y-2 lg:gap-0 pb-0.5 [@media(max-height:520px)]:pb-0 lg:pb-0 [@media(max-height:520px)]:pr-0.5 lg:pr-0.5 snap-x snap-mandatory [@media(max-height:520px)]:snap-none scroll-thin">
             {tab === 'character' &&
               CHARACTER_ROSTER.map((char) => {
                 const selected = characterId === char.id;
@@ -373,44 +379,51 @@ export function LoadoutScreen({
                       soundEngine.playUiClick();
                       onChangeCharacter(char.id);
                     }}
-                    className={`relative w-full rounded-xl border p-3 text-left transition flex items-center gap-3 ${
+                    className={`relative shrink-0 snap-start w-[124px] [@media(max-height:520px)]:w-full lg:w-full rounded-xl border p-2 [@media(max-height:520px)]:p-2 lg:p-3 text-left transition flex flex-col [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-center lg:flex-row lg:items-center gap-1.5 [@media(max-height:520px)]:gap-2 lg:gap-3 ${
                       selected
                         ? 'border-limefront bg-limefront/15 shadow-md'
                         : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
                     }`}
                   >
-                    <span
-                      className="w-11 h-11 rounded-xl font-display font-extrabold text-sm flex items-center justify-center border-2 shrink-0 shadow"
-                      style={{
-                        backgroundColor: char.secondaryColor,
-                        color: char.accentColor,
-                        borderColor: selected ? '#d9ff3f' : `${char.accentColor}88`,
-                      }}
-                    >
-                      {char.initials}
-                    </span>
+                    <div className="flex items-center justify-between [@media(max-height:520px)]:justify-start lg:justify-start gap-2 w-full [@media(max-height:520px)]:w-auto lg:w-auto">
+                      <span
+                        className="w-8 h-8 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 lg:w-11 lg:h-11 rounded-lg lg:rounded-xl font-display font-extrabold text-xs lg:text-sm flex items-center justify-center border-2 shrink-0 shadow"
+                        style={{
+                          backgroundColor: char.secondaryColor,
+                          color: char.accentColor,
+                          borderColor: selected ? '#d9ff3f' : `${char.accentColor}88`,
+                        }}
+                      >
+                        {char.initials}
+                      </span>
+                      {selected && (
+                        <span className="lg:hidden [@media(max-height:520px)]:hidden w-4 h-4 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-extrabold text-sm text-white truncate">
+                    <div className="min-w-0 flex-1 w-full">
+                      <div className="flex items-center justify-between gap-1.5 lg:gap-2">
+                        <span className="font-display font-extrabold text-xs lg:text-sm text-white truncate">
                           {char.name}
                         </span>
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
+                        <span className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
                           <RoleIcon className="w-2.5 h-2.5" />
                           {char.roleHint === 'solo' ? 'Versátil' : char.roleHint}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      <div className="text-[10px] lg:text-[11px] text-slate-400 truncate mt-0.5">
                         {char.archetype.split(' (')[0]}
                       </div>
 
                       {/* Mini huella visual de 4 stats */}
-                      <div className={`grid grid-cols-4 gap-1.5 mt-2 ${isCompetitive ? 'opacity-35 grayscale' : ''}`}>
+                      <div className={`grid grid-cols-4 gap-1 lg:gap-1.5 mt-1.5 lg:mt-2 ${isCompetitive ? 'opacity-35 grayscale' : ''}`}>
                         {STAT_META.map((s) => {
                           const v = char.stats[s.key];
                           return (
                             <div key={s.key} className="flex flex-col gap-0.5">
-                              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                              <div className="h-1 lg:h-1.5 rounded-full bg-white/10 overflow-hidden">
                                 <div
                                   className="h-full rounded-full"
                                   style={{
@@ -426,8 +439,8 @@ export function LoadoutScreen({
                     </div>
 
                     {selected && (
-                      <span className="w-5 h-5 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <span className="hidden [@media(max-height:520px)]:flex lg:flex w-4 h-4 lg:w-5 lg:h-5 rounded-full bg-limefront text-slate-950 items-center justify-center shrink-0">
+                        <Check className="w-2.5 h-2.5 lg:w-3 lg:h-3 stroke-[3]" />
                       </span>
                     )}
                   </button>
@@ -447,30 +460,37 @@ export function LoadoutScreen({
                       soundEngine.playUiClick();
                       onChangeRacket(racket.id);
                     }}
-                    className={`relative w-full rounded-xl border p-2.5 text-left transition flex items-center gap-3 ${
+                    className={`relative shrink-0 snap-start w-[132px] [@media(max-height:520px)]:w-full lg:w-full rounded-xl border p-2 lg:p-2.5 text-left transition flex flex-col [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-center lg:flex-row lg:items-center gap-1.5 [@media(max-height:520px)]:gap-2 lg:gap-3 ${
                       selected
                         ? 'border-limefront bg-limefront/15 shadow-md'
                         : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
                     }`}
                   >
-                    <div className="w-11 h-12 rounded-xl bg-slate-950/80 border border-white/10 flex items-center justify-center shrink-0">
-                      <RacketIcon racket={racket} className="w-7 h-10" />
+                    <div className="flex items-center justify-between [@media(max-height:520px)]:justify-start lg:justify-start gap-2 w-full [@media(max-height:520px)]:w-auto lg:w-auto">
+                      <div className="w-9 h-10 lg:w-11 lg:h-12 rounded-lg lg:rounded-xl bg-slate-950/80 border border-white/10 flex items-center justify-center shrink-0">
+                        <RacketIcon racket={racket} className="w-5 h-8 lg:w-7 lg:h-10" />
+                      </div>
+                      {selected && (
+                        <span className="lg:hidden [@media(max-height:520px)]:hidden w-4 h-4 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-extrabold text-sm text-white truncate">
+                    <div className="min-w-0 flex-1 w-full">
+                      <div className="flex items-center justify-between gap-1.5 lg:gap-2">
+                        <span className="font-display font-extrabold text-xs lg:text-sm text-white truncate">
                           {racket.name}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
+                        <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-200 shrink-0">
                           {racket.style}
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                      <div className="flex flex-wrap items-center gap-1 mt-1 lg:mt-1.5">
                         {isCompetitive ? (
                           <span className="px-1.5 py-0.5 rounded border border-amber-300/40 bg-amber-400/15 text-[9px] font-bold uppercase text-amber-200 leading-none">
-                            Solo cosmético
+                            Cosmético
                           </span>
                         ) : (
                           <>
@@ -486,14 +506,14 @@ export function LoadoutScreen({
                               return (
                                 <span
                                   key={s.key}
-                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold leading-none ${tone}`}
+                                  className={`px-1 py-0.5 rounded border text-[8px] lg:text-[9px] font-mono font-bold leading-none ${tone}`}
                                 >
                                   {s.short} {formatDelta(d)}
                                 </span>
                               );
                             })}
                             {racket.id === 'clasica' && (
-                              <span className="px-1.5 py-0.5 rounded border border-white/15 bg-white/5 text-[9px] font-bold text-slate-300 leading-none">
+                              <span className="hidden lg:inline px-1.5 py-0.5 rounded border border-white/15 bg-white/5 text-[9px] font-bold text-slate-300 leading-none">
                                 Balanceada
                               </span>
                             )}
@@ -503,8 +523,8 @@ export function LoadoutScreen({
                     </div>
 
                     {selected && (
-                      <span className="w-5 h-5 rounded-full bg-limefront text-slate-950 flex items-center justify-center shrink-0">
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <span className="hidden [@media(max-height:520px)]:flex lg:flex w-4 h-4 lg:w-5 lg:h-5 rounded-full bg-limefront text-slate-950 items-center justify-center shrink-0">
+                        <Check className="w-2.5 h-2.5 lg:w-3 lg:h-3 stroke-[3]" />
                       </span>
                     )}
                   </button>
@@ -525,7 +545,7 @@ export function LoadoutScreen({
                       soundEngine.playUiClick();
                       onChangeCourtTheme(c.id);
                     }}
-                    className={`relative w-full rounded-xl border p-2.5 text-left transition flex items-center gap-3 ${
+                    className={`relative shrink-0 snap-start w-[126px] [@media(max-height:520px)]:w-full lg:w-full rounded-xl border p-2 lg:p-2.5 text-left transition flex flex-col [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-center lg:flex-row lg:items-center gap-1.5 [@media(max-height:520px)]:gap-2 lg:gap-3 ${
                       selected
                         ? 'bg-white/12 shadow-md'
                         : 'border-white/10 bg-slate-900/65 hover:border-white/30 hover:bg-slate-900/85'
@@ -537,30 +557,38 @@ export function LoadoutScreen({
                     }
                   >
                     <div
-                      className="w-14 h-11 rounded-lg flex items-center justify-center shrink-0 border border-white/20 shadow-inner"
+                      className="relative w-full [@media(max-height:520px)]:w-12 lg:w-14 h-11 [@media(max-height:520px)]:h-10 rounded-lg flex items-center justify-center shrink-0 border border-white/20 shadow-inner"
                       style={{ background: c.gradient }}
                     >
                       <Icon className="w-5 h-5 drop-shadow" style={{ color: c.accent }} />
+                      {selected && (
+                        <span
+                          className="lg:hidden [@media(max-height:520px)]:hidden absolute top-1 right-1 w-4 h-4 rounded-full text-slate-950 flex items-center justify-center shrink-0 shadow"
+                          style={{ backgroundColor: c.accent }}
+                        >
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </span>
+                      )}
                     </div>
 
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 w-full">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-display font-extrabold text-sm text-white truncate">
+                        <span className="font-display font-extrabold text-xs lg:text-sm text-white truncate">
                           {c.label}
                         </span>
-                        <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-300 shrink-0">
+                        <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-bold uppercase text-slate-300 shrink-0">
                           Neutral
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400 truncate mt-0.5">{c.style}</div>
+                      <div className="text-[10px] lg:text-[11px] text-slate-400 truncate mt-0.5">{c.style}</div>
                     </div>
 
                     {selected && (
                       <span
-                        className="w-5 h-5 rounded-full text-slate-950 flex items-center justify-center shrink-0"
+                        className="hidden [@media(max-height:520px)]:flex lg:flex w-4 h-4 lg:w-5 lg:h-5 rounded-full text-slate-950 items-center justify-center shrink-0"
                         style={{ backgroundColor: c.accent }}
                       >
-                        <Check className="w-3 h-3 stroke-[3]" />
+                        <Check className="w-2.5 h-2.5 lg:w-3 lg:h-3 stroke-[3]" />
                       </span>
                     )}
                   </button>
@@ -571,7 +599,7 @@ export function LoadoutScreen({
 
         {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
         <div
-          className={`order-3 pointer-events-auto flex flex-col justify-between min-h-0 max-h-[45dvh] lg:max-h-none rounded-2xl hud-glass p-3.5 sm:p-4 shadow-hud overflow-y-auto scroll-thin ${
+          className={`order-3 [@media(max-height:520px)]:order-1 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[38dvh] lg:max-h-none rounded-2xl hud-glass p-3 sm:p-4 [@media(max-height:520px)]:p-2.5 shadow-hud overflow-y-auto scroll-thin ${
             mobileShowStats ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -885,18 +913,18 @@ export function LoadoutScreen({
         </div>
       </div>
 
-      {/* BARRA INFERIOR: Resumen del equipamiento activo + Confirmar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
-        <div className="flex items-center gap-2 flex-wrap">
+      {/* BARRA INFERIOR: Resumen del equipamiento activo + Confirmar (nunca recortada) */}
+      <div className="flex items-center justify-between gap-2 shrink-0 pointer-events-auto">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto scroll-thin">
           <button
             type="button"
             onClick={() => switchTab('character')}
-            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+            className={`h-8 sm:h-9 px-2.5 sm:px-3 shrink-0 rounded-full hud-glass text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition ${
               tab === 'character' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
             <span
-              className="w-2.5 h-2.5 rounded-full"
+              className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: activeChar.accentColor }}
             />
             <span>{activeChar.name}</span>
@@ -905,12 +933,12 @@ export function LoadoutScreen({
           <button
             type="button"
             onClick={() => switchTab('racket')}
-            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+            className={`h-8 sm:h-9 px-2.5 sm:px-3 shrink-0 rounded-full hud-glass text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition ${
               tab === 'racket' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
             <span
-              className="w-2.5 h-2.5 rounded-full"
+              className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: activeRacket.visual.accentCss }}
             />
             <span>{activeRacket.name}</span>
@@ -919,12 +947,12 @@ export function LoadoutScreen({
           <button
             type="button"
             onClick={() => switchTab('court')}
-            className={`h-9 px-3 rounded-full hud-glass text-xs font-bold flex items-center gap-1.5 transition ${
+            className={`h-8 sm:h-9 px-2.5 sm:px-3 shrink-0 rounded-full hud-glass text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition ${
               tab === 'court' ? 'border-limefront/70 text-white' : 'text-slate-300 hover:text-white'
             }`}
           >
             <span
-              className="w-2.5 h-2.5 rounded-full"
+              className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: activeCourt.accent }}
             />
             <span>{activeCourt.label}</span>
@@ -937,7 +965,7 @@ export function LoadoutScreen({
             soundEngine.playUiClick();
             onBack(true);
           }}
-          className="h-10 px-6 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide flex items-center gap-2 shadow-hud transition"
+          className="h-9 sm:h-10 px-4 sm:px-6 shrink-0 rounded-xl bg-limefront hover:brightness-110 text-slate-950 font-display font-extrabold text-xs sm:text-sm uppercase tracking-wide flex items-center gap-1.5 sm:gap-2 shadow-hud transition"
         >
           <Check className="w-4 h-4 stroke-[3]" />
           <span>Listo</span>
