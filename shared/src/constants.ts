@@ -78,12 +78,12 @@ export const BALL_RADIUS = 0.11;
 export const AIR_DRAG_LINEAR = 0.14;
 export const AIR_DRAG_QUADRATIC = 0.0115; // a_drag = -(k_lin + k_quad * |v|) * v (decaída exponencial/no lineal)
 export const AIR_DRAG = AIR_DRAG_LINEAR;
-export const FLOOR_RESTITUTION = 0.68;
+export const FLOOR_RESTITUTION = 0.76;
 export const FLOOR_FRICTION = 0.80;
-export const FRONTIS_RESTITUTION = 0.78;
+export const FRONTIS_RESTITUTION = 0.85;
 export const FRONTIS_TANGENTIAL_FRICTION = 0.92;
-export const SIDE_WALL_RESTITUTION = 0.78;
-export const BACK_WALL_RESTITUTION = 0.70;
+export const SIDE_WALL_RESTITUTION = 0.85;
+export const BACK_WALL_RESTITUTION = 0.78;
 export const PHYSICS_HZ = 60;
 export const FIXED_DT = 1 / PHYSICS_HZ;
 export const PHYSICS_SUBSTEPS = 4;
