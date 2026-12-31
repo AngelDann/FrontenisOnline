@@ -3,8 +3,10 @@ import {
   resolveBallType,
   type BallPhysicsProfile,
   type BallType,
+  type SurfaceMaterialProfile,
 } from './balls.js';
 import {
+  AIR_DENSITY,
   CHAPA_HEIGHT,
   COURT_LENGTH,
   COURT_WIDTH,
@@ -114,6 +116,7 @@ export function createInitialBall(x: number, y: number, z: number): BallState {
     vz: 0,
     spinX: 0,
     spinY: 0,
+    spinZ: 0,
     hitFrontis: false,
     bouncesAfterFrontis: 0,
     isServeBall: true,
@@ -131,9 +134,151 @@ export function createInitialBall(x: number, y: number, z: number): BallState {
 }
 
 /**
- * Integra la física de la pelota con arrastre aerodinámico cuadrático/no lineal
- * (muy rápido al salir de la raqueta, frenando progresivamente por aire, paredes y suelo),
- * adaptado al perfil físico de la pelota seleccionada (Olímpica, Preolímpica o Bicolor).
+ * Integración aerodinámica 3D por sub-paso:
+ * - Gravedad universal (g = 9.81 m/s²)
+ * - Arrastre cuadrático isótropo en régimen subcrítico de esfera lisa
+ * - Fuerza Magnus 3D real mediante producto vectorial ω × v
+ * - Decaimiento gradual de giro en los 3 ejes
+ *
+ * Convención de ejes de giro en BallState (rad/s):
+ *   ω_x = -ball.spinY  (spinY > 0 topspin/liftada; spinY < 0 cortada/backspin)
+ *   ω_y =  ball.spinX  (spinX > 0 efecto derecha; spinX < 0 efecto revés)
+ *   ω_z =  ball.spinZ  (roll lateral sobre el pavimento)
+ */
+function integrateBallAeroSubstep(
+  ball: BallState,
+  bp: BallPhysicsProfile,
+  subDt: number,
+): void {
+  const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
+  const dragCoeff = bp.airDragLinear + bp.airDragQuadratic * speed;
+
+  const wx = -ball.spinY;
+  const wy = ball.spinX;
+  const wz = ball.spinZ;
+  const wMag = Math.hypot(wx, wy, wz);
+
+  let magX = 0;
+  let magY = 0;
+  let magZ = 0;
+  if (speed > 0.3 && wMag > 0.1) {
+    const cx = wy * ball.vz - wz * ball.vy;
+    const cy = wz * ball.vx - wx * ball.vz;
+    const cz = wx * ball.vy - wy * ball.vx;
+    const cMag = Math.hypot(cx, cy, cz);
+    if (cMag > 1e-5) {
+      const spinRatio = Math.min(2.0, (bp.radius * wMag) / speed);
+      const cl = ((bp.magnusClMax * spinRatio) / (bp.magnusS0 + spinRatio)) * bp.magnusMult;
+      const area = Math.PI * bp.radius * bp.radius;
+      const magAccel = (0.5 * AIR_DENSITY * cl * area * speed * speed) / bp.massKg;
+      const invC = magAccel / cMag;
+      magX = cx * invC;
+      magY = cy * invC;
+      magZ = cz * invC;
+    }
+  }
+
+  ball.vx += (magX - ball.vx * dragCoeff) * subDt;
+  ball.vy += (-bp.gravity + magY - ball.vy * dragCoeff) * subDt;
+  ball.vz += (magZ - ball.vz * dragCoeff) * subDt;
+
+  ball.x += ball.vx * subDt;
+  ball.y += ball.vy * subDt;
+  ball.z += ball.vz * subDt;
+
+  const spinDecayFactor = Math.exp(-bp.spinAirDecay * speed * subDt);
+  ball.spinX *= spinDecayFactor;
+  ball.spinY *= spinDecayFactor;
+  ball.spinZ *= spinDecayFactor;
+}
+
+/**
+ * Rebote 3D unificado de cuerpo rígido con caucho hueco (modelo Rod Cross / Garwin):
+ * - COR normal dependiente de la velocidad de impacto (histéresis viscoelástica)
+ * - Transición agarre (grip) con restitución tangencial e_t vs deslizamiento (Coulomb μ)
+ * - Acoplamiento completo traslación <-> rotación en los 3 ejes usando α = I / (m·R²)
+ */
+function resolvePlaneBounce3D(
+  ball: BallState,
+  nx: number,
+  ny: number,
+  nz: number,
+  bp: BallPhysicsProfile,
+  surf: SurfaceMaterialProfile,
+): void {
+  const vn = ball.vx * nx + ball.vy * ny + ball.vz * nz;
+  if (vn >= 0) return;
+
+  const r = bp.radius;
+  const vin = -vn;
+  const en = Math.max(surf.emin, surf.e0 - surf.ev * vin);
+  const jn = (1 + en) * vin;
+
+  const rcx = -r * nx;
+  const rcy = -r * ny;
+  const rcz = -r * nz;
+
+  const wx = -ball.spinY;
+  const wy = ball.spinX;
+  const wz = ball.spinZ;
+
+  // Velocidad del punto de contacto: v_c = v + ω × r_c
+  const vcx = ball.vx + (wy * rcz - wz * rcy);
+  const vcy = ball.vy + (wz * rcx - wx * rcz);
+  const vcz = ball.vz + (wx * rcy - wy * rcx);
+
+  const vcn = vcx * nx + vcy * ny + vcz * nz;
+  const vtx = vcx - vcn * nx;
+  const vty = vcy - vcn * ny;
+  const vtz = vcz - vcn * nz;
+  const vtMag = Math.hypot(vtx, vty, vtz);
+
+  const kGrip = (bp.inertiaAlpha / (1 + bp.inertiaAlpha)) * (1 + surf.et);
+  const jtGripMag = kGrip * vtMag;
+  const jtMaxSlide = surf.mu * jn;
+
+  let jtx = 0;
+  let jty = 0;
+  let jtz = 0;
+  if (vtMag > 1e-6) {
+    if (jtGripMag <= jtMaxSlide) {
+      jtx = -kGrip * vtx;
+      jty = -kGrip * vty;
+      jtz = -kGrip * vtz;
+    } else {
+      const s = -jtMaxSlide / vtMag;
+      jtx = s * vtx;
+      jty = s * vty;
+      jtz = s * vtz;
+    }
+  }
+
+  const jx = jtx + jn * nx;
+  const jy = jty + jn * ny;
+  const jz = jtz + jn * nz;
+
+  ball.vx += jx;
+  ball.vy += jy;
+  ball.vz += jz;
+
+  const invAlphaR2 = 1 / (bp.inertiaAlpha * r * r);
+  const dwx = (rcy * jz - rcz * jy) * invAlphaR2;
+  const dwy = (rcz * jx - rcx * jz) * invAlphaR2;
+  const dwz = (rcx * jy - rcy * jx) * invAlphaR2;
+
+  const newWx = wx + dwx;
+  const newWy = wy + dwy;
+  const newWz = wz + dwz;
+
+  ball.spinX = newWy;
+  ball.spinY = -newWx;
+  ball.spinZ = newWz;
+}
+
+/**
+ * Integra la física 3D real de la pelota (gravedad universal, arrastre cuadrático,
+ * Magnus vectorial ω × v y rebotes Rod Cross contra concreto y pavimento),
+ * adaptado al perfil material de la pelota seleccionada (Olímpica, Preolímpica o Bicolor).
  */
 export function stepBallPhysics(
   ball: BallState,
@@ -148,25 +293,9 @@ export function stepBallPhysics(
   const subDt = dt / PHYSICS_SUBSTEPS;
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
-    const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
-    // Arrastre no lineal (lineal + cuadrático proporcional a |v|^2)
-    const dragCoeff = bp.airDragLinear + bp.airDragQuadratic * speed;
-    const magnusX = ball.spinX * Math.abs(ball.vz) * 0.08 * bp.magnusMult;
-    const magnusY = ball.spinY * Math.abs(ball.vz) * 0.045 * bp.magnusMult;
+    integrateBallAeroSubstep(ball, bp, subDt);
 
-    ball.vx += (magnusX - ball.vx * dragCoeff) * subDt;
-    ball.vy += (-bp.gravity + magnusY - ball.vy * dragCoeff * 0.85) * subDt;
-    ball.vz += -ball.vz * dragCoeff * subDt;
-
-    ball.x += ball.vx * subDt;
-    ball.y += ball.vy * subDt;
-    ball.z += ball.vz * subDt;
-
-    // Decaimiento gradual del giro por resistencia del aire
-    ball.spinX *= Math.pow(0.84, subDt);
-    ball.spinY *= Math.pow(0.86, subDt);
-
-    // Colisión con FRONTIS (z <= r)
+    // Colisión con FRONTIS (z <= r, concreto)
     if (ball.z <= r && ball.vz < 0) {
       if (ball.y > WALL_HEIGHT) {
         return {
@@ -197,15 +326,9 @@ export function stepBallPhysics(
         return { fault: 'chapa', pasa: false, events };
       }
 
-      // Rebote válido en frontis con fricción tangencial real y respuesta al spin
+      // Rebote 3D Rod Cross en frontis de concreto (fricción μ + COR dependiente de velocidad + giro)
       const impactSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
-      ball.vz = -ball.vz * bp.frontisRestitution;
-      ball.vx = ball.vx * bp.frontisTangentialFriction + ball.spinX * 0.42 * bp.wallSpinMult;
-      if (ball.spinY < 0) {
-        ball.vy = ball.vy * 0.8 - Math.abs(ball.spinY) * 0.16 * bp.wallSpinMult;
-      } else {
-        ball.vy *= 0.9;
-      }
+      resolvePlaneBounce3D(ball, 0, 0, 1, bp, bp.concrete);
       ball.hitFrontis = true;
       ball.bouncesAfterFrontis = 0;
       ball.speedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
@@ -220,7 +343,7 @@ export function stepBallPhysics(
       });
     }
 
-    // Colisión con PARED IZQUIERDA (x <= r)
+    // Colisión con PARED IZQUIERDA (x <= r, concreto)
     if (ball.x <= r && ball.vx < 0) {
       if (ball.y > WALL_HEIGHT) {
         return {
@@ -232,9 +355,7 @@ export function stepBallPhysics(
       ball.x = r;
       const sideImpactSpeed = Math.abs(ball.vx);
       const sideSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
-      ball.vx = -ball.vx * bp.sideWallRestitution;
-      ball.vz *= 0.91;
-      ball.vy *= 0.94;
+      resolvePlaneBounce3D(ball, 1, 0, 0, bp, bp.concrete);
       ball.touchedSideWall = true;
       events.push({
         kind: 'wall_side',
@@ -247,7 +368,7 @@ export function stepBallPhysics(
       });
     }
 
-    // Colisión con REBOTE TRASERO (z >= COURT_LENGTH - r)
+    // Colisión con REBOTE TRASERO (z >= COURT_LENGTH - r, concreto)
     if (ball.z >= COURT_LENGTH - r && ball.vz > 0) {
       if (ball.y > WALL_HEIGHT) {
         return {
@@ -262,9 +383,7 @@ export function stepBallPhysics(
       }
       const backImpactSpeed = Math.abs(ball.vz);
       const backSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
-      ball.vz = -ball.vz * bp.backWallRestitution;
-      ball.vx *= 0.9;
-      ball.vy *= 0.92;
+      resolvePlaneBounce3D(ball, 0, 0, -1, bp, bp.concrete);
       ball.touchedBackWall = true;
       events.push({
         kind: 'wall_back',
@@ -286,7 +405,7 @@ export function stepBallPhysics(
       };
     }
 
-    // Colisión con PISO (y <= r)
+    // Colisión con PISO (y <= r, pavimento/asfalto)
     if (ball.y <= r && ball.vy < 0) {
       ball.y = r;
 
@@ -296,13 +415,11 @@ export function stepBallPhysics(
       }
 
       // Si ya dio un primer bote válido en cancha, un segundo bote (incluso en contracancha) es doble bote
-      // Aun así reflejamos la velocidad con restitución elástica para que los botes siguientes sigan naturales en el follow-through
+      // Aun así resolvemos el rebote Rod Cross para que los botes siguientes sigan naturales en el follow-through
       if (ball.bouncesAfterFrontis >= 1) {
         ball.bouncesAfterFrontis += 1;
         const bounceImpactVy = Math.abs(ball.vy);
-        ball.vy = bounceImpactVy * bp.floorRestitution;
-        ball.vx *= bp.floorFriction;
-        ball.vz *= bp.floorFriction;
+        resolvePlaneBounce3D(ball, 0, 1, 0, bp, bp.asphalt);
         events.push({
           kind: 'bounce',
           intensity: clamp((bounceImpactVy - 1.2) / 14, 0.14, 0.8),
@@ -334,19 +451,10 @@ export function stepBallPhysics(
 
       ball.bouncesAfterFrontis += 1;
 
-      // Rebote en piso con pérdida realista por fricción y efecto
+      // Rebote 3D Rod Cross en pavimento/asfalto (continuo, sin escalones artificiales)
       const bounceImpactVy = Math.abs(ball.vy);
       const bounceSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
-      const sliceBounceMod = clamp(1 - 0.38 * bp.wallSpinMult, 0.42, 0.72);
-      const topspinBounceMod = 1 + 0.05 * bp.wallSpinMult;
-      const bounceMod =
-        ball.spinY < 0 ? sliceBounceMod : ball.spinY > 0 ? topspinBounceMod : 1.0;
-      ball.vy = Math.abs(ball.vy) * bp.floorRestitution * bounceMod;
-      ball.vx = ball.vx * bp.floorFriction + ball.spinX * 0.22 * (bp.wallSpinMult - 0.65);
-      ball.vz *= bp.floorFriction;
-      if (ball.spinY < 0) {
-        ball.vz *= clamp(0.86 - (bp.wallSpinMult - 1) * 0.06, 0.78, 0.9);
-      }
+      resolvePlaneBounce3D(ball, 0, 1, 0, bp, bp.asphalt);
       events.push({
         kind: 'bounce',
         intensity: clamp((bounceImpactVy - 1.2) / 14, 0.14, 1),
@@ -365,7 +473,7 @@ export function stepBallPhysics(
 
 /**
  * Resuelve la velocidad inicial (vx, vy, vz) compensando exactamente el arrastre cuadrático
- * del aire, la gravedad y el efecto Magnus para que la pelota impacte el punto objetivo en el frontis.
+ * del aire, la gravedad y el efecto Magnus 3D para que la pelota impacte el punto objetivo en el frontis.
  */
 function solveDragCompensatedVelocity(params: {
   x: number;
@@ -376,9 +484,10 @@ function solveDragCompensatedVelocity(params: {
   launchSpeedZ: number;
   spinX: number;
   spinY: number;
+  spinZ?: number;
   bp: BallPhysicsProfile;
 }): { vx: number; vy: number; vz: number } {
-  const { x, y, z, targetX, targetY, launchSpeedZ, spinX, spinY, bp } = params;
+  const { x, y, z, targetX, targetY, launchSpeedZ, spinX, spinY, spinZ = 0, bp } = params;
   const r = bp.radius;
   const vz = -launchSpeedZ;
   const distZ = Math.max(2.0, z - r);
@@ -390,43 +499,31 @@ function solveDragCompensatedVelocity(params: {
   let vy = (targetY - y + 0.5 * bp.gravity * estT * estT) / Math.max(0.08, estT);
 
   const subDt = 1 / 120;
-  for (let iter = 0; iter < 4; iter++) {
-    let sx = x;
-    let sy = y;
-    let sz = z;
-    let svx = vx;
-    let svy = vy;
-    let svz = vz;
-    let spX = spinX;
-    let spY = spinY;
+  for (let iter = 0; iter < 6; iter++) {
+    const sim = createInitialBall(x, y, z);
+    sim.vx = vx;
+    sim.vy = vy;
+    sim.vz = vz;
+    sim.spinX = spinX;
+    sim.spinY = spinY;
+    sim.spinZ = spinZ;
     let t = 0;
 
-    for (let step = 0; step < 260; step++) {
-      const spd = Math.hypot(svx, svy, svz);
-      const drag = bp.airDragLinear + bp.airDragQuadratic * spd;
-      const mX = spX * Math.abs(svz) * 0.08 * bp.magnusMult;
-      const mY = spY * Math.abs(svz) * 0.045 * bp.magnusMult;
-      svx += (mX - svx * drag) * subDt;
-      svy += (-bp.gravity + mY - svy * drag * 0.85) * subDt;
-      svz += -svz * drag * subDt;
-      sx += svx * subDt;
-      sy += svy * subDt;
-      sz += svz * subDt;
-      spX *= Math.pow(0.84, subDt);
-      spY *= Math.pow(0.86, subDt);
+    for (let step = 0; step < 360; step++) {
+      integrateBallAeroSubstep(sim, bp, subDt);
       t += subDt;
-      if (sz <= r || svz >= -0.4) break;
+      if (sim.z <= r || sim.vz >= -0.4) break;
     }
 
-    const safeT = Math.max(0.12, t);
-    const errX = targetX - sx;
-    const errY = targetY - sy;
+    const safeT = Math.max(0.1, t);
+    const errX = targetX - sim.x;
+    const errY = targetY - sim.y;
     vx += (errX / safeT) * 1.05;
-    vy += (errY / safeT) * 1.08;
+    vy += (errY / safeT) * 1.05;
     // Mantener ángulos de lanzamiento físicamente realistas
     vy = clamp(vy, -4.0, 26.0);
     vx = clamp(vx, -28.0, 28.0);
-    if (Math.abs(errX) < 0.03 && Math.abs(errY) < 0.03) break;
+    if (Math.abs(errX) < 0.02 && Math.abs(errY) < 0.02) break;
   }
 
   return { vx, vy, vz };
@@ -434,7 +531,7 @@ function solveDragCompensatedVelocity(params: {
 
 /**
  * Resuelve la velocidad inicial (vx, vy, vz) hacia un punto en la PARED IZQUIERDA (x = r, y = targetY, z = targetZ)
- * compensando el arrastre cuadrático, la gravedad y el efecto Magnus para tiros de "dos paredes" (pared lateral -> frontis).
+ * compensando el arrastre cuadrático, la gravedad y el efecto Magnus 3D para tiros de "dos paredes".
  */
 function solveDragCompensatedVelocityToLeftWall(params: {
   x: number;
@@ -445,9 +542,10 @@ function solveDragCompensatedVelocityToLeftWall(params: {
   launchSpeedXZ: number;
   spinX: number;
   spinY: number;
+  spinZ?: number;
   bp: BallPhysicsProfile;
 }): { vx: number; vy: number; vz: number } {
-  const { x, y, z, targetY, targetZ, launchSpeedXZ, spinX, spinY, bp } = params;
+  const { x, y, z, targetY, targetZ, launchSpeedXZ, spinX, spinY, spinZ = 0, bp } = params;
   const r = bp.radius;
   const dx = r - x;
   const dz = targetZ - z;
@@ -463,37 +561,25 @@ function solveDragCompensatedVelocityToLeftWall(params: {
   let vy = (targetY - y + 0.5 * bp.gravity * estT * estT) / Math.max(0.06, estT);
 
   const subDt = 1 / 120;
-  for (let iter = 0; iter < 4; iter++) {
-    let sx = x;
-    let sy = y;
-    let sz = z;
-    let svx = vx;
-    let svy = vy;
-    let svz = vz;
-    let spX = spinX;
-    let spY = spinY;
+  for (let iter = 0; iter < 6; iter++) {
+    const sim = createInitialBall(x, y, z);
+    sim.vx = vx;
+    sim.vy = vy;
+    sim.vz = vz;
+    sim.spinX = spinX;
+    sim.spinY = spinY;
+    sim.spinZ = spinZ;
     let t = 0;
 
-    for (let step = 0; step < 240; step++) {
-      const spd = Math.hypot(svx, svy, svz);
-      const drag = bp.airDragLinear + bp.airDragQuadratic * spd;
-      const mX = spX * Math.abs(svz) * 0.08 * bp.magnusMult;
-      const mY = spY * Math.abs(svz) * 0.045 * bp.magnusMult;
-      svx += (mX - svx * drag) * subDt;
-      svy += (-bp.gravity + mY - svy * drag * 0.85) * subDt;
-      svz += -svz * drag * subDt;
-      sx += svx * subDt;
-      sy += svy * subDt;
-      sz += svz * subDt;
-      spX *= Math.pow(0.84, subDt);
-      spY *= Math.pow(0.86, subDt);
+    for (let step = 0; step < 360; step++) {
+      integrateBallAeroSubstep(sim, bp, subDt);
       t += subDt;
-      if (sx <= r || sz <= r || svx >= -0.25) break;
+      if (sim.x <= r || sim.z <= r || sim.vx >= -0.25) break;
     }
 
     const safeT = Math.max(0.08, t);
-    const errZ = targetZ - sz;
-    const errY = targetY - sy;
+    const errZ = targetZ - sim.z;
+    const errY = targetY - sim.y;
     vz += (errZ / safeT) * 0.95;
     vy += (errY / safeT) * 1.05;
     // Mantener la rapidez horizontal objetivo sin romper la geometría del rebote
@@ -504,7 +590,7 @@ function solveDragCompensatedVelocityToLeftWall(params: {
       vz *= scale;
     }
     vy = clamp(vy, -3.0, 24.0);
-    if (Math.abs(errZ) < 0.05 && Math.abs(errY) < 0.04) break;
+    if (Math.abs(errZ) < 0.03 && Math.abs(errY) < 0.02) break;
   }
 
   return { vx, vy, vz };
@@ -512,7 +598,7 @@ function solveDragCompensatedVelocityToLeftWall(params: {
 
 /**
  * Estima en qué coordenada X del frontis (z = 0) impactará un tiro a la pared izquierda
- * lanzado desde (playerX, playerZ) hacia (0, wallZ). Útil para la vista previa de "dos paredes".
+ * lanzado desde (playerX, playerZ) hacia (0, wallZ) usando el modelo Rod Cross en concreto.
  */
 export function estimateLeftWallBankFrontisX(
   playerX: number,
@@ -523,8 +609,15 @@ export function estimateLeftWallBankFrontisX(
   const bp = getBallPhysics(ballType);
   const dx = Math.max(0.15, playerX - bp.radius);
   const dz = Math.max(0.25, playerZ - wallZ);
-  // Tras el rebote: |vx_after / vz_after| ≈ (sideWallRestitution / 0.91) * (dx / dz)
-  return (bp.sideWallRestitution / 0.91) * (dx / dz) * Math.max(0.1, wallZ);
+  const dist = Math.hypot(dx, dz);
+  const nomSpeed = 36.0;
+  const probe = createInitialBall(bp.radius, 2.0, wallZ);
+  probe.vx = -(dx / dist) * nomSpeed;
+  probe.vy = 0;
+  probe.vz = -(dz / dist) * nomSpeed;
+  resolvePlaneBounce3D(probe, 1, 0, 0, bp, bp.concrete);
+  const ratio = probe.vx / Math.max(0.5, Math.abs(probe.vz));
+  return ratio * Math.max(0.1, wallZ);
 }
 
 export interface EvaluateShotQualityParams {
@@ -709,6 +802,7 @@ export interface ComputedShot {
   vz: number;
   spinX: number;
   spinY: number;
+  spinZ: number;
   label: string;
   dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right';
   targetX: number;
@@ -790,52 +884,52 @@ export function computeShotVelocity(params: {
         bouncesAfterFrontis: 0,
       });
 
-    // Saque calibrado para el arrastre aerodinámico cuadrático:
+    // Saque recalibrado para gravedad real (9.81 m/s²), arrastre cuadrático puro y concreto:
     // - Baja (0.08): falta_saque (<10.5m)
-    // - Media (0.62) y Óptima (0.78): salen rápidos y botan válidos entre Cuadro 3 y Cuadro 5
+    // - Media (0.62) y Óptima (0.78): botan válidos entre Cuadro 3 y Cuadro 5 para las 3 pelotas
     // - Sobrepotencia (0.98): rebasan Cuadro 5 (pasa en Olímpico)
     const targetX = clamp(5.0 + clampedAimX * 3.8, 0.9, 9.1);
     const baseTargetY =
       shotType === 'alta'
-        ? clamp(5.2 + clampedAimY * 0.6, 4.5, 6.0)
-        : clamp(4.25 + clampedAimY * 0.45, 3.7, 4.8);
+        ? clamp(3.85 + clampedAimY * 0.55, 3.2, 4.8)
+        : clamp(3.45 + clampedAimY * 0.45, 2.8, 4.2);
 
     let speedOffset: number;
     let yOffset: number;
     if (power < 0.25) {
       const t = power / 0.25;
-      speedOffset = -14.5 + t * 6.0;
-      yOffset = -1.6 + t * 0.85;
+      speedOffset = -11.5 + t * 5.0;
+      yOffset = -1.2 + t * 0.65;
     } else if (power < 0.62) {
       const t = (power - 0.25) / (0.62 - 0.25);
-      speedOffset = -8.5 + t * 8.5;
-      yOffset = -0.75 + t * 0.75;
+      speedOffset = -6.5 + t * 6.5;
+      yOffset = -0.55 + t * 0.55;
     } else if (power <= 0.88) {
       const t = (power - 0.62) / (0.88 - 0.62);
-      speedOffset = t * 4.2;
-      yOffset = -t * 0.78;
+      speedOffset = t * 4.0;
+      yOffset = -t * 0.45;
     } else {
       const t = (power - 0.88) / (1.0 - 0.88);
-      speedOffset = 4.2 + t * 12.0;
-      yOffset = -0.78 + t * 1.55;
+      speedOffset = 4.0 + t * 11.5;
+      yOffset = -0.45 + t * 1.45;
     }
 
-    const targetY = clamp(baseTargetY + yOffset, 2.15, 6.4);
+    const targetY = clamp(baseTargetY + yOffset, 1.85, 6.4);
     const baseSpeedZ =
       ruleSet === 'olimpico'
         ? shotType === 'alta'
-          ? 33.5
-          : 36.6
+          ? 28.0
+          : 30.5
         : shotType === 'alta'
-          ? 37.0
-          : 40.0;
+          ? 31.5
+          : 34.0;
 
     const sideSpeedMod = swingSide === 'forehand' ? 1.02 : 0.99;
     const isNeutralCalibrated = rawPower === undefined;
     const launchSpeedZ =
       Math.max(
-        18.0,
-        (baseSpeedZ + speedOffset + (effectActive ? -1.4 : 0)) *
+        14.0,
+        (baseSpeedZ + speedOffset + (effectActive ? -1.0 : 0)) *
           (isNeutralCalibrated ? 1.0 : sideSpeedMod),
       ) *
       speedScale *
@@ -844,17 +938,19 @@ export function computeShotVelocity(params: {
     const spinX =
       (effectActive
         ? swingSide === 'backhand'
-          ? -2.8
-          : 2.8
+          ? -175
+          : 175
         : swingSide === 'backhand' && !isNeutralCalibrated
-          ? -0.9
+          ? -45
           : 0) * bp.spinGenerationMult;
     const spinY =
       (effectActive
-        ? -2.4
+        ? -210
         : swingSide === 'forehand' && !isNeutralCalibrated
-          ? 0.45
-          : -0.25) * bp.spinGenerationMult;
+          ? 45
+          : 0) * bp.spinGenerationMult;
+    const spinZ =
+      (effectActive ? (swingSide === 'backhand' ? 120 : -120) : 0) * bp.spinGenerationMult;
 
     const { vx, vy, vz } = solveDragCompensatedVelocity({
       x,
@@ -865,6 +961,7 @@ export function computeShotVelocity(params: {
       launchSpeedZ,
       spinX,
       spinY,
+      spinZ,
       bp,
     });
 
@@ -889,6 +986,7 @@ export function computeShotVelocity(params: {
       vz,
       spinX,
       spinY,
+      spinZ,
       label,
       dir: effectActive
         ? swingSide === 'backhand'
@@ -912,16 +1010,17 @@ export function computeShotVelocity(params: {
   // Salvada lanzándose al suelo: golpe débil, trayectoria defensiva segura sobre la chapa
   if (isDiveSave) {
     const diveTargetX = clamp(aimPt.x, FRONTIS_AIM_MIN_X + 0.35, FRONTIS_AIM_MAX_X - 0.35);
-    const diveTargetY = clamp(Math.max(aimPt.y, 3.1), 2.8, 5.2);
-    const depthBoost = clamp((z - 14) * 0.48, 0, 11.5);
+    const diveTargetY = clamp(Math.max(aimPt.y, 2.7), 2.4, 4.6);
+    const depthBoost = clamp((z - 14) * 0.45, 0, 10.5);
     const launchSpeedZ = clamp(
-      ((27.5 + depthBoost) * DIVE_POWER_MULT * speedScale + Math.max(0, (z - 18) * 0.45)) *
+      ((26.0 + depthBoost) * DIVE_POWER_MULT * speedScale + Math.max(0, (z - 18) * 0.4)) *
         Math.max(0.92, bp.shotSpeedMult),
-      15.5,
+      14.0,
       DIVE_MAX_LAUNCH_SPEED_Z,
     );
-    const spinX = (swingSide === 'backhand' ? -0.35 : 0.25) * bp.spinGenerationMult;
-    const spinY = 0.25 * bp.spinGenerationMult;
+    const spinX = (swingSide === 'backhand' ? -25 : 25) * bp.spinGenerationMult;
+    const spinY = 25 * bp.spinGenerationMult;
+    const spinZ = 0;
 
     const { vx, vy, vz } = solveDragCompensatedVelocity({
       x,
@@ -932,6 +1031,7 @@ export function computeShotVelocity(params: {
       launchSpeedZ,
       spinX,
       spinY,
+      spinZ,
       bp,
     });
 
@@ -944,6 +1044,7 @@ export function computeShotVelocity(params: {
       vz,
       spinX,
       spinY,
+      spinZ,
       label: `¡Salvada! · ${sideLabel}`,
       dir,
       targetX: diveTargetX,
@@ -955,6 +1056,7 @@ export function computeShotVelocity(params: {
 
   const resolvedQuality: ShotQuality = quality ?? 'bueno';
   const power = clamp(shotPower ?? 0.62, 0, 1);
+  const isDropTouch = !isJumpSmash && shotPower !== undefined && power < 0.3;
   // Multiplicador por barra de carga de golpe (0.70x dejada suave -> 1.28x cañonazo cargado)
   // En Remate Aéreo bien ejecutado, el salto inyecta fuerza explosiva con ambas manos
   const isCleanJumpSmash = isJumpSmash && resolvedQuality === 'remate';
@@ -972,11 +1074,11 @@ export function computeShotVelocity(params: {
     ShotQuality,
     { qSpeed: number; yBias: number; spinMult: number; drift: number }
   > = {
-    remate: { qSpeed: 1.26, yBias: -0.55, spinMult: 1.35, drift: 0 },
-    perfecto: { qSpeed: 1.14, yBias: 0, spinMult: 1.25, drift: 0 },
+    remate: { qSpeed: 1.26, yBias: -0.55, spinMult: 1.28, drift: 0 },
+    perfecto: { qSpeed: 1.14, yBias: 0, spinMult: 1.18, drift: 0 },
     bueno: { qSpeed: 1.02, yBias: 0, spinMult: 1.0, drift: 0 },
-    regular: { qSpeed: 0.87, yBias: 0.55, spinMult: 0.7, drift: 0.25 },
-    malo: { qSpeed: 0.74, yBias: 1.3, spinMult: 0.4, drift: 0.55 },
+    regular: { qSpeed: 0.87, yBias: 0.55, spinMult: 0.72, drift: 0.25 },
+    malo: { qSpeed: 0.74, yBias: 1.3, spinMult: 0.45, drift: 0.55 },
   };
 
   const qc = qualityCfg[resolvedQuality];
@@ -996,6 +1098,7 @@ export function computeShotVelocity(params: {
   let launchSpeedZ: number;
   let spinX = 0;
   let spinY = 0;
+  let spinZ = 0;
 
   if (shotType === 'rasante' || isCleanJumpSmash) {
     targetY = clamp(
@@ -1004,56 +1107,70 @@ export function computeShotVelocity(params: {
       isCleanJumpSmash ? 2.45 : resolvedQuality === 'remate' ? 2.75 : 8.5,
     );
     const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.04, 0.82, 1.0) : 1.0;
-    const depthBoost = clamp((z - 14) * 0.52, 0, 12.5);
+    const depthBoost = clamp((z - 14) * 0.48, 0, 11.5);
     launchSpeedZ =
-      (31.5 + depthBoost + (effectActive ? -2.0 : 0)) *
+      (31.0 + depthBoost + (effectActive ? -1.8 : 0)) *
       heightSpeedMod *
       powerMod *
       jumpSmashBoost *
       qc.qSpeed *
       sideSpeed *
       speedScale;
+
     if (effectActive) {
-      spinY = (isCleanJumpSmash ? -6.4 : -5.4) * qc.spinMult;
-      spinX = (swingSide === 'backhand' ? -3.6 : 3.6) * qc.spinMult;
+      // Cortada / Dejada cortada: backspin agresivo + giro lateral simétrico + alabeo (roll)
+      spinY = (isCleanJumpSmash ? -340 : isDropTouch ? -310 : -290) * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -195 : 195) * qc.spinMult;
+      spinZ = (swingSide === 'backhand' ? 145 : -145) * qc.spinMult;
     } else if (isCleanJumpSmash) {
-      spinY = 2.4 * qc.spinMult;
+      // Remate liftado: cae en arco y acelera tras tocar el pavimento
+      spinY = 240 * qc.spinMult;
+      spinX = 0;
+      spinZ = 0;
+    } else if (isDropTouch) {
+      // Dejada suave: ligero backspin para frenar cerca del cuadro 2
+      spinY = -120 * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -45 : 45) * qc.spinMult;
+      spinZ = (swingSide === 'backhand' ? 35 : -35) * qc.spinMult;
     } else {
-      spinY = (swingSide === 'forehand' ? 1.1 : 0.2) * qc.spinMult;
+      // Plana / Liftada (Topspin): progresa con la barra de carga
+      spinY =
+        (swingSide === 'forehand' ? 110 + power * 130 : 60 + power * 100) * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -35 : 20) * qc.spinMult;
+      spinZ = 0;
     }
   } else {
     targetY = clamp(Math.max(aimPt.y, 4.7) + qc.yBias * 0.4, 4.5, FRONTIS_AIM_MAX_Y);
-    const depthBoost = clamp((z - 16) * 0.42, 0, 10.0);
+    const depthBoost = clamp((z - 16) * 0.36, 0, 8.0);
     launchSpeedZ =
-      (26.5 + depthBoost + (effectActive ? -1.8 : 0)) *
+      (23.5 + depthBoost + (effectActive ? -1.4 : 0)) *
       powerMod *
       jumpSmashBoost *
       qc.qSpeed *
       sideSpeed *
       speedScale;
-    if (effectActive) {
-      spinY = -6.0 * qc.spinMult;
-      spinX = (swingSide === 'backhand' ? -3.2 : 3.2) * qc.spinMult;
-    } else {
-      spinY = -0.5 * qc.spinMult;
-    }
-  }
 
-  if (effectActive) {
-    // Efecto lateral simétrico según el lado del golpe:
-    // Revés (izquierda) curva a la izquierda (-); Derecha curva a la derecha (+)
-    spinX = swingSide === 'backhand' ? spinX * 1.25 - 0.7 * qc.spinMult : spinX * 1.25 + 0.7 * qc.spinMult;
-  } else if (swingSide === 'backhand') {
-    spinX = spinX * 1.25 - 0.7 * qc.spinMult;
+    if (effectActive) {
+      // Globo cortado: cae más vertical tras morder la parte alta del frontis
+      spinY = -240 * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -165 : 165) * qc.spinMult;
+      spinZ = (swingSide === 'backhand' ? 115 : -115) * qc.spinMult;
+    } else {
+      // Globo defensivo: leve topspin/plano para conservar un bote vivo y profundo
+      spinY = 35 * qc.spinMult;
+      spinX = (swingSide === 'backhand' ? -30 : 0) * qc.spinMult;
+      spinZ = 0;
+    }
   }
 
   // Modificador de Control del personaje + perfil de giro de la pelota (Bicolor brilla con efectos)
   spinX *= spinScale * bp.spinGenerationMult;
   spinY *= spinScale * bp.spinGenerationMult;
+  spinZ *= spinScale * bp.spinGenerationMult;
 
   launchSpeedZ = clamp(
     launchSpeedZ * bp.shotSpeedMult,
-    15.0,
+    14.0,
     isCleanJumpSmash ? bp.maxSmashSpeed : bp.maxLaunchSpeed,
   );
 
@@ -1070,7 +1187,7 @@ export function computeShotVelocity(params: {
     // Velocidad diagonal ligeramente reforzada para cubrir pared izquierda + tramo al frontis
     const bankSpeed = clamp(
       launchSpeedZ * 1.12,
-      17.0,
+      16.0,
       isCleanJumpSmash ? bp.maxSmashSpeed + 2.0 : bp.maxLaunchSpeed + 2.0,
     );
     const { vx, vy, vz } = solveDragCompensatedVelocityToLeftWall({
@@ -1082,10 +1199,11 @@ export function computeShotVelocity(params: {
       launchSpeedXZ: bankSpeed,
       spinX,
       spinY,
+      spinZ,
       bp,
     });
 
-    const touchTag = !isJumpSmash && shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+    const touchTag = isDropTouch ? 'Dejada · ' : '';
     const qualityTag = isCleanJumpSmash
       ? 'Remate Aéreo'
       : isJumpSmash
@@ -1099,6 +1217,7 @@ export function computeShotVelocity(params: {
       vz,
       spinX,
       spinY,
+      spinZ,
       label,
       dir: effectActive ? (swingSide === 'backhand' ? 'down-left' : 'down-right') : 'left',
       targetX: bp.radius,
@@ -1117,6 +1236,7 @@ export function computeShotVelocity(params: {
     launchSpeedZ,
     spinX,
     spinY,
+    spinZ,
     bp,
   });
 
@@ -1129,13 +1249,18 @@ export function computeShotVelocity(params: {
     dir = 'right';
   }
 
-  const touchTag = !isJumpSmash && shotPower !== undefined && power < 0.3 ? 'Dejada · ' : '';
+  const touchTag = isDropTouch ? 'Dejada · ' : '';
   const qualityTag = isCleanJumpSmash
     ? 'Remate Aéreo'
     : isJumpSmash
       ? `Aéreo · ${SHOT_QUALITY_META[resolvedQuality].short}`
       : SHOT_QUALITY_META[resolvedQuality].short;
-  const label = `${touchTag}${qualityTag} · ${sideLabel}${effectActive ? ' · Efecto' : ''}`;
+  const spinTag = effectActive
+    ? ' · Efecto'
+    : !isJumpSmash && shotType === 'rasante' && !isDropTouch && power >= 0.72
+      ? ' · Liftada'
+      : '';
+  const label = `${touchTag}${qualityTag} · ${sideLabel}${spinTag}`;
 
   return {
     vx,
@@ -1143,6 +1268,7 @@ export function computeShotVelocity(params: {
     vz,
     spinX,
     spinY,
+    spinZ,
     label,
     dir,
     targetX,
@@ -1153,7 +1279,7 @@ export function computeShotVelocity(params: {
 }
 
 /**
- * Predice dónde botará la pelota la próxima vez usando el mismo modelo de arrastre cuadrático y perfil de pelota.
+ * Predice dónde botará la pelota la próxima vez usando exactamente el mismo integrador 3D y rebotes Rod Cross.
  */
 export function predictNextBounce(
   ball: BallState,
@@ -1164,39 +1290,21 @@ export function predictNextBounce(
 
   const bp = getBallPhysics(ballType);
   const r = bp.radius;
-  const sim: BallState = { ...ball };
+  const sim: BallState = { ...ball, spinZ: ball.spinZ ?? 0 };
   const dt = 1 / 60;
-  const maxSteps = 260; // hasta ~4.3 s para cancha de 11 cuadros (40 m)
+  const maxSteps = 280; // hasta ~4.7 s para cancha de 11 cuadros (40 m)
 
   for (let step = 1; step <= maxSteps; step++) {
     const subDt = dt / 2;
     for (let s = 0; s < 2; s++) {
-      const speed = Math.hypot(sim.vx, sim.vy, sim.vz);
-      const dragCoeff = bp.airDragLinear + bp.airDragQuadratic * speed;
-      const magnusX = sim.spinX * Math.abs(sim.vz) * 0.08 * bp.magnusMult;
-      const magnusY = sim.spinY * Math.abs(sim.vz) * 0.045 * bp.magnusMult;
-      sim.vx += (magnusX - sim.vx * dragCoeff) * subDt;
-      sim.vy += (-bp.gravity + magnusY - sim.vy * dragCoeff * 0.85) * subDt;
-      sim.vz += -sim.vz * dragCoeff * subDt;
-
-      sim.x += sim.vx * subDt;
-      sim.y += sim.vy * subDt;
-      sim.z += sim.vz * subDt;
-
-      sim.spinX *= Math.pow(0.84, subDt);
-      sim.spinY *= Math.pow(0.86, subDt);
+      integrateBallAeroSubstep(sim, bp, subDt);
 
       if (sim.z <= r && sim.vz < 0) {
         sim.z = r;
         if (sim.x > COURT_WIDTH + r || sim.y < CHAPA_HEIGHT || sim.y > WALL_HEIGHT) {
           return { x: clamp(sim.x, 0.2, 13), z: 0.4, time: step * dt, valid: false, kind: 'out' };
         }
-        sim.vz = -sim.vz * bp.frontisRestitution;
-        sim.vx = sim.vx * bp.frontisTangentialFriction + sim.spinX * 0.42 * bp.wallSpinMult;
-        sim.vy =
-          sim.spinY < 0
-            ? sim.vy * 0.8 - Math.abs(sim.spinY) * 0.16 * bp.wallSpinMult
-            : sim.vy * 0.9;
+        resolvePlaneBounce3D(sim, 0, 0, 1, bp, bp.concrete);
         sim.hitFrontis = true;
         sim.bouncesAfterFrontis = 0;
       }
@@ -1212,9 +1320,7 @@ export function predictNextBounce(
           };
         }
         sim.x = r;
-        sim.vx = -sim.vx * bp.sideWallRestitution;
-        sim.vz *= 0.91;
-        sim.vy *= 0.94;
+        resolvePlaneBounce3D(sim, 1, 0, 0, bp, bp.concrete);
       }
 
       if (sim.z >= COURT_LENGTH - r && sim.vz > 0) {
@@ -1228,9 +1334,7 @@ export function predictNextBounce(
           };
         }
         sim.z = COURT_LENGTH - r;
-        sim.vz = -sim.vz * bp.backWallRestitution;
-        sim.vx *= 0.9;
-        sim.vy *= 0.92;
+        resolvePlaneBounce3D(sim, 0, 0, -1, bp, bp.concrete);
       }
 
       if (sim.y <= r && sim.vy < 0) {
