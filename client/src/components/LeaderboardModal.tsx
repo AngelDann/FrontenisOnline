@@ -15,6 +15,7 @@ import {
   Flame,
   Gauge,
   Globe,
+  HelpCircle,
   RefreshCw,
   Shield,
   Sparkles,
@@ -27,6 +28,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { fetchLeaderboard } from '../lib/leaderboard';
 import { soundEngine } from '../lib/soundEngine';
 import { AvatarBadge } from './AvatarBadge';
+import { KeyCap } from './InputGlyph';
 import { RankBadge } from './RankBadge';
 
 interface LeaderboardModalProps {
@@ -49,6 +51,7 @@ export function LeaderboardModal({
   const [totalPlayers, setTotalPlayers] = useState(0);
   const [loading, setLoading] = useState(true);
   const [offline, setOffline] = useState(false);
+  const [showTiers, setShowTiers] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,46 +74,37 @@ export function LeaderboardModal({
 
   const myPoints = myEntry?.points ?? 0;
   const myProgress = getRankProgress(myPoints);
-  const myWinRate =
-    myEntry && myEntry.matchesPlayed > 0
-      ? Math.round((myEntry.wins / myEntry.matchesPlayed) * 100)
-      : 0;
-  const myAccuracy = myEntry
-    ? getShotAccuracyPct(myEntry.shotsGood, myEntry.shotsTotal)
-    : 0;
-  const myBalance = myEntry ? myEntry.winners - myEntry.unforcedErrors : 0;
   const myPerformance = myEntry
     ? (myEntry.performanceScore ?? getPerformanceScore(myEntry))
     : 0;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 safe-area-inset bg-slate-950/75 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5 safe-area-inset bg-slate-950/70 backdrop-blur-md animate-fade-in"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-4xl max-h-[94dvh] sm:max-h-[90vh] flex flex-col rounded-2xl sm:rounded-3xl bg-slate-950/95 border border-white/15 shadow-hud overflow-hidden animate-pop-in"
+        className="w-full max-w-4xl max-h-[94dvh] sm:max-h-[90vh] flex flex-col rounded-2xl sm:rounded-3xl hud-glass shadow-hud overflow-hidden animate-pop-in"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-b border-white/10 bg-slate-900/60 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-b border-white/10 bg-slate-900/45 shrink-0">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-limefront/15 border border-limefront/40 text-limefront flex items-center justify-center shrink-0">
               <Trophy className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-lg sm:text-2xl font-extrabold italic tracking-tight text-white leading-none truncate">
-                LEADERBOARD <span className="text-limefront">FRONTENIS</span>
+                LEADERBOARD
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
                 <span>
                   {totalPlayers}{' '}
-                  {totalPlayers === 1 ? 'jugador clasificado' : 'jugadores clasificados'}
-                  {sort === 'performance' ? ' · De mejor a peor desempeño' : ''}
+                  {totalPlayers === 1 ? 'jugador' : 'jugadores'}
                 </span>
                 {offline && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold text-[10px]">
-                    Modo local
+                    Local
                   </span>
                 )}
               </p>
@@ -118,10 +112,26 @@ export function LeaderboardModal({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 border border-white/10 text-[10px] font-mono font-bold text-slate-400">
-              <kbd className="text-slate-200">Tab</kbd>
-              <span>cerrar</span>
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-[10px] font-mono text-slate-400 mr-0.5">
+              <KeyCap label="Tab" size="xs" />
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setShowTiers((v) => !v);
+              }}
+              className={`h-9 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1 transition ${
+                showTiers
+                  ? 'bg-limefront/15 border-limefront/50 text-limefront'
+                  : 'bg-white/5 hover:bg-white/10 border-white/10 text-slate-300 hover:text-white'
+              }`}
+              title="Ver escala de rangos"
+              aria-expanded={showTiers}
+            >
+              <HelpCircle className="w-4 h-4" />
+              <span className="hidden sm:inline">Rangos</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -149,137 +159,80 @@ export function LeaderboardModal({
         </div>
 
         {/* Contenido scrollable */}
-        <div className="flex-1 overflow-y-auto scroll-thin p-3 sm:p-6 space-y-3 sm:space-y-4">
-          {/* Leyenda de los 4 rangos */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2">
-            {RANK_TIERS.map((tier) => {
-              const isCurrent = myProgress.current.id === tier.id;
-              return (
-                <div
-                  key={tier.id}
-                  className={`rounded-xl sm:rounded-2xl p-2 sm:p-2.5 border transition ${
-                    isCurrent
-                      ? 'bg-white/10 border-limefront/50'
-                      : 'bg-white/[0.03] border-white/10'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <RankBadge rankId={tier.id} size="xs" />
-                    {isCurrent && (
-                      <span className="text-[9px] font-extrabold uppercase text-limefront">
-                        Tú
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 sm:mt-1.5 font-mono text-[10px] sm:text-[11px] font-bold text-slate-200">
-                    {tier.maxPoints !== null
-                      ? `${tier.minPoints.toLocaleString()} – ${tier.maxPoints.toLocaleString()} pts`
-                      : `${tier.minPoints.toLocaleString()}+ pts`}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Tarjeta de mi desempeño */}
-          <div className="rounded-2xl bg-gradient-to-br from-slate-900/90 to-slate-900/50 border border-limefront/30 p-3 sm:p-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-                <AvatarBadge avatarId={profile.avatarId} size="md" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                    <span className="font-display font-extrabold text-sm sm:text-lg text-white truncate max-w-[150px] sm:max-w-none">
-                      {profile.nickname}
-                    </span>
-                    <RankBadge points={myPoints} size="xs" />
-                    {myEntry?.position && (
-                      <span className="text-xs font-mono font-bold text-limefront">
-                        #{myEntry.position}
-                      </span>
-                    )}
-                    {onOpenProfile && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          onOpenProfile();
-                        }}
-                        className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-limefront/20 border border-white/15 hover:border-limefront/50 text-[10px] font-bold text-slate-200 hover:text-limefront transition"
-                      >
-                        Ver stats
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-1 text-[11px] sm:text-xs text-slate-300 font-mono">
-                    <span className="font-bold text-white">{myPoints.toLocaleString()} pts</span>
-                    {myProgress.next ? (
-                      <span className="text-slate-400">
-                        {' '}
-                        · Faltan{' '}
-                        <span className="text-limefront font-bold">
-                          {myProgress.pointsToNext?.toLocaleString()} pts
-                        </span>{' '}
-                        para {myProgress.next.name}
-                      </span>
-                    ) : (
-                      <span className="text-limefront font-bold"> · Rango Máximo</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Mini KPIs personales */}
-              <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 text-center">
-                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-limefront/10 border border-limefront/30">
-                  <div className="text-[9px] sm:text-[10px] uppercase text-limefront font-bold">
-                    Desemp.
-                  </div>
-                  <div className="font-mono text-xs sm:text-sm font-extrabold text-limefront tabular-nums">
-                    {myPerformance.toFixed(1)}
-                  </div>
-                </div>
-                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10">
-                  <div className="text-[9px] sm:text-[10px] uppercase text-slate-400 font-bold">
-                    V–D
-                  </div>
-                  <div className="font-mono text-xs sm:text-sm font-extrabold text-white tabular-nums">
-                    {myEntry ? `${myEntry.wins}–${myEntry.losses}` : '0–0'}
-                  </div>
-                </div>
-                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10">
-                  <div className="text-[9px] sm:text-[10px] uppercase text-slate-400 font-bold">
-                    Win %
-                  </div>
-                  <div className="font-mono text-xs sm:text-sm font-extrabold text-limefront tabular-nums">
-                    {myWinRate}%
-                  </div>
-                </div>
-                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10">
-                  <div className="text-[9px] sm:text-[10px] uppercase text-slate-400 font-bold">
-                    Prec.
-                  </div>
-                  <div className="font-mono text-xs sm:text-sm font-extrabold text-cyan-300 tabular-nums">
-                    {myAccuracy}%
-                  </div>
-                </div>
-                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10">
-                  <div className="text-[9px] sm:text-[10px] uppercase text-slate-400 font-bold">
-                    W − E
-                  </div>
+        <div className="flex-1 overflow-y-auto scroll-thin p-3 sm:p-5 space-y-3">
+          {/* Leyenda de rangos bajo demanda */}
+          {showTiers && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 animate-pop-in">
+              {RANK_TIERS.map((tier) => {
+                const isCurrent = myProgress.current.id === tier.id;
+                return (
                   <div
-                    className={`font-mono text-xs sm:text-sm font-extrabold tabular-nums ${
-                      myBalance >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                    key={tier.id}
+                    className={`rounded-xl p-2 border transition ${
+                      isCurrent
+                        ? 'bg-white/10 border-limefront/50'
+                        : 'bg-white/[0.03] border-white/10'
                     }`}
                   >
-                    {myBalance >= 0 ? `+${myBalance}` : myBalance}
+                    <div className="flex items-center justify-between gap-1">
+                      <RankBadge rankId={tier.id} size="xs" />
+                      {isCurrent && (
+                        <span className="text-[9px] font-extrabold uppercase text-limefront">
+                          Tú
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] font-bold text-slate-200">
+                      {tier.maxPoints !== null
+                        ? `${tier.minPoints.toLocaleString()}–${tier.maxPoints.toLocaleString()} pts`
+                        : `${tier.minPoints.toLocaleString()}+ pts`}
+                    </div>
                   </div>
-                </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Barra compacta de mi posición y progreso */}
+          <div className="rounded-2xl bg-slate-900/65 border border-limefront/30 px-3 sm:px-4 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AvatarBadge avatarId={profile.avatarId} size="sm" />
+                <span className="font-display font-extrabold text-sm text-white truncate max-w-[140px] sm:max-w-none">
+                  {profile.nickname}
+                </span>
+                <RankBadge points={myPoints} showPoints size="xs" />
+                {myEntry?.position && (
+                  <span className="text-xs font-mono font-bold text-limefront">
+                    #{myEntry.position}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="hidden sm:inline font-mono text-[11px] text-slate-300">
+                  Desemp.{' '}
+                  <strong className="text-limefront tabular-nums">
+                    {myPerformance.toFixed(1)}
+                  </strong>
+                </span>
+                {onOpenProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      onOpenProfile();
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-limefront/20 border border-white/15 hover:border-limefront/50 text-[11px] font-bold text-slate-200 hover:text-limefront transition"
+                  >
+                    Ver perfil
+                  </button>
+                )}
               </div>
             </div>
 
-            {/* Barra de progreso al siguiente rango */}
-            <div className="mt-3">
-              <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div className="mt-2 flex items-center gap-2.5">
+              <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{
@@ -288,6 +241,11 @@ export function LeaderboardModal({
                   }}
                 />
               </div>
+              <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                {myProgress.next
+                  ? `${myProgress.pointsToNext?.toLocaleString()} pts → ${myProgress.next.name}`
+                  : 'Máximo'}
+              </span>
             </div>
           </div>
 
@@ -367,10 +325,10 @@ export function LeaderboardModal({
             <div className="py-10 sm:py-12 text-center rounded-2xl bg-white/[0.03] border border-white/10 px-4">
               <Trophy className="w-8 h-8 text-slate-500 mx-auto mb-2" />
               <div className="text-sm font-bold text-slate-200">
-                Aún no hay partidos registrados
+                Sin partidos aún
               </div>
               <p className="text-xs text-slate-400 mt-1">
-                Completa una partida Online o VS COM para estrenar el leaderboard y empezar a subir de Rookie a Maestro.
+                Juega una partida para entrar al ranking.
               </p>
             </div>
           ) : (
@@ -500,7 +458,10 @@ export function LeaderboardModal({
                             </span>
                             <span className="font-bold text-limefront">{winPct}%</span>
                             {e.winStreak > 0 && (
-                              <span className="text-amber-300">🔥 {e.winStreak}</span>
+                              <span className="text-amber-300 inline-flex items-center gap-0.5">
+                                <Flame className="w-3 h-3" />
+                                {e.winStreak}
+                              </span>
                             )}
                           </div>
                         )}
@@ -544,10 +505,10 @@ export function LeaderboardModal({
                       <th className="py-2.5 px-3">Rango</th>
                       {sort === 'performance' && (
                         <>
-                          <th className="py-2.5 px-3 text-right">Desempeño</th>
+                          <th className="py-2.5 px-3 text-right" title="Índice compuesto de rendimiento">Desemp.</th>
                           <th className="py-2.5 px-3 text-right">Win %</th>
-                          <th className="py-2.5 px-3 text-right">Precisión</th>
-                          <th className="py-2.5 px-3 text-right">W − E</th>
+                          <th className="py-2.5 px-3 text-right">Prec.</th>
+                          <th className="py-2.5 px-3 text-right" title="Winners menos errores no forzados">W − E</th>
                           <th className="py-2.5 px-3 text-right hidden md:table-cell">Puntos</th>
                         </>
                       )}
@@ -687,7 +648,14 @@ export function LeaderboardModal({
                                 {winPct}%
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-amber-300 hidden md:table-cell tabular-nums">
-                                {e.winStreak > 0 ? `🔥 ${e.winStreak}` : '—'}
+                                {e.winStreak > 0 ? (
+                                  <span className="inline-flex items-center gap-0.5 justify-end">
+                                    <Flame className="w-3 h-3" />
+                                    {e.winStreak}
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
                               </td>
                             </>
                           )}

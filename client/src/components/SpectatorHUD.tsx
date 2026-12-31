@@ -24,6 +24,7 @@ import { useState } from 'react';
 import { soundEngine } from '../lib/soundEngine';
 import { AvatarBadge } from './AvatarBadge';
 import { BallIcon } from './BallTypePicker';
+import { KeyCap } from './InputGlyph';
 
 interface SpectatorHUDProps {
   state: MatchState;
@@ -115,7 +116,7 @@ export function SpectatorHUD({
           </div>
 
           {room?.allowQueue && (
-            <div className="rounded-xl bg-slate-950/80 border border-white/15 backdrop-blur-md p-2 space-y-1.5 shadow-hud">
+            <div className="rounded-xl hud-glass p-2 space-y-1.5 shadow-hud">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[11px] font-bold text-white flex items-center gap-1.5">
                   {myQueuePos !== null ? (
@@ -297,7 +298,7 @@ export function SpectatorHUD({
           </div>
 
           {state.phase === 'point_over' && reasonMeta && state.lastPointWinner && (
-            <div className="mt-1 px-3.5 py-1.5 rounded-xl bg-slate-950/85 border border-limefront/40 backdrop-blur-md text-center animate-pop-in">
+            <div className="mt-1 px-3.5 py-1.5 rounded-xl hud-glass border border-limefront/40 text-center animate-pop-in">
               <div className="font-display text-xs sm:text-sm font-extrabold uppercase text-limefront">
                 Punto Equipo {state.lastPointWinner} · {reasonMeta.title}
               </div>
@@ -379,12 +380,20 @@ export function SpectatorHUD({
           })}
         </div>
 
-        <div className="hidden sm:flex text-[10px] text-slate-400 bg-slate-950/50 px-2.5 py-0.5 rounded-full border border-white/5 items-center gap-2">
-          <span>[C] Cambiar cámara · [1–7] Ángulo directo</span>
+        <div className="hidden lg:flex text-[10px] text-slate-300 hud-glass-subtle px-2.5 py-1 rounded-full items-center gap-2">
+          <span className="inline-flex items-center gap-1">
+            <KeyCap label="C" size="xs" />
+            <span>Cámara</span>
+          </span>
+          <span className="text-slate-500">·</span>
+          <span className="inline-flex items-center gap-1">
+            <KeyCap label="1–7" size="xs" />
+            <span>Ángulo</span>
+          </span>
           {myQueueEntry?.inQueue && (
             <span className="inline-flex items-center gap-1 text-limefront font-semibold">
               <UserCheck className="w-3 h-3" />
-              Al terminar el partido tomarás tu turno
+              En cola
             </span>
           )}
         </div>

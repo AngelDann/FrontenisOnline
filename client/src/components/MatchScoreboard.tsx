@@ -53,6 +53,7 @@ interface TeamBlockProps {
   score: number;
   setsWon: number;
   showSets: boolean;
+  showExtendedCols: boolean;
   players: PlayerState[];
   statsMap: Record<string, PlayerMatchStats>;
   localPlayerId?: string;
@@ -66,6 +67,7 @@ function TeamBlock({
   score,
   setsWon,
   showSets,
+  showExtendedCols,
   players,
   statsMap,
   localPlayerId,
@@ -122,9 +124,9 @@ function TeamBlock({
           <span className="w-7 sm:w-9 text-right">WIN</span>
           <span className="w-7 sm:w-9 text-right">ERR</span>
           <span className="w-7 sm:w-9 text-right">REM</span>
-          <span className="w-8 sm:w-10 text-right hidden sm:inline">SAL</span>
+          {showExtendedCols && <span className="w-8 sm:w-10 text-right hidden sm:inline">SAL</span>}
           <span className="w-10 sm:w-11 text-right">PREC</span>
-          <span className="w-12 text-right hidden md:inline">VEL</span>
+          {showExtendedCols && <span className="w-12 text-right hidden md:inline">VEL</span>}
           {isOnline && <span className="w-10 text-right hidden sm:inline">PING</span>}
         </div>
       </div>
@@ -199,15 +201,19 @@ function TeamBlock({
                 <span className="w-7 sm:w-9 text-right font-bold text-amber-200">
                   {smashes}
                 </span>
-                <span className="w-8 sm:w-10 text-right font-bold text-sky-200 hidden sm:inline">
-                  {saves}
-                </span>
+                {showExtendedCols && (
+                  <span className="w-8 sm:w-10 text-right font-bold text-sky-200 hidden sm:inline">
+                    {saves}
+                  </span>
+                )}
                 <span className="w-10 sm:w-11 text-right font-bold text-cyan-200">
                   {acc}%
                 </span>
-                <span className="w-12 text-right text-[11px] font-bold text-slate-200 hidden md:inline">
-                  {maxSpd > 0 ? `${Math.round(maxSpd)}` : '—'}
-                </span>
+                {showExtendedCols && (
+                  <span className="w-12 text-right text-[11px] font-bold text-slate-200 hidden md:inline">
+                    {maxSpd > 0 ? `${Math.round(maxSpd)}` : '—'}
+                  </span>
+                )}
                 {isOnline && (
                   <span
                     className={`w-10 text-right text-[11px] font-bold hidden sm:inline-flex items-center justify-end gap-0.5 ${
@@ -257,12 +263,14 @@ export function MatchScoreboard({
   const showSets = state.config.format === 'official_bo3';
   const winnerTeam = mode === 'final' ? state.matchWinner : null;
 
+  const showExtendedCols = mode === 'final';
+
   const content = (
     <div
-      className={`w-full max-w-3xl mx-auto rounded-2xl border border-white/15 shadow-hud overflow-hidden ${
+      className={`w-full max-w-3xl mx-auto rounded-2xl shadow-hud overflow-hidden ${
         mode === 'overlay'
-          ? 'bg-slate-950/50 backdrop-blur-sm p-2.5 sm:p-4'
-          : 'bg-slate-950/65 backdrop-blur-md p-2.5 sm:p-3.5'
+          ? 'hud-glass-subtle p-2.5 sm:p-4'
+          : 'hud-glass p-2.5 sm:p-3.5'
       }`}
     >
       {/* Cabecera compacta */}
@@ -299,6 +307,7 @@ export function MatchScoreboard({
           score={state.scores.A}
           setsWon={state.setsWon.A}
           showSets={showSets}
+          showExtendedCols={showExtendedCols}
           players={teamAPlayers}
           statsMap={statsMap}
           localPlayerId={localPlayerId}
@@ -312,6 +321,7 @@ export function MatchScoreboard({
           score={state.scores.B}
           setsWon={state.setsWon.B}
           showSets={showSets}
+          showExtendedCols={showExtendedCols}
           players={teamBPlayers}
           statsMap={statsMap}
           localPlayerId={localPlayerId}

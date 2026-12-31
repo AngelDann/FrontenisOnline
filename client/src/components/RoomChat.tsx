@@ -2,6 +2,7 @@ import type { ChatSenderRole, RoomChatMessage } from '@frontenis/shared';
 import { Crown, Eye, MessageSquare, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { soundEngine } from '../lib/soundEngine';
+import { KeyCap } from './InputGlyph';
 
 interface RoomChatProps {
   messages: RoomChatMessage[];
@@ -246,13 +247,13 @@ export function RoomChat({
               soundEngine.playUiClick();
               onOpenChange?.(true);
             }}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/15 hover:border-limefront/50 text-xs font-bold text-white backdrop-blur-md shadow-hud transition"
-            title="Abrir chat de sala (T)"
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hud-glass hover:border-limefront/50 text-xs font-bold text-white shadow-hud transition"
+            title="Chat de sala"
           >
             <MessageSquare className="w-3.5 h-3.5 text-limefront" />
             <span>Chat</span>
-            <span className="hidden sm:inline font-mono text-[10px] px-1 py-0.5 rounded bg-white/10 text-slate-300">
-              T
+            <span className="hidden lg:inline-flex">
+              <KeyCap label="T" size="xs" />
             </span>
             {unreadCount > 0 && (
               <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-limefront text-slate-950 font-mono text-[10px] font-black flex items-center justify-center">
@@ -262,7 +263,7 @@ export function RoomChat({
           </button>
         </>
       ) : (
-        <div className="pointer-events-auto w-72 sm:w-80 rounded-2xl bg-slate-950/88 border border-white/15 backdrop-blur-md shadow-hud p-2.5 flex flex-col gap-2 animate-pop-in">
+        <div className="pointer-events-auto w-72 sm:w-80 rounded-2xl hud-glass shadow-hud p-2.5 flex flex-col gap-2 animate-pop-in">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-display font-bold text-xs uppercase tracking-wider text-white">
               <MessageSquare className="w-3.5 h-3.5 text-limefront" />
@@ -275,7 +276,7 @@ export function RoomChat({
                 onOpenChange?.(false);
               }}
               className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center transition"
-              title="Cerrar chat (Esc)"
+              title="Cerrar chat"
               aria-label="Cerrar chat"
             >
               <X className="w-3.5 h-3.5" />

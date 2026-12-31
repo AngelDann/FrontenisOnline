@@ -1,6 +1,5 @@
 import {
   getRankProgress,
-  getShotAccuracyPct,
   type MatchState,
   type PlayerMatchStats,
   type PlayerRankingUpdate,
@@ -54,7 +53,6 @@ export function MatchOverModal({
   pingMs = null,
   room = null,
   localPlayerId,
-  localStats,
   allMatchStats,
   rankingUpdate,
   onRematch,
@@ -96,10 +94,6 @@ export function MatchOverModal({
       : null;
 
   const progress = rankingUpdate ? getRankProgress(rankingUpdate.newPoints) : null;
-  const accuracyPct = localStats
-    ? getShotAccuracyPct(localStats.shotsGood, localStats.shotsTotal)
-    : 0;
-  const balance = localStats ? localStats.winners - localStats.unforcedErrors : 0;
 
   return (
     <div className="fixed inset-0 z-50 pointer-events-none flex flex-col justify-between gap-2 p-3 sm:p-5 safe-area-inset overflow-y-auto scroll-thin">
@@ -145,91 +139,46 @@ export function MatchOverModal({
         </div>
       </div>
 
-      {/* Panel inferior: Progreso de rango + Stats + Quién ganó vs Quién perdió + botones */}
+      {/* Panel inferior: Progreso de rango + Tabla final + botones */}
       <div className="w-full max-w-4xl mx-auto pointer-events-auto animate-pop-in space-y-2.5">
-        {(rankingUpdate || localStats) && (
-          <div className="rounded-2xl bg-slate-950/85 border border-limefront/35 backdrop-blur-md p-3 sm:p-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              {rankingUpdate && progress && (
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <RankBadge points={rankingUpdate.newPoints} size="sm" />
-                    <span
-                      className={`font-mono text-xs sm:text-sm font-extrabold tabular-nums ${
-                        rankingUpdate.delta >= 0 ? 'text-limefront' : 'text-rose-400'
-                      }`}
-                    >
-                      {rankingUpdate.delta >= 0
-                        ? `+${rankingUpdate.delta} pts`
-                        : `${rankingUpdate.delta} pts`}
-                    </span>
-                    <span className="text-xs font-mono text-slate-300 tabular-nums">
-                      ({rankingUpdate.newPoints.toLocaleString()} pts)
-                    </span>
-                    {rankingUpdate.promoted && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-limefront text-slate-950 text-[10px] font-black uppercase">
-                        <Sparkles className="w-3 h-3" />
-                        ¡Ascenso a {progress.current.name}!
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-2 flex items-center gap-2">
-                    <div className="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-700"
-                        style={{
-                          width: `${progress.progressPct}%`,
-                          backgroundColor: progress.current.color,
-                        }}
-                      />
-                    </div>
-                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                      {progress.next
-                        ? `${progress.pointsToNext} pts para ${progress.next.name}`
-                        : 'Rango Máximo'}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {localStats && (
-                <div className="grid grid-cols-5 gap-1.5 text-center shrink-0">
-                  <div className="px-2 py-1 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[9px] uppercase text-slate-400 font-bold">Winners</div>
-                    <div className="font-mono text-xs font-extrabold text-emerald-300">
-                      {localStats.winners}
-                    </div>
-                  </div>
-                  <div className="px-2 py-1 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[9px] uppercase text-slate-400 font-bold">Errores</div>
-                    <div className="font-mono text-xs font-extrabold text-rose-300">
-                      {localStats.unforcedErrors}
-                    </div>
-                  </div>
-                  <div className="px-2 py-1 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[9px] uppercase text-slate-400 font-bold">W − E</div>
-                    <div
-                      className={`font-mono text-xs font-extrabold ${
-                        balance >= 0 ? 'text-limefront' : 'text-rose-400'
-                      }`}
-                    >
-                      {balance >= 0 ? `+${balance}` : balance}
-                    </div>
-                  </div>
-                  <div className="px-2 py-1 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[9px] uppercase text-slate-400 font-bold">Precisión</div>
-                    <div className="font-mono text-xs font-extrabold text-cyan-300">
-                      {accuracyPct}%
-                    </div>
-                  </div>
-                  <div className="px-2 py-1 rounded-xl bg-white/5 border border-white/10">
-                    <div className="text-[9px] uppercase text-slate-400 font-bold">Remates</div>
-                    <div className="font-mono text-xs font-extrabold text-amber-300">
-                      {localStats.shotsSmash}
-                    </div>
-                  </div>
-                </div>
-              )}
+        {rankingUpdate && progress && (
+          <div className="rounded-2xl hud-glass border border-limefront/35 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <RankBadge points={rankingUpdate.newPoints} size="sm" />
+                <span
+                  className={`font-mono text-xs sm:text-sm font-extrabold tabular-nums ${
+                    rankingUpdate.delta >= 0 ? 'text-limefront' : 'text-rose-400'
+                  }`}
+                >
+                  {rankingUpdate.delta >= 0
+                    ? `+${rankingUpdate.delta} pts`
+                    : `${rankingUpdate.delta} pts`}
+                </span>
+                <span className="text-xs font-mono text-slate-300 tabular-nums">
+                  ({rankingUpdate.newPoints.toLocaleString()})
+                </span>
+                {rankingUpdate.promoted && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-limefront text-slate-950 text-[10px] font-black uppercase">
+                    <Sparkles className="w-3 h-3" />
+                    {progress.current.name}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] font-mono text-slate-400 shrink-0 tabular-nums">
+                {progress.next
+                  ? `${progress.pointsToNext} pts → ${progress.next.name}`
+                  : 'Máximo'}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-700"
+                style={{
+                  width: `${progress.progressPct}%`,
+                  backgroundColor: progress.current.color,
+                }}
+              />
             </div>
           </div>
         )}

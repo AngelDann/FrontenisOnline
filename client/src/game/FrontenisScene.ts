@@ -40,21 +40,53 @@ import { PlayerMesh } from './PlayerMesh';
 import { PostProcessingPipeline } from './PostProcessing';
 import { disposeProceduralTextures, setMaxTextureAnisotropy } from './ProceduralTextures';
 
+export interface SceneLoadProgress {
+  /** Progreso real normalizado en [0, 100] */
+  progress: number;
+  /** Etiqueta breve de la etapa actual (1–3 palabras, sin jerga técnica) */
+  stage: string;
+}
+
+export interface SceneCreateOptions {
+  courtTheme?: CourtTheme;
+  quality?: GraphicsQuality;
+  lightingPreset?: LightingPreset;
+  onProgress?: (info: SceneLoadProgress) => void;
+  isCancelled?: () => boolean;
+}
+
+function yieldToPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => window.setTimeout(finish, 0));
+      window.setTimeout(finish, 80);
+    } else {
+      setTimeout(finish, 0);
+    }
+  });
+}
+
 export class FrontenisScene {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private environment: EnvironmentHandle;
-  private court: CourtHandle;
-  private particles: ParticleSystem;
-  private postProcessing: PostProcessingPipeline;
-  private ballRenderer: BallRenderer;
+  private environment!: EnvironmentHandle;
+  private court!: CourtHandle;
+  private particles!: ParticleSystem;
+  private postProcessing!: PostProcessingPipeline;
+  private ballRenderer!: BallRenderer;
   private fpRacket: FirstPersonRacket;
-  private frontisServeZoneMesh: THREE.Mesh;
+  private frontisServeZoneMesh!: THREE.Mesh;
   private playerMeshes = new Map<string, PlayerMesh>();
   private footstepTimers = new Map<string, number>();
-  private resizeObserver: ResizeObserver;
+  private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
 
   private cameraMode: CameraMode = 'third-person';
@@ -137,6 +169,7 @@ export class FrontenisScene {
     initialCourtTheme: CourtTheme = 'clasica',
     initialQuality: GraphicsQuality = 'high',
     initialLightingPreset: LightingPreset = 'golden',
+    deferBuild = false,
   ) {
     this.container = container;
     this.courtTheme = initialCourtTheme;
@@ -202,13 +235,25 @@ export class FrontenisScene {
 
     container.appendChild(this.renderer.domElement);
 
+    if (!deferBuild) {
+      this.buildEnvironmentStage();
+      this.buildCourtStage();
+      this.buildEffectsStage(width, height);
+    }
+  }
+
+  private buildEnvironmentStage(): void {
     // 1) Entorno dinámico (Mañana, Atardecer, Noche): cielo HDRI, skyline, PMREM IBL y sombras suaves
     this.environment = buildCourtEnvironment(this.scene, this.renderer, this.lightingPreset);
+  }
 
+  private buildCourtStage(): void {
     // 2) Cancha PBR + reflexión planar Fresnel + AO + árboles SSS + luces volumétricas
     this.court = buildFrontenisCourt(this.scene, this.environment.sunDirection, this.courtTheme);
     this.frontisServeZoneMesh = this.court.frontisServeZoneMesh;
+  }
 
+  private buildEffectsStage(width: number, height: number): void {
     // 3) Sistema de partículas GPU pooled (polvo, tiza, chispas, pisadas y motas ambientales)
     this.particles = new ParticleSystem(this.scene);
 
@@ -247,7 +292,79 @@ export class FrontenisScene {
     this.setLightingPreset(this.lightingPreset);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
-    this.resizeObserver.observe(container);
+    this.resizeObserver.observe(this.container);
+  }
+
+  /**
+   * Construye la escena 3D en etapas asíncronas cediendo frames al navegador
+   * para mantener la pantalla de carga fluida y reportar progreso real.
+   * Devuelve `null` si se cancela durante la carga (ej. React StrictMode).
+   */
+  public static async createAsync(
+    container: HTMLElement,
+    options: SceneCreateOptions = {},
+  ): Promise<FrontenisScene | null> {
+    const {
+      courtTheme = 'clasica',
+      quality = 'high',
+      lightingPreset = 'golden',
+      onProgress,
+      isCancelled,
+    } = options;
+
+    const aborted = () => Boolean(isCancelled?.());
+
+    onProgress?.({ progress: 10, stage: 'Preparando pista' });
+    await yieldToPaint();
+    if (aborted()) return null;
+
+    const instance = new FrontenisScene(
+      container,
+      courtTheme,
+      quality,
+      lightingPreset,
+      true,
+    );
+    const abortAndDispose = (): null => {
+      instance.dispose();
+      return null;
+    };
+
+    try {
+      onProgress?.({ progress: 24, stage: 'Entorno e iluminación' });
+      await yieldToPaint();
+      if (aborted()) return abortAndDispose();
+      instance.buildEnvironmentStage();
+
+      onProgress?.({ progress: 52, stage: 'Construyendo cancha' });
+      await yieldToPaint();
+      if (aborted()) return abortAndDispose();
+      instance.buildCourtStage();
+
+      onProgress?.({ progress: 76, stage: 'Pelota y efectos' });
+      await yieldToPaint();
+      if (aborted()) return abortAndDispose();
+      const width = Math.max(1, container.clientWidth);
+      const height = Math.max(1, container.clientHeight);
+      instance.buildEffectsStage(width, height);
+
+      onProgress?.({ progress: 90, stage: 'Afinando vista' });
+      await yieldToPaint();
+      if (aborted()) return abortAndDispose();
+      instance.renderer.compile(instance.scene, instance.camera);
+      instance.renderIdleBackground(0);
+
+      await yieldToPaint();
+      if (aborted()) return abortAndDispose();
+      // Segundo frame rápido para dejar estabilizadas las sombras y el reflector
+      instance.renderIdleBackground(0);
+
+      onProgress?.({ progress: 100, stage: '¡Listo!' });
+      return instance;
+    } catch (err) {
+      instance.dispose();
+      throw err;
+    }
   }
 
   private getTargetPixelRatio(quality: GraphicsQuality): number {
@@ -1829,7 +1946,8 @@ export class FrontenisScene {
 
   public dispose(): void {
     this.disposed = true;
-    this.resizeObserver.disconnect();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.disposeShowcaseRig();
     if (this.showcaseRing) {
       this.showcaseRing.geometry.dispose();
@@ -1840,14 +1958,14 @@ export class FrontenisScene {
       mesh.dispose();
     }
     this.playerMeshes.clear();
-    this.ballRenderer.dispose();
-    this.particles.dispose();
+    this.ballRenderer?.dispose();
+    this.particles?.dispose();
     this.fpRacket.dispose();
     this.sprintWindLines.geometry.dispose();
     this.sprintWindMat.dispose();
-    this.court.dispose();
-    this.environment.dispose();
-    this.postProcessing.dispose();
+    this.court?.dispose();
+    this.environment?.dispose();
+    this.postProcessing?.dispose();
     disposeProceduralTextures();
     this.renderer.dispose();
     this.renderer.domElement.remove();

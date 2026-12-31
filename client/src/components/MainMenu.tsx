@@ -222,14 +222,23 @@ export function MainMenu({
             </button>
           )}
 
-          {/* Botón rápido de rango / leaderboard */}
+          {/* Botón rápido de rango / leaderboard (único acceso, sin duplicar tarjeta abajo) */}
           <button
             type="button"
             onClick={click(onLeaderboard)}
-            className="hidden md:flex items-center gap-1.5 h-9 px-2.5 rounded-full hud-glass hover:border-limefront/60 transition"
-            title="Abrir Leaderboard y ver tu rango"
+            className="flex items-center gap-1.5 h-9 px-2.5 rounded-full hud-glass hover:border-amber-400/60 transition"
+            title="Abrir Leaderboard"
+            aria-label="Abrir Leaderboard"
           >
-            <RankBadge points={myRanking?.points ?? 0} showPoints size="xs" />
+            <Trophy className="w-4 h-4 text-amber-300 shrink-0 sm:hidden" />
+            <span className="hidden sm:inline-flex items-center gap-1.5">
+              <RankBadge points={myRanking?.points ?? 0} showPoints size="xs" />
+              {myRanking?.position && (
+                <span className="text-[11px] font-mono font-bold text-limefront">
+                  #{myRanking.position}
+                </span>
+              )}
+            </span>
           </button>
 
           {/* Perfil y stats compacto */}
@@ -384,32 +393,6 @@ export function MainMenu({
             </div>
           </div>
           <ChevronRight className="w-5 h-5 text-limefront opacity-75 group-hover:translate-x-0.5 transition shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={click(onLeaderboard)}
-          className="group w-full p-3 rounded-2xl hud-glass hover:border-amber-400/55 text-white text-left shadow-hud hover:-translate-y-0.5 transition flex items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
-              <Trophy className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display font-extrabold text-base tracking-tight leading-none flex items-center gap-2">
-                LEADERBOARD
-                {myRanking?.position && (
-                  <span className="text-[11px] font-mono font-bold text-limefront">
-                    #{myRanking.position}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 mt-1.5">
-                <RankBadge points={myRanking?.points ?? 0} showPoints size="xs" />
-              </div>
-            </div>
-          </div>
-          <ChevronRight className="w-5 h-5 text-amber-300 opacity-75 group-hover:translate-x-0.5 transition shrink-0" />
         </button>
 
         {/* Barra secundaria icon-first */}

@@ -39,6 +39,7 @@ import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ControlsOverlay } from './components/ControlsOverlay';
 import { GameHUD } from './components/GameHUD';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { LoadingScreen, type SceneLoadStatus } from './components/LoadingScreen';
 import { LoadoutScreen, type LoadoutPreviewState, type LoadoutTab } from './components/LoadoutScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { MainMenu } from './components/MainMenu';
@@ -230,6 +231,13 @@ export default function App() {
   const activeRoomCodeRef = useRef<string | null>(initialSessionRef.current.activeRoomCode);
 
   const [screen, setScreen] = useState<Screen>('menu');
+  const [sceneLoadState, setSceneLoadState] = useState<{
+    status: SceneLoadStatus;
+    progress: number;
+    stage: string;
+  }>({ status: 'loading', progress: 6, stage: 'Preparando pista' });
+  const [sceneRetryKey, setSceneRetryKey] = useState(0);
+  const isSceneReady = sceneLoadState.status === 'ready';
   const [authToken, setAuthToken] = useState<string | null>(() => loadAuthToken());
   const [authUser, setAuthUser] = useState<AuthUser | null>(() =>
     loadAuthToken() ? loadCachedAuthUser() : null,
@@ -697,7 +705,8 @@ export default function App() {
       screen === 'playing_tutorial' ||
       screen === 'playing_online';
     inputRef.current?.setEnabled(
-      isPlaying &&
+      isSceneReady &&
+        isPlaying &&
         !isMatchOverlayOpen &&
         !chatOpen &&
         !isReplayActive &&
@@ -725,6 +734,7 @@ export default function App() {
     }
     soundEngine.setMusicTrack(isPlaying ? 'match' : 'menu');
   }, [
+    isSceneReady,
     screen,
     isMatchOverlayOpen,
     chatOpen,
@@ -1348,35 +1358,25 @@ export default function App() {
     };
   }, [profile.id, authToken, serverOnline]);
 
-  // Montar escena 3D Three.js + bucle principal de render y simulación
+  // Montar escena 3D Three.js de forma progresiva en segundo plano + bucle principal de render y simulación
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
 
-    const scene = new FrontenisScene(
-      host,
-      settings.courtTheme,
-      settings.graphicsQuality,
-      settings.lightingPreset,
-    );
-    scene.setCameraMode(settings.cameraMode);
-    scene.setAssistsEnabled(assistsEnabledRef.current);
-    sceneRef.current = scene;
+    let cancelled = false;
+    let rafId = 0;
+    let activeScene: FrontenisScene | null = null;
+
+    setSceneLoadState({ status: 'loading', progress: 6, stage: 'Preparando pista' });
 
     const inputCtrl = new InputController(
-      settings.controlScheme,
-      settings.mouseSensitivity,
-      settings.gamepadDeadzone,
-      settings.controlBindings,
+      settingsRef.current.controlScheme,
+      settingsRef.current.mouseSensitivity,
+      settingsRef.current.gamepadDeadzone,
+      settingsRef.current.controlBindings,
     );
-    inputCtrl.setCameraMode(settings.cameraMode);
+    inputCtrl.setCameraMode(settingsRef.current.cameraMode);
     inputCtrl.setTouchMode(touchControlsActive);
-    inputCtrl.setAimResolvers({
-      screenToAim: (ndcX, ndcY, playerZ, allowLeftWall) =>
-        scene.projectScreenToCourtAim(ndcX, ndcY, playerZ, allowLeftWall),
-      centerToAim: (playerZ, allowLeftWall) =>
-        scene.projectCameraCenterToCourtAim(playerZ, allowLeftWall),
-    });
     inputCtrl.setActionCallbacks({
       onToggleCamera: () => {
         soundEngine.playUiClick();
@@ -1404,7 +1404,6 @@ export default function App() {
     inputCtrl.setEnabled(false);
     inputRef.current = inputCtrl;
 
-    let rafId = 0;
     let lastTime = performance.now();
     let accumulator = 0;
     let uiThrottle = 0;
@@ -1412,11 +1411,13 @@ export default function App() {
     let lastSentInput: ReturnType<typeof quantizePlayerInput> | null = null;
     let pauseRenderThrottle = 0;
 
-    const loop = (now: number) => {
-      rafId = requestAnimationFrame(loop);
-      const rawDt = (now - lastTime) / 1000;
-      lastTime = now;
-      const dt = Math.min(rawDt, 0.05);
+    const startLoop = (scene: FrontenisScene) => {
+      const loop = (now: number) => {
+        if (cancelled) return;
+        rafId = requestAnimationFrame(loop);
+        const rawDt = (now - lastTime) / 1000;
+        lastTime = now;
+        const dt = Math.min(rawDt, 0.05);
 
       // No gastar GPU/CPU renderizando cuando la pestaña está oculta
       if (document.hidden) {
@@ -2119,19 +2120,67 @@ export default function App() {
           scene.renderIdleBackground(dt);
         }
       }
+      };
+
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(loop);
     };
 
-    rafId = requestAnimationFrame(loop);
+    const initialSettings = settingsRef.current;
+    void FrontenisScene.createAsync(host, {
+      courtTheme: initialSettings.courtTheme,
+      quality: initialSettings.graphicsQuality,
+      lightingPreset: initialSettings.lightingPreset,
+      isCancelled: () => cancelled,
+      onProgress: (info) => {
+        if (!cancelled) {
+          setSceneLoadState({ status: 'loading', progress: info.progress, stage: info.stage });
+        }
+      },
+    })
+      .then((scene) => {
+        if (!scene) return;
+        if (cancelled) {
+          scene.dispose();
+          return;
+        }
+        activeScene = scene;
+        sceneRef.current = scene;
+
+        const latest = settingsRef.current;
+        scene.setCameraMode(latest.cameraMode);
+        scene.setGraphicsQuality(latest.graphicsQuality);
+        scene.setCourtTheme(latest.courtTheme);
+        scene.setLightingPreset(latest.lightingPreset);
+        scene.setAssistsEnabled(assistsEnabledRef.current);
+
+        inputCtrl.setAimResolvers({
+          screenToAim: (ndcX, ndcY, playerZ, allowLeftWall) =>
+            scene.projectScreenToCourtAim(ndcX, ndcY, playerZ, allowLeftWall),
+          centerToAim: (playerZ, allowLeftWall) =>
+            scene.projectCameraCenterToCourtAim(playerZ, allowLeftWall),
+        });
+
+        startLoop(scene);
+        setSceneLoadState({ status: 'ready', progress: 100, stage: '¡Listo!' });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        console.error('[FrontenisScene] Error al inicializar la escena 3D:', err);
+        setSceneLoadState({ status: 'error', progress: 0, stage: 'Error de carga' });
+      });
 
     return () => {
+      cancelled = true;
       cancelAnimationFrame(rafId);
       inputCtrl.detach();
-      scene.dispose();
+      activeScene?.dispose();
+      activeScene = null;
       sceneRef.current = null;
       inputRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sceneRetryKey]);
 
   const applyPersistedUserState = useCallback((userState?: PersistedUserState | null) => {
     if (!userState) return;
@@ -3719,6 +3768,15 @@ export default function App() {
 
       {/* Transiciones globales de barrido multicapa estilo broadcast deportivo */}
       <ScreenTransitionOverlay active={transitionState.active} stage={transitionState.stage} />
+
+      {/* Pantalla de carga inicial mientras la escena 3D se prepara en segundo plano */}
+      <LoadingScreen
+        status={sceneLoadState.status}
+        progress={sceneLoadState.progress}
+        stage={sceneLoadState.stage}
+        lightingPreset={settings.lightingPreset}
+        onRetry={() => setSceneRetryKey((k) => k + 1)}
+      />
     </div>
   );
 }

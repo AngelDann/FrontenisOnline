@@ -24,16 +24,20 @@ import {
   ArrowRight,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Crown,
   Eye,
   Globe,
   Loader2,
+  MessageSquare,
   Play,
   Plus,
   RefreshCw,
   Repeat2,
   Shield,
+  SlidersHorizontal,
   Sparkles,
   Swords,
   Trophy,
@@ -133,6 +137,9 @@ export function LobbyScreen({
   const [allowQueue, setAllowQueue] = useState(initialDraft.allowQueue);
   const [maxOccupancy, setMaxOccupancy] = useState(initialDraft.maxOccupancy);
   const [copied, setCopied] = useState(false);
+  const [showAdvancedCreate, setShowAdvancedCreate] = useState(false);
+  const [roomConfigOpen, setRoomConfigOpen] = useState(false);
+  const [roomSideTab, setRoomSideTab] = useState<'chat' | 'queue'>('chat');
 
   useEffect(() => {
     patchSessionState({
@@ -204,11 +211,23 @@ export function LobbyScreen({
       }
     }
 
+    const showQueueTab = room.allowQueue || isHost;
+    const activeSideTab = showQueueTab ? roomSideTab : 'chat';
+    const roomHumanCount = room.slots.filter((s) => !s.isBot && s.player).length + room.queue.length;
+    const roomFormatLabel =
+      room.config.format === 'official_bo3'
+        ? 'BO3'
+        : room.config.format === 'set15'
+          ? '15'
+          : '7';
+    const roomBallDef = getBallDef(room.config.ballType);
+
     return (
       <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 safe-area-inset">
-        <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto scroll-thin rounded-2xl hud-glass p-4 sm:p-5 shadow-hud animate-pop-in">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-2.5">
+        <div className="w-full max-w-2xl max-h-[92dvh] overflow-y-auto scroll-thin rounded-2xl hud-glass p-4 sm:p-5 shadow-hud animate-pop-in space-y-3.5">
+          {/* Cabecera limpia de sala */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -220,169 +239,235 @@ export function LobbyScreen({
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
-              <div className="flex items-center gap-2">
-                <span className="px-3 py-1 rounded-xl bg-limefront/20 border border-limefront/40 text-limefront font-mono font-extrabold text-base tracking-widest">
-                  {room.code}
-                </span>
-                <button
-                  type="button"
-                  onClick={copyCode}
-                  className="h-9 px-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white flex items-center gap-1.5 transition"
-                  title="Copiar código"
-                >
-                  {copied ? (
-                    <Check className="w-4 h-4 text-limefront" />
-                  ) : (
-                    <Copy className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
+              <span className="px-3 py-1 rounded-xl bg-limefront/20 border border-limefront/40 text-limefront font-mono font-extrabold text-base tracking-widest">
+                {room.code}
+              </span>
+              <button
+                type="button"
+                onClick={copyCode}
+                className="h-9 px-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white flex items-center gap-1.5 transition"
+                title="Copiar código"
+                aria-label="Copiar código"
+              >
+                {copied ? (
+                  <Check className="w-4 h-4 text-limefront" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+              </button>
             </div>
 
-            {/* Chips de config (editables si es host) */}
+            {/* Resumen compacto de config + botón Ajustes (solo host) */}
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {isHost ? (
-                <>
-                  <PlayTierPicker
-                    value={roomPlayTier}
-                    onChange={(tier) => {
-                      onChangePlayTier(tier);
-                      onUpdateConfig({ playTier: tier });
-                    }}
-                    onOpenInfo={onOpenTierInfo}
-                    compact
-                  />
-                  {(['1v1', '2v2'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => onUpdateConfig({ mode: m })}
-                      className={`px-2 py-1 rounded-lg font-extrabold uppercase transition ${
-                        room.config.mode === m
-                          ? 'bg-limefront text-slate-950'
-                          : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                  {(['olimpico', 'preolimpico'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => onUpdateConfig({ ruleSet: r })}
-                      className={`px-2 py-1 rounded-lg font-bold transition ${
-                        room.config.ruleSet === r
-                          ? 'bg-cyan-400 text-slate-950'
-                          : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                      }`}
-                      title={r === 'olimpico' ? 'Olímpico (C5)' : 'Preolímpico (C3)'}
-                    >
-                      {r === 'olimpico' ? 'C5' : 'C3'}
-                    </button>
-                  ))}
-                  {(
-                    [
-                      { id: 'quick7', label: '7' },
-                      { id: 'set15', label: '15' },
-                      { id: 'official_bo3', label: 'BO3' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => onUpdateConfig({ format: f.id })}
-                      className={`px-2 py-1 rounded-lg font-bold transition ${
-                        room.config.format === f.id
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                  {MATCH_TIME_LIMIT_OPTIONS.map((opt) => {
-                    const active = (room.config.timeLimitSec ?? 0) === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => onUpdateConfig({ timeLimitSec: opt.value })}
-                        className={`px-2 py-1 rounded-lg font-bold transition ${
-                          active
-                            ? 'bg-emerald-400 text-slate-950'
-                            : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                        }`}
-                        title={`Tiempo límite: ${opt.label}`}
-                      >
-                        {opt.value === 0 ? '∞' : opt.label}
-                      </button>
-                    );
-                  })}
-                  {BALL_ROSTER.map((b) => {
-                    const active = resolveBallType(room.config.ballType) === b.id;
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          onUpdateConfig({ ballType: b.id });
-                        }}
-                        className={`px-2 py-1 rounded-lg font-bold inline-flex items-center gap-1 transition ${
-                          active
-                            ? 'bg-white/20 text-white border border-white/35'
-                            : 'bg-white/5 text-slate-400 hover:bg-white/10 border border-transparent'
-                        }`}
-                        title={`Pelota ${b.name} (${b.diameterMm} mm) · ${b.tagline}`}
-                      >
-                        <BallIcon ballType={b.id} size="xs" />
-                        <span>{b.shortName}</span>
-                      </button>
-                    );
-                  })}
-                </>
-              ) : (
-                <div className="flex items-center gap-1.5 font-mono font-bold text-slate-200 flex-wrap">
-                  <PlayTierPicker
-                    value={roomPlayTier}
-                    onChange={() => {}}
-                    onOpenInfo={onOpenTierInfo}
-                    compact
-                    readOnly
-                  />
-                  <span className="px-2 py-0.5 rounded bg-white/10 uppercase">{room.config.mode}</span>
-                  <span className="px-2 py-0.5 rounded bg-cyan-400/20 text-cyan-200">
-                    {room.config.ruleSet === 'olimpico' ? 'C5' : 'C3'}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-amber-400/20 text-amber-200">
-                    {room.config.format === 'official_bo3'
-                      ? 'BO3'
-                      : room.config.format === 'set15'
-                        ? '15'
-                        : '7'}
-                  </span>
-                  {(room.config.timeLimitSec ?? 0) > 0 && (
-                    <span className="px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-200">
-                      {Math.round((room.config.timeLimitSec ?? 0) / 60)}m
-                    </span>
-                  )}
-                  <span className="px-2 py-0.5 rounded bg-white/10 text-white inline-flex items-center gap-1 font-sans">
-                    <BallIcon ballType={resolveBallType(room.config.ballType)} size="xs" />
-                    <span>{getBallDef(room.config.ballType).shortName}</span>
-                  </span>
-                </div>
+              <PlayTierPicker
+                value={roomPlayTier}
+                onChange={() => {}}
+                onOpenInfo={onOpenTierInfo}
+                compact
+                readOnly
+              />
+              <span className="px-2 py-1 rounded-lg bg-white/10 font-mono font-bold text-white uppercase">
+                {room.config.mode}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-cyan-400/15 text-cyan-200 font-mono font-bold">
+                {room.config.ruleSet === 'olimpico' ? 'C5' : 'C3'}
+              </span>
+              <span className="px-2 py-1 rounded-lg bg-amber-400/15 text-amber-200 font-mono font-bold">
+                {roomFormatLabel}
+              </span>
+              {(room.config.timeLimitSec ?? 0) > 0 && (
+                <span className="px-2 py-1 rounded-lg bg-emerald-400/15 text-emerald-200 font-mono font-bold">
+                  {Math.round((room.config.timeLimitSec ?? 0) / 60)}m
+                </span>
+              )}
+              <span className="px-2 py-1 rounded-lg bg-white/10 text-white font-bold inline-flex items-center gap-1">
+                <BallIcon ballType={resolveBallType(room.config.ballType)} size="xs" />
+                <span className="hidden sm:inline">{roomBallDef.shortName}</span>
+              </span>
+              {isHost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setRoomConfigOpen((v) => !v);
+                  }}
+                  className={`h-7 px-2.5 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+                    roomConfigOpen
+                      ? 'bg-limefront text-slate-950 border-limefront'
+                      : 'bg-white/10 hover:bg-white/15 text-white border-white/15'
+                  }`}
+                  aria-expanded={roomConfigOpen}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Ajustes</span>
+                </button>
               )}
             </div>
           </div>
 
+          {/* Panel plegable de configuración del host */}
+          {isHost && roomConfigOpen && (
+            <div className="rounded-xl bg-slate-900/75 border border-white/15 p-3.5 space-y-3 animate-pop-in">
+              <PlayTierPicker
+                value={roomPlayTier}
+                onChange={(tier) => {
+                  onChangePlayTier(tier);
+                  onUpdateConfig({ playTier: tier });
+                }}
+                onOpenInfo={onOpenTierInfo}
+              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Modo
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 mt-1">
+                    {(['1v1', '2v2'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onUpdateConfig({ mode: m });
+                        }}
+                        className={`py-1.5 rounded-lg font-bold text-xs uppercase transition ${
+                          room.config.mode === m
+                            ? 'bg-limefront text-slate-950'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Saque
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 mt-1">
+                    {(['olimpico', 'preolimpico'] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onUpdateConfig({ ruleSet: r });
+                        }}
+                        className={`py-1.5 rounded-lg font-bold text-xs transition ${
+                          room.config.ruleSet === r
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                        title={r === 'olimpico' ? 'Olímpico (C5)' : 'Preolímpico (C3)'}
+                      >
+                        {r === 'olimpico' ? 'C5' : 'C3'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Formato
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 mt-1">
+                    {(
+                      [
+                        { id: 'quick7', label: '7' },
+                        { id: 'set15', label: '15' },
+                        { id: 'official_bo3', label: 'BO3' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playUiClick();
+                          onUpdateConfig({ format: f.id });
+                        }}
+                        className={`py-1.5 rounded-lg font-bold text-xs transition ${
+                          room.config.format === f.id
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Tiempo límite
+                  </span>
+                  <div className="grid grid-cols-5 gap-1 mt-1">
+                    {MATCH_TIME_LIMIT_OPTIONS.map((opt) => {
+                      const active = (room.config.timeLimitSec ?? 0) === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onUpdateConfig({ timeLimitSec: opt.value });
+                          }}
+                          className={`py-1.5 rounded-lg font-bold text-[11px] transition ${
+                            active
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {opt.value === 0 ? '∞' : opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Pelota
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 mt-1">
+                    {BALL_ROSTER.map((b) => {
+                      const active = resolveBallType(room.config.ballType) === b.id;
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            onUpdateConfig({ ballType: b.id });
+                          }}
+                          className={`py-1.5 px-1.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 transition border ${
+                            active
+                              ? 'bg-white/15 text-white border-white/35'
+                              : 'bg-white/5 text-slate-400 hover:bg-white/10 border-transparent'
+                          }`}
+                          title={`${b.name} (${b.diameterMm} mm)`}
+                        >
+                          <BallIcon ballType={b.id} size="xs" />
+                          <span className="truncate">{b.shortName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {isRoomCompetitive && (
-            <div className="mb-3 px-3 py-2 rounded-xl bg-amber-400/12 border border-amber-300/40 text-amber-100 text-xs flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 min-w-0">
+            <div className="px-3 py-2 rounded-xl bg-amber-400/12 border border-amber-300/40 text-amber-100 text-xs flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 min-w-0 font-semibold">
                 <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span className="leading-snug">
-                  <strong>Modo Competitivo:</strong> personajes y raquetas son solo cosméticos · ayudas visuales desactivadas.
-                </span>
+                <span className="truncate">Competitivo · solo cosmético · sin ayudas</span>
               </span>
               <button
                 type="button"
@@ -398,13 +483,13 @@ export function LobbyScreen({
           )}
 
           {errorMsg && (
-            <div className="mb-3 px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs">
+            <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs">
               {errorMsg}
             </div>
           )}
 
           {/* Equipos */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {(
               [
                 { label: 'Equipo A', color: 'border-limefront/40', slots: teamASlots, badge: 'text-limefront' },
@@ -413,9 +498,9 @@ export function LobbyScreen({
             ).map((teamCol) => (
               <div
                 key={teamCol.label}
-                className={`rounded-xl bg-slate-900/65 border ${teamCol.color} p-3.5`}
+                className={`rounded-xl bg-slate-900/65 border ${teamCol.color} p-3`}
               >
-                <div className={`font-display font-bold text-xs uppercase tracking-wider mb-2.5 ${teamCol.badge}`}>
+                <div className={`font-display font-bold text-xs uppercase tracking-wider mb-2 ${teamCol.badge}`}>
                   {teamCol.label}
                 </div>
                 <div className="space-y-2">
@@ -554,153 +639,198 @@ export function LobbyScreen({
             ))}
           </div>
 
-          {/* Gradas y cola de espera (cuando la sala permite cola o tiene espectadores) */}
-          {(room.allowQueue || isHost) && (
-            <div className="rounded-xl bg-slate-900/65 border border-cyan-400/25 p-3.5 mb-5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Eye className="w-4 h-4 text-cyan-300" />
-                  <span className="font-display font-bold text-xs uppercase tracking-wider text-cyan-200">
-                    Gradas y Cola de Espera
+          {/* Panel unificado: Chat | Gradas y Cola (sin apilar ambos bloques) */}
+          {showQueueTab ? (
+            <div className="space-y-2">
+              <div className="inline-flex p-1 rounded-xl bg-slate-900/75 border border-white/10 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setRoomSideTab('chat');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                    activeSideTab === 'chat'
+                      ? 'bg-limefront text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                  {chatMessages.length > 0 && (
+                    <span className="font-mono text-[10px] opacity-80">
+                      {chatMessages.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    setRoomSideTab('queue');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                    activeSideTab === 'queue'
+                      ? 'bg-cyan-400 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Gradas</span>
+                  <span className="font-mono text-[10px] opacity-80">
+                    {roomHumanCount}/{room.maxOccupancy}
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px] font-bold text-slate-200">
-                    {room.slots.filter((s) => !s.isBot && s.player).length + room.queue.length}/
-                    {room.maxOccupancy}
-                  </span>
-                </div>
+                </button>
+              </div>
 
-                {isHost && (
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                      <span>Cola</span>
-                      <ToggleSwitch
-                        checked={room.allowQueue}
-                        onChange={(checked) => onUpdateSettings({ allowQueue: checked })}
-                        ariaLabel="Permitir cola y espectadores"
-                      />
-                    </div>
-                    {room.allowQueue && (
-                      <div className="flex items-center gap-1">
-                        {[4, 6, 8, 10, 12]
-                          .filter((n) => n >= (room.config.mode === '2v2' ? 4 : 2))
-                          .map((cap) => (
-                            <button
-                              key={cap}
-                              type="button"
-                              onClick={() => {
-                                soundEngine.playUiClick();
-                                onUpdateSettings({ maxOccupancy: cap });
-                              }}
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition ${
-                                room.maxOccupancy === cap
-                                  ? 'bg-cyan-400 text-slate-950'
-                                  : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                              }`}
-                              title={`Máximo ${cap} personas en la sala`}
-                            >
-                              {cap}
-                            </button>
-                          ))}
+              {activeSideTab === 'chat' ? (
+                <RoomChat
+                  messages={chatMessages}
+                  localPlayerId={profile.id}
+                  variant="embedded"
+                  onSend={onSendChat}
+                />
+              ) : (
+                <div className="rounded-xl bg-slate-900/65 border border-cyan-400/25 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] font-bold text-cyan-200">
+                      {roomHumanCount}/{room.maxOccupancy} en sala
+                    </span>
+
+                    {isHost && (
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                          <span>Cola</span>
+                          <ToggleSwitch
+                            checked={room.allowQueue}
+                            onChange={(checked) => onUpdateSettings({ allowQueue: checked })}
+                            ariaLabel="Permitir cola y espectadores"
+                          />
+                        </div>
+                        {room.allowQueue && (
+                          <div className="flex items-center gap-1">
+                            {[4, 6, 8, 10, 12]
+                              .filter((n) => n >= (room.config.mode === '2v2' ? 4 : 2))
+                              .map((cap) => (
+                                <button
+                                  key={cap}
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playUiClick();
+                                    onUpdateSettings({ maxOccupancy: cap });
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition ${
+                                    room.maxOccupancy === cap
+                                      ? 'bg-cyan-400 text-slate-950'
+                                      : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                                  }`}
+                                  title={`Máximo ${cap} personas en la sala`}
+                                >
+                                  {cap}
+                                </button>
+                              ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
-                )}
-              </div>
 
-              {room.allowQueue && (
-                <>
-                  {room.queue.length === 0 ? (
-                    <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
-                      <span>
-                        Nadie en gradas todavía. Otros jugadores podrán entrar a ver y esperar su turno.
-                      </span>
-                      {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playUiClick();
-                            onMoveToQueue();
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 shrink-0 transition"
-                        >
-                          Ir a gradas
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {room.queue.map((entry) => {
-                        const waiting = room.queue.filter((q) => q.inQueue);
-                        const pos = entry.inQueue
-                          ? waiting.findIndex((q) => q.player.id === entry.player.id) + 1
-                          : null;
-                        const isMe = entry.player.id === profile.id;
-                        return (
-                          <div
-                            key={entry.player.id}
-                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${
-                              isMe
-                                ? 'bg-cyan-500/15 border-cyan-400/40'
-                                : 'bg-white/5 border-white/10'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <AvatarBadge avatarId={entry.player.avatarId} size="sm" />
-                              <span className="text-xs font-bold text-white truncate">
-                                {entry.player.nickname}
-                              </span>
-                              {pos !== null ? (
-                                <span className="px-1.5 py-0.5 rounded bg-limefront/20 text-limefront font-mono text-[10px] font-bold">
-                                  Cola #{pos}
-                                </span>
-                              ) : (
-                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px] font-semibold">
-                                  Espectador
-                                </span>
-                              )}
-                            </div>
-                            {isMe && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  soundEngine.playUiClick();
-                                  onToggleQueueStatus();
-                                }}
-                                className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white transition"
-                              >
-                                {entry.inQueue ? 'Solo ver' : 'Entrar a cola'}
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
-                        <div className="flex justify-end pt-1">
+                  {room.allowQueue ? (
+                    room.queue.length === 0 ? (
+                      <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+                        <span>Sin jugadores en gradas.</span>
+                        {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
                           <button
                             type="button"
                             onClick={() => {
                               soundEngine.playUiClick();
                               onMoveToQueue();
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 transition"
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 shrink-0 transition"
                           >
                             Ir a gradas
                           </button>
-                        </div>
-                      )}
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {room.queue.map((entry) => {
+                          const waiting = room.queue.filter((q) => q.inQueue);
+                          const pos = entry.inQueue
+                            ? waiting.findIndex((q) => q.player.id === entry.player.id) + 1
+                            : null;
+                          const isMe = entry.player.id === profile.id;
+                          return (
+                            <div
+                              key={entry.player.id}
+                              className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border ${
+                                isMe
+                                  ? 'bg-cyan-500/15 border-cyan-400/40'
+                                  : 'bg-white/5 border-white/10'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <AvatarBadge avatarId={entry.player.avatarId} size="sm" />
+                                <span className="text-xs font-bold text-white truncate">
+                                  {entry.player.nickname}
+                                </span>
+                                {pos !== null ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-limefront/20 text-limefront font-mono text-[10px] font-bold">
+                                    #{pos}
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 text-[10px] font-semibold">
+                                    Espectador
+                                  </span>
+                                )}
+                              </div>
+                              {isMe && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundEngine.playUiClick();
+                                    onToggleQueueStatus();
+                                  }}
+                                  className="px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-white transition"
+                                >
+                                  {entry.inQueue ? 'Solo ver' : 'Entrar'}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {room.slots.some((s) => !s.isBot && s.player?.id === profile.id) && (
+                          <div className="flex justify-end pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                onMoveToQueue();
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-cyan-200 transition"
+                            >
+                              Ir a gradas
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    <div className="text-[11px] text-slate-400">
+                      Cola desactivada.
                     </div>
                   )}
-                </>
+                </div>
               )}
             </div>
+          ) : (
+            <RoomChat
+              messages={chatMessages}
+              localPlayerId={profile.id}
+              variant="embedded"
+              onSend={onSendChat}
+            />
           )}
-
-          <RoomChat
-            messages={chatMessages}
-            localPlayerId={profile.id}
-            variant="embedded"
-            onSend={onSendChat}
-          />
 
           <NoAssistsToggle
             value={noAssists}
@@ -709,7 +839,7 @@ export function LobbyScreen({
             onOpenTierInfo={onOpenTierInfo}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <button
               type="button"
               onClick={() => {
@@ -731,11 +861,6 @@ export function LobbyScreen({
                 style={{ backgroundColor: myRacket.visual.accentCss }}
               />
               <span>{myRacket.name}</span>
-              {isRoomCompetitive && (
-                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-extrabold uppercase shrink-0">
-                  Cosmético
-                </span>
-              )}
               <span className="text-slate-500 hidden sm:inline">·</span>
               <span className="text-slate-300 hidden sm:inline">{myCourt.label}</span>
             </button>
@@ -765,10 +890,20 @@ export function LobbyScreen({
   }
 
   // Vista principal del lobby
+  const selectedBallDef = getBallDef(ballType);
+  const timeSummary =
+    timeLimitSec === 0 ? '∞' : (MATCH_TIME_LIMIT_OPTIONS.find((o) => o.value === timeLimitSec)?.label ?? `${Math.round(timeLimitSec / 60)}m`);
+  const advancedSummary = [
+    timeSummary,
+    selectedBallDef.shortName,
+    isPublic ? 'Pública' : 'Privada',
+    ...(allowQueue ? [`Cola ${maxOccupancy}`] : []),
+  ].join(' · ');
+
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-3 sm:p-4 safe-area-inset">
-      <div className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto scroll-thin rounded-2xl hud-glass p-4 sm:p-5 shadow-hud animate-pop-in">
-        <div className="flex items-center justify-between gap-3 mb-4">
+      <div className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto scroll-thin rounded-2xl hud-glass p-4 sm:p-5 shadow-hud animate-pop-in space-y-3.5">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -832,15 +967,41 @@ export function LobbyScreen({
         </div>
 
         {errorMsg && (
-          <div className="mb-3 px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs">
+          <div className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs">
             {errorMsg}
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Crear sala */}
+        {/* Acción principal destacada: Partida rápida */}
+        <div className="rounded-xl bg-cyan-500/[0.08] border border-cyan-400/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-xs font-display font-extrabold uppercase tracking-wider text-cyan-200">
+            <Zap className="w-4 h-4 text-cyan-300" />
+            <span>Partida rápida</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!serverOnline}
+              onClick={() => onQuickMatch('1v1')}
+              className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:brightness-110 disabled:opacity-40 text-slate-950 font-display font-extrabold text-xs uppercase transition"
+            >
+              1v1
+            </button>
+            <button
+              type="button"
+              disabled={!serverOnline}
+              onClick={() => onQuickMatch('2v2')}
+              className="px-4 py-1.5 rounded-lg bg-cyan-400/20 hover:bg-cyan-400/30 border border-cyan-300/45 disabled:opacity-40 text-cyan-100 font-display font-extrabold text-xs uppercase transition"
+            >
+              2v2
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {/* Crear sala (limpia, con etiquetas claras y acordeón avanzado) */}
           <div className="rounded-xl bg-slate-900/65 border border-white/10 p-4 space-y-3">
-            <div className="flex items-center gap-2 font-display font-bold text-xs uppercase tracking-wider text-slate-300">
+            <div className="flex items-center gap-2 font-display font-bold text-xs uppercase tracking-wider text-slate-200">
               <Plus className="w-4 h-4 text-limefront" />
               Nueva sala
             </div>
@@ -851,146 +1012,217 @@ export function LobbyScreen({
               onOpenInfo={onOpenTierInfo}
             />
 
-            <div className="grid grid-cols-2 gap-2">
-              {(['1v1', '2v2'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  className={`py-2.5 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
-                    mode === m
-                      ? 'border-limefront bg-limefront/15 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300'
-                  }`}
-                >
-                  {m === '1v1' ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
-                  {m.toUpperCase()}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {(['olimpico', 'preolimpico'] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRuleSet(r)}
-                  className={`py-2 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
-                    ruleSet === r
-                      ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300'
-                  }`}
-                >
-                  <span>{r === 'olimpico' ? 'Olímpico' : 'Preolímpico'}</span>
-                  <span className="font-mono text-[10px] opacity-75">
-                    {r === 'olimpico' ? 'C5' : 'C3'}
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'quick7', label: '7' },
-                  { id: 'set15', label: '15' },
-                  { id: 'official_bo3', label: 'BO3' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFormat(f.id)}
-                  className={`py-2 rounded-xl border font-display font-bold text-xs transition ${
-                    format === f.id
-                      ? 'border-amber-400 bg-amber-400/20 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-5 gap-1.5">
-              {MATCH_TIME_LIMIT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setTimeLimitSec(opt.value)}
-                  className={`py-1.5 rounded-lg border font-bold text-[11px] transition ${
-                    timeLimitSec === opt.value
-                      ? 'border-emerald-400 bg-emerald-400/20 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300'
-                  }`}
-                >
-                  {opt.value === 0 ? '∞' : opt.label}
-                </button>
-              ))}
-            </div>
-
-            <BallTypePicker
-              value={ballType}
-              onChange={(bt) => {
-                soundEngine.playUiClick();
-                setBallType(bt);
-              }}
-              compact
-              showDetails={false}
-            />
-
-            <div className="flex items-center justify-between text-xs text-slate-300 pt-0.5">
-              <span className="font-semibold">Sala pública</span>
-              <ToggleSwitch
-                checked={isPublic}
-                onChange={setIsPublic}
-                ariaLabel="Sala pública"
-              />
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-slate-300">
-              <span className="font-semibold flex items-center gap-1.5">
-                <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                Permitir cola y espectadores
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Modo
               </span>
-              <ToggleSwitch
-                checked={allowQueue}
-                onChange={(checked) => {
-                  setAllowQueue(checked);
-                  if (checked && maxOccupancy < (mode === '2v2' ? 6 : 4)) {
-                    setMaxOccupancy(8);
-                  }
-                }}
-                ariaLabel="Permitir cola y espectadores"
-              />
+              <div className="grid grid-cols-2 gap-2 mt-1">
+                {(['1v1', '2v2'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setMode(m);
+                    }}
+                    className={`py-2 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition ${
+                      mode === m
+                        ? 'border-limefront bg-limefront/15 text-white'
+                        : 'border-white/10 bg-white/5 text-slate-300'
+                    }`}
+                  >
+                    {m === '1v1' ? <User className="w-3.5 h-3.5" /> : <Users className="w-3.5 h-3.5" />}
+                    {m.toUpperCase()}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {allowQueue && (
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
-                <span className="font-semibold">Límite de personas</span>
-                <div className="flex items-center gap-1">
-                  {[4, 6, 8, 10, 12]
-                    .filter((n) => n >= (mode === '2v2' ? 4 : 2))
-                    .map((cap) => (
-                      <button
-                        key={cap}
-                        type="button"
-                        onClick={() => {
-                          soundEngine.playUiClick();
-                          setMaxOccupancy(cap);
-                        }}
-                        className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition ${
-                          maxOccupancy === cap
-                            ? 'bg-cyan-400 text-slate-950'
-                            : 'bg-white/5 text-slate-400 hover:bg-white/10'
-                        }`}
-                      >
-                        {cap}
-                      </button>
-                    ))}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Saque
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 mt-1">
+                  {(['olimpico', 'preolimpico'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setRuleSet(r);
+                      }}
+                      title={r === 'olimpico' ? 'Olímpico (C5)' : 'Preolímpico (C3)'}
+                      className={`py-2 rounded-xl border font-bold text-xs transition ${
+                        ruleSet === r
+                          ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300'
+                      }`}
+                    >
+                      {r === 'olimpico' ? 'C5' : 'C3'}
+                    </button>
+                  ))}
                 </div>
               </div>
-            )}
+
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Formato
+                </span>
+                <div className="grid grid-cols-3 gap-1 mt-1">
+                  {(
+                    [
+                      { id: 'quick7', label: '7' },
+                      { id: 'set15', label: '15' },
+                      { id: 'official_bo3', label: 'BO3' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setFormat(f.id);
+                      }}
+                      className={`py-2 rounded-xl border font-display font-bold text-xs transition ${
+                        format === f.id
+                          ? 'border-amber-400 bg-amber-400/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Acordeón de opciones avanzadas */}
+            <div className="rounded-xl bg-white/[0.03] border border-white/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setShowAdvancedCreate((v) => !v);
+                }}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-white/5 transition"
+                aria-expanded={showAdvancedCreate}
+              >
+                <span className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Más opciones</span>
+                </span>
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {!showAdvancedCreate && (
+                    <span className="text-[10px] font-mono text-slate-400 truncate">
+                      {advancedSummary}
+                    </span>
+                  )}
+                  {showAdvancedCreate ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  )}
+                </span>
+              </button>
+
+              {showAdvancedCreate && (
+                <div className="px-3 pb-3 pt-2 border-t border-white/10 space-y-2.5">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Tiempo límite
+                    </span>
+                    <div className="grid grid-cols-5 gap-1.5 mt-1">
+                      {MATCH_TIME_LIMIT_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playUiClick();
+                            setTimeLimitSec(opt.value);
+                          }}
+                          className={`py-1.5 rounded-lg border font-bold text-[11px] transition ${
+                            timeLimitSec === opt.value
+                              ? 'border-emerald-400 bg-emerald-400/20 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300'
+                          }`}
+                        >
+                          {opt.value === 0 ? '∞' : opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Pelota
+                    </span>
+                    <BallTypePicker
+                      value={ballType}
+                      onChange={(bt) => {
+                        soundEngine.playUiClick();
+                        setBallType(bt);
+                      }}
+                      compact
+                      showDetails={false}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-300 pt-0.5">
+                    <span className="font-semibold">Sala pública</span>
+                    <ToggleSwitch
+                      checked={isPublic}
+                      onChange={setIsPublic}
+                      ariaLabel="Sala pública"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-slate-300">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-cyan-300" />
+                      Cola y gradas
+                    </span>
+                    <ToggleSwitch
+                      checked={allowQueue}
+                      onChange={(checked) => {
+                        setAllowQueue(checked);
+                        if (checked && maxOccupancy < (mode === '2v2' ? 6 : 4)) {
+                          setMaxOccupancy(8);
+                        }
+                      }}
+                      ariaLabel="Permitir cola y espectadores"
+                    />
+                  </div>
+
+                  {allowQueue && (
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                      <span className="font-semibold">Capacidad</span>
+                      <div className="flex items-center gap-1">
+                        {[4, 6, 8, 10, 12]
+                          .filter((n) => n >= (mode === '2v2' ? 4 : 2))
+                          .map((cap) => (
+                            <button
+                              key={cap}
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playUiClick();
+                                setMaxOccupancy(cap);
+                              }}
+                              className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition ${
+                                maxOccupancy === cap
+                                  ? 'bg-cyan-400 text-slate-950'
+                                  : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                              }`}
+                            >
+                              {cap}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1005,35 +1237,14 @@ export function LobbyScreen({
               }
               className="w-full py-2.5 rounded-xl bg-limefront disabled:opacity-40 text-slate-950 font-display font-extrabold text-sm uppercase tracking-wide hover:brightness-110 transition"
             >
-              Crear
+              Crear sala
             </button>
-
-            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
-              <button
-                type="button"
-                disabled={!serverOnline}
-                onClick={() => onQuickMatch('1v1')}
-                className="py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-cyan-500/30 disabled:opacity-40 transition"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                1v1
-              </button>
-              <button
-                type="button"
-                disabled={!serverOnline}
-                onClick={() => onQuickMatch('2v2')}
-                className="py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-cyan-500/30 disabled:opacity-40 transition"
-              >
-                <Zap className="w-3.5 h-3.5" />
-                2v2
-              </button>
-            </div>
           </div>
 
           {/* Unirse + salas públicas */}
           <div className="rounded-xl bg-slate-900/65 border border-white/10 p-4 flex flex-col gap-3.5">
             <div>
-              <div className="font-display font-bold text-xs uppercase tracking-wider text-slate-300 mb-2">
+              <div className="font-display font-bold text-xs uppercase tracking-wider text-slate-200 mb-2">
                 Código
               </div>
               <form
@@ -1063,8 +1274,8 @@ export function LobbyScreen({
 
             <div className="flex-1 min-h-[160px] flex flex-col">
               <div className="flex items-center justify-between mb-2">
-                <span className="font-display font-bold text-xs uppercase tracking-wider text-slate-300">
-                  Salas
+                <span className="font-display font-bold text-xs uppercase tracking-wider text-slate-200">
+                  Salas abiertas
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px] font-bold text-slate-300">
                   {rooms.length}
@@ -1073,10 +1284,10 @@ export function LobbyScreen({
               {rooms.length === 0 ? (
                 <div className="flex-1 rounded-xl border border-dashed border-white/15 flex flex-col items-center justify-center gap-1.5 text-xs text-slate-500 p-4">
                   <Globe className="w-5 h-5 opacity-50" />
-                  <span>Sin salas abiertas</span>
+                  <span>Sin salas</span>
                 </div>
               ) : (
-                <div className="space-y-2 overflow-y-auto max-h-52 pr-1">
+                <div className="space-y-2 overflow-y-auto scroll-thin max-h-60 pr-1">
                   {rooms.map((r) => (
                     <div
                       key={r.code}
@@ -1124,9 +1335,9 @@ export function LobbyScreen({
                               ? `${r.totalHumans}/${r.maxOccupancy}`
                               : `${r.humanCount}/${r.maxPlayers}`}
                           </span>
-                          {r.allowQueue && (
+                          {r.allowQueue && r.queueCount > 0 && (
                             <span className="px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-sans text-[9px] font-bold">
-                              Cola{r.queueCount > 0 ? ` (${r.queueCount})` : ''}
+                              +{r.queueCount}
                             </span>
                           )}
                         </div>
@@ -1139,7 +1350,7 @@ export function LobbyScreen({
                             ? 'bg-cyan-400 text-slate-950'
                             : 'bg-limefront text-slate-950'
                         }`}
-                        title={r.status === 'playing' ? 'Ver partido / Entrar a cola' : 'Unirse'}
+                        title={r.status === 'playing' ? 'Ver partido' : 'Unirse'}
                         aria-label={r.status === 'playing' ? 'Ver partido' : 'Unirse'}
                       >
                         {r.status === 'playing' ? (

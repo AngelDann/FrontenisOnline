@@ -334,7 +334,8 @@ export function ActionGlyph({
 interface ToggleSwitchProps {
   checked: boolean;
   onChange: (next: boolean) => void;
-  accent?: 'lime' | 'cyan' | 'rose';
+  accent?: 'lime' | 'cyan' | 'rose' | 'amber';
+  disabled?: boolean;
   ariaLabel: string;
 }
 
@@ -342,6 +343,7 @@ export function ToggleSwitch({
   checked,
   onChange,
   accent = 'lime',
+  disabled = false,
   ariaLabel,
 }: ToggleSwitchProps) {
   const activeBg =
@@ -349,7 +351,9 @@ export function ToggleSwitch({
       ? 'bg-cyan-400'
       : accent === 'rose'
         ? 'bg-rose-500'
-        : 'bg-limefront';
+        : accent === 'amber'
+          ? 'bg-amber-400'
+          : 'bg-limefront';
 
   return (
     <button
@@ -357,10 +361,14 @@ export function ToggleSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
-      onClick={() => onChange(!checked)}
+      disabled={disabled}
+      onClick={() => {
+        if (disabled) return;
+        onChange(!checked);
+      }}
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border border-white/15 transition-colors duration-150 ${
         checked ? activeBg : 'bg-slate-700/90'
-      }`}
+      } ${disabled ? 'opacity-75 cursor-not-allowed' : ''}`}
     >
       <span
         className={`inline-block h-4 w-4 rounded-full bg-slate-950 shadow transition-transform duration-150 ${
