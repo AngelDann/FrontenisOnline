@@ -15,7 +15,6 @@ import {
   GraduationCap,
   ListMusic,
   LogIn,
-  Moon,
   Music,
   Pause,
   Play,
@@ -23,8 +22,6 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  Sun,
-  Sunset,
   Target,
   Trophy,
   UserCheck,
@@ -32,6 +29,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { getCourtThemeInfo } from '../lib/courtThemes';
+import { getLightingPresetInfo } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
@@ -117,12 +115,7 @@ export function MainMenu({
   const activeChar = getCharacterDef(profile.characterId);
   const activeRacket = getRacketDef(profile.racketId);
   const activeCourt = getCourtThemeInfo(courtTheme);
-  const lightingMeta =
-    lightingPreset === 'morning'
-      ? { label: 'Mañana', icon: Sun, tone: 'text-sky-300 border-sky-300/45 hover:border-sky-300' }
-      : lightingPreset === 'night'
-        ? { label: 'Noche', icon: Moon, tone: 'text-indigo-300 border-indigo-400/50 hover:border-indigo-300' }
-        : { label: 'Tarde', icon: Sunset, tone: 'text-amber-300 border-amber-300/45 hover:border-amber-300' };
+  const lightingMeta = getLightingPresetInfo(lightingPreset);
   const LightingIcon = lightingMeta.icon;
 
   return (
@@ -178,13 +171,13 @@ export function MainMenu({
             <span>{serverOnline ? `${pingMs ?? '--'}ms` : 'Local'}</span>
           </div>
 
-          {/* Cambio rápido de iluminación del mapa (Mañana / Tarde / Noche) */}
+          {/* Cambio rápido de ambiente del mapa (Mañana / Tarde / Noche / Lluvia / Nieve) */}
           <button
             type="button"
             onClick={click(onCycleLighting)}
-            className={`h-9 [@media(max-height:520px)]:h-8 px-3 [@media(max-height:520px)]:px-2 rounded-full hud-glass flex items-center gap-1.5 text-xs font-bold transition shrink-0 ${lightingMeta.tone}`}
-            title={`Iluminación: ${lightingMeta.label} (clic para cambiar)`}
-            aria-label={`Cambiar iluminación del mapa, actual ${lightingMeta.label}`}
+            className={`h-9 [@media(max-height:520px)]:h-8 px-3 [@media(max-height:520px)]:px-2 rounded-full hud-glass flex items-center gap-1.5 text-xs font-bold transition shrink-0 ${lightingMeta.pillTone}`}
+            title={`Ambiente: ${lightingMeta.label} (clic para cambiar)`}
+            aria-label={`Cambiar ambiente del mapa, actual ${lightingMeta.label}`}
           >
             <LightingIcon className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline [@media(max-height:520px)]:hidden text-white">{lightingMeta.label}</span>

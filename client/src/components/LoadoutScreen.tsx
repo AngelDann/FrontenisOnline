@@ -17,14 +17,11 @@ import {
   Gauge,
   Headphones,
   Map,
-  Moon,
   Rotate3d,
   Shield,
   ShieldCheck,
   Skull,
   Sparkles,
-  Sun,
-  Sunset,
   Swords,
   Trees,
   Trophy,
@@ -33,6 +30,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { COURT_THEME_INFO, getCourtThemeInfo } from '../lib/courtThemes';
+import {
+  LIGHTING_PRESET_INFO,
+  getLightingPresetInfo,
+  getNextLightingPreset,
+} from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { PlayTierPicker } from './PlayTierPicker';
@@ -114,6 +116,7 @@ export function LoadoutScreen({
   const [hoveredRacket, setHoveredRacket] = useState<RacketId | null>(null);
   const [hoveredCourt, setHoveredCourt] = useState<CourtTheme | null>(null);
   const [userYaw, setUserYaw] = useState(0);
+  const [mobileShowStats, setMobileShowStats] = useState(false);
   const dragRef = useRef<{ active: boolean; lastX: number }>({ active: false, lastX: 0 });
 
   const previewCharId = hoveredChar ?? characterId;
@@ -178,15 +181,12 @@ export function LoadoutScreen({
 
   const cycleLighting = () => {
     soundEngine.playUiClick();
-    const order: LightingPreset[] = ['morning', 'golden', 'night'];
-    const idx = order.indexOf(lightingPreset);
-    onChangeLighting(order[(idx + 1) % order.length]);
+    onChangeLighting(getNextLightingPreset(lightingPreset));
   };
 
-  const LightingIcon =
-    lightingPreset === 'morning' ? Sun : lightingPreset === 'night' ? Moon : Sunset;
-  const lightingLabel =
-    lightingPreset === 'morning' ? 'Mañana' : lightingPreset === 'night' ? 'Noche' : 'Tarde';
+  const lightingMeta = getLightingPresetInfo(lightingPreset);
+  const LightingIcon = lightingMeta.icon;
+  const lightingLabel = lightingMeta.label;
 
   const ShownCourtIcon = COURT_ICONS[shownCourt.id];
 
@@ -279,19 +279,11 @@ export function LoadoutScreen({
           <button
             type="button"
             onClick={cycleLighting}
-            aria-label="Cambiar momento del día"
+            aria-label="Cambiar ambiente"
             className="h-9 w-9 sm:w-auto sm:h-10 sm:px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center justify-center gap-1.5 transition"
-            title="Cambiar momento del día"
+            title="Cambiar ambiente"
           >
-            <LightingIcon
-              className={`w-4 h-4 shrink-0 ${
-                lightingPreset === 'morning'
-                  ? 'text-sky-300'
-                  : lightingPreset === 'night'
-                    ? 'text-indigo-300'
-                    : 'text-amber-300'
-              }`}
-            />
+            <LightingIcon className={`w-4 h-4 shrink-0 ${lightingMeta.iconClass}`} />
             <span className="hidden sm:inline">{lightingLabel}</span>
           </button>
         </div>
@@ -309,16 +301,38 @@ export function LoadoutScreen({
             tab === 'court' ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
           }`}
         >
-          {tab !== 'court' && (
-            <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/65 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 backdrop-blur-md">
-              <Rotate3d className="w-3.5 h-3.5 text-limefront" />
-              <span>Arrastra 360°</span>
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {tab !== 'court' && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/65 border border-white/15 text-[10px] sm:text-[11px] font-semibold text-slate-200 backdrop-blur-md">
+                <Rotate3d className="w-3.5 h-3.5 text-limefront" />
+                <span>Arrastra 360°</span>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                soundEngine.playUiClick();
+                setMobileShowStats((v) => !v);
+              }}
+              className={`lg:hidden [@media(max-height:520px)]:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-extrabold uppercase tracking-wider backdrop-blur-md transition ${
+                mobileShowStats
+                  ? 'bg-limefront text-slate-950 border-white'
+                  : 'bg-slate-950/75 text-white border-white/25'
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5" />
+              <span>{mobileShowStats ? 'Lista' : 'Stats'}</span>
+            </button>
+          </div>
         </div>
 
         {/* PANEL IZQUIERDO / BANDEJA INFERIOR COMPACTA EN MÓVIL (lateral en horizontal corto) */}
-        <div className="order-2 [@media(max-height:520px)]:order-1 lg:order-1 shrink-0 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:h-full lg:shrink pointer-events-auto flex flex-col min-h-0 lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 shadow-hud overflow-hidden">
+        <div
+          className={`order-2 [@media(max-height:520px)]:order-1 lg:order-1 shrink-0 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:h-full lg:shrink pointer-events-auto flex-col min-h-0 lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-3.5 [@media(max-height:520px)]:p-2 shadow-hud overflow-hidden ${
+            mobileShowStats ? 'hidden [@media(max-height:520px)]:flex lg:flex' : 'flex'
+          }`}
+        >
           <div className="hidden lg:flex items-center justify-between mb-2.5 px-0.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
               {tab === 'character'
@@ -575,7 +589,11 @@ export function LoadoutScreen({
         </div>
 
         {/* PANEL DERECHO: Inspector de Stats (o Cancha Neutral) */}
-        <div className="order-3 [@media(max-height:520px)]:order-3 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex flex-col justify-between min-h-0 max-h-[34dvh] lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 shadow-hud overflow-y-auto scroll-thin">
+        <div
+          className={`order-3 [@media(max-height:520px)]:order-3 [@media(max-height:520px)]:h-full [@media(max-height:520px)]:max-h-none shrink-0 lg:shrink pointer-events-auto flex-col justify-between min-h-0 max-h-[42dvh] lg:max-h-none rounded-2xl hud-glass p-2.5 sm:p-4 [@media(max-height:520px)]:p-2 shadow-hud overflow-y-auto scroll-thin ${
+            mobileShowStats ? 'flex' : 'hidden [@media(max-height:520px)]:flex lg:flex'
+          }`}
+        >
           {tab === 'court' ? (
             <div className="space-y-4 [@media(max-height:520px)]:space-y-2">
               {/* Banner de cancha */}
@@ -620,19 +638,13 @@ export function LoadoutScreen({
                 </div>
               </div>
 
-              {/* Selector rápido de iluminación */}
+              {/* Selector rápido de ambiente */}
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Iluminación
+                  Ambiente
                 </span>
-                <div className="grid grid-cols-3 gap-2 mt-1.5">
-                  {(
-                    [
-                      { id: 'morning' as const, label: 'Mañana', icon: Sun, tone: 'text-sky-300 border-sky-300 bg-sky-400/20' },
-                      { id: 'golden' as const, label: 'Tarde', icon: Sunset, tone: 'text-amber-300 border-amber-300 bg-amber-400/20' },
-                      { id: 'night' as const, label: 'Noche', icon: Moon, tone: 'text-indigo-300 border-indigo-300 bg-indigo-500/25' },
-                    ] as const
-                  ).map(({ id, label, icon: Icon, tone }) => (
+                <div className="grid grid-cols-6 gap-1.5 mt-1.5">
+                  {LIGHTING_PRESET_INFO.map(({ id, label, icon: Icon, loadoutTone, iconClass }, idx) => (
                     <button
                       key={id}
                       type="button"
@@ -640,14 +652,14 @@ export function LoadoutScreen({
                         soundEngine.playUiClick();
                         onChangeLighting(id);
                       }}
-                      className={`py-2.5 rounded-xl border flex flex-col items-center gap-1 transition ${
+                      className={`${idx < 3 ? 'col-span-2' : 'col-span-3'} py-2 px-1 rounded-xl border flex flex-col items-center gap-1 transition ${
                         lightingPreset === id
-                          ? `${tone} text-white`
+                          ? `${loadoutTone} text-white`
                           : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
-                      <span className="text-[11px] font-bold">{label}</span>
+                      <Icon className={`w-3.5 h-3.5 ${lightingPreset === id ? '' : iconClass}`} />
+                      <span className="text-[11px] font-bold leading-none">{label}</span>
                     </button>
                   ))}
                 </div>

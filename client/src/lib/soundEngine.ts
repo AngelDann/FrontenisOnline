@@ -1,4 +1,4 @@
-import { getBallPhysics, type SfxEvent, type SfxKind } from '@frontenis/shared';
+import { getBallPhysics, type LightingPreset, type SfxEvent, type SfxKind } from '@frontenis/shared';
 import type { MusicPlaybackSnapshot } from '../components/SoundtrackModal';
 import { AudioTrackPlayer } from './audioTrackPlayer';
 import { CrowdAudio } from './crowdAudio';
@@ -42,6 +42,11 @@ class SoundEngine {
   private chargeGain: GainNode | null = null;
   private chargeFilter: BiquadFilterNode | null = null;
   private chargePeakPlayed = false;
+  private weatherPreset: LightingPreset = 'golden';
+  private weatherSource: AudioBufferSourceNode | null = null;
+  private weatherHp: BiquadFilterNode | null = null;
+  private weatherLp: BiquadFilterNode | null = null;
+  private weatherGain: GainNode | null = null;
   private listener: ListenerPos = { x: 5.0, y: 2.2, z: 22.0 };
 
   constructor() {
@@ -80,6 +85,93 @@ class SoundEngine {
     this.crowd.setAmbientTension(inMatch && !this.muted, rallyCount);
   }
 
+  public setWeatherAmbience(preset: LightingPreset): void {
+    this.weatherPreset = preset;
+    this.syncWeatherAmbience();
+  }
+
+  private buildPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * 3.0);
+    const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < length; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.055;
+        b6 = white * 0.115926;
+      }
+      // Crossfade suave en bordes para bucle sin clic
+      const fade = Math.min(2048, Math.floor(length * 0.05));
+      for (let i = 0; i < fade; i++) {
+        const t = i / fade;
+        const tailIdx = length - fade + i;
+        const blended = data[i] * t + data[tailIdx] * (1 - t);
+        data[i] = blended;
+        data[tailIdx] = blended;
+      }
+    }
+    return buffer;
+  }
+
+  private syncWeatherAmbience(): void {
+    const ctx = this.ctx;
+    const out = this.sfxGain;
+    if (!ctx || !out) return;
+
+    const wantRain = this.weatherPreset === 'rain' && !this.muted;
+    const wantSnow = this.weatherPreset === 'snow' && !this.muted;
+    const needSound = wantRain || wantSnow;
+
+    if (needSound && !this.weatherSource) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.buildPinkNoiseBuffer(ctx);
+      source.loop = true;
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 340;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1650;
+
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+
+      source.connect(hp);
+      hp.connect(lp);
+      lp.connect(gain);
+      gain.connect(out);
+      source.start();
+
+      this.weatherSource = source;
+      this.weatherHp = hp;
+      this.weatherLp = lp;
+      this.weatherGain = gain;
+    }
+
+    if (!this.weatherGain || !this.weatherHp || !this.weatherLp) return;
+    const now = ctx.currentTime;
+    if (wantRain) {
+      this.weatherHp.frequency.setTargetAtTime(340, now, 0.18);
+      this.weatherLp.frequency.setTargetAtTime(1750, now, 0.18);
+      this.weatherGain.gain.setTargetAtTime(0.085, now, 0.28);
+    } else if (wantSnow) {
+      this.weatherHp.frequency.setTargetAtTime(150, now, 0.22);
+      this.weatherLp.frequency.setTargetAtTime(480, now, 0.22);
+      this.weatherGain.gain.setTargetAtTime(0.048, now, 0.35);
+    } else {
+      this.weatherGain.gain.setTargetAtTime(0, now, 0.22);
+    }
+  }
+
   public playMatchOver(won: boolean): void {
     const ctx = this.ensureContext();
     const out = this.sfxGain;
@@ -95,6 +187,7 @@ class SoundEngine {
   public setMuted(muted: boolean): void {
     this.muted = muted;
     this.syncGains();
+    this.syncWeatherAmbience();
     this.trackPlayer.setMuted(muted);
     this.crowd.setMuted(muted);
     if (muted || !this.useSynthFallback) {
@@ -454,6 +547,7 @@ class SoundEngine {
         this.crowd.attach(ctx, sfxGain, this.reverbSend);
         this.music.setTrack(this.desiredTrack);
         this.syncGains();
+        this.syncWeatherAmbience();
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {

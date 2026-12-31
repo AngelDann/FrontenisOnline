@@ -11,8 +11,9 @@ import {
   type PlayerProfile,
   type RuleSet,
 } from '@frontenis/shared';
-import { Award, Bot, ChevronRight, Moon, Play, Sparkles, Sun, Sunset, Target, User, Users, X } from 'lucide-react';
+import { Award, Bot, ChevronRight, Play, Sparkles, Target, User, Users, X } from 'lucide-react';
 import { useState } from 'react';
+import { LIGHTING_PRESET_INFO } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { BallTypePicker } from './BallTypePicker';
@@ -297,49 +298,25 @@ export function SoloSetupModal({
             />
           </div>
 
-          {/* Momento del día */}
+          {/* Ambiente (hora y clima) */}
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Momento del día
+              Ambiente
             </span>
-            <div className="grid grid-cols-3 gap-2 mt-1.5">
-              {(
-                [
-                  {
-                    id: 'morning',
-                    label: 'Mañana',
-                    icon: Sun,
-                    activeClass: 'border-sky-300 bg-sky-400/20 text-white',
-                    iconClass: 'text-sky-300',
-                  },
-                  {
-                    id: 'golden',
-                    label: 'Tarde',
-                    icon: Sunset,
-                    activeClass: 'border-amber-300 bg-amber-400/20 text-white',
-                    iconClass: 'text-amber-300',
-                  },
-                  {
-                    id: 'night',
-                    label: 'Noche',
-                    icon: Moon,
-                    activeClass: 'border-indigo-300 bg-indigo-500/25 text-white',
-                    iconClass: 'text-indigo-300',
-                  },
-                ] as const
-              ).map(({ id, label, icon: Icon, activeClass, iconClass }) => (
+            <div className="grid grid-cols-6 sm:grid-cols-5 gap-1.5 mt-1.5">
+              {LIGHTING_PRESET_INFO.map(({ id, label, icon: Icon, activeClass, iconClass }, idx) => (
                 <button
                   key={id}
                   type="button"
                   onClick={pick(onChangeLighting, id)}
-                  className={`py-2 px-2 rounded-xl border flex items-center justify-center gap-1.5 transition ${
+                  className={`${idx < 3 ? 'col-span-2' : 'col-span-3'} sm:col-span-1 py-2 px-1.5 rounded-xl border flex flex-col sm:flex-col items-center justify-center gap-1 transition ${
                     lightingPreset === id
                       ? activeClass
                       : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                   }`}
                 >
-                  <Icon className={`w-3.5 h-3.5 ${iconClass}`} />
-                  <span className="text-xs font-bold">{label}</span>
+                  <Icon className={`w-3.5 h-3.5 shrink-0 ${iconClass}`} />
+                  <span className="text-[11px] font-bold leading-none">{label}</span>
                 </button>
               ))}
             </div>

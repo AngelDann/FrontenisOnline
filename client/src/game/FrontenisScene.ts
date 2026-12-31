@@ -396,6 +396,7 @@ export class FrontenisScene {
     this.court.setQuality(quality);
     this.environment.setShadowQuality(quality);
     this.particles.setEnabled(true);
+    this.particles.setQuality(quality);
   }
 
   public setLightingPreset(preset: LightingPreset): void {
@@ -410,7 +411,15 @@ export class FrontenisScene {
       mesh.setSunDirection(this.environment.sunDirection);
     }
     this.sprintWindMat.color.set(
-      preset === 'morning' ? '#e0f2fe' : preset === 'night' ? '#93c5fd' : '#ffe8bd',
+      preset === 'morning'
+        ? '#e0f2fe'
+        : preset === 'night'
+          ? '#93c5fd'
+          : preset === 'rain'
+            ? '#bae6fd'
+            : preset === 'snow'
+              ? '#f1f5f9'
+              : '#ffe8bd',
     );
   }
 

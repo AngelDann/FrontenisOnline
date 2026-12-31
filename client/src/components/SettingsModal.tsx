@@ -16,7 +16,6 @@ import {
   ListMusic,
   Lock,
   Monitor,
-  Moon,
   Mouse,
   Move,
   Music,
@@ -26,8 +25,6 @@ import {
   Shield,
   Smartphone,
   Sparkles,
-  Sun,
-  Sunset,
   Trophy,
   Vibrate,
   Video,
@@ -45,6 +42,7 @@ import {
   type ControlAction,
   type InputBinding,
 } from '../lib/controls';
+import { LIGHTING_PRESET_INFO } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { GameSettings } from '../lib/storage';
 import {
@@ -833,7 +831,7 @@ export function SettingsModal({
               <div>
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Momento del día
+                    Ambiente
                   </span>
                   {matchActive && (
                     <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300/90">
@@ -842,32 +840,8 @@ export function SettingsModal({
                     </span>
                   )}
                 </div>
-                <div className={`grid grid-cols-3 gap-2 mt-1.5 ${matchActive ? 'opacity-55' : ''}`}>
-                  {(
-                    [
-                      {
-                        id: 'morning',
-                        label: 'Mañana',
-                        icon: Sun,
-                        activeClass: 'border-sky-300 bg-sky-400/20 text-white',
-                        iconClass: 'text-sky-300',
-                      },
-                      {
-                        id: 'golden',
-                        label: 'Tarde',
-                        icon: Sunset,
-                        activeClass: 'border-amber-300 bg-amber-400/20 text-white',
-                        iconClass: 'text-amber-300',
-                      },
-                      {
-                        id: 'night',
-                        label: 'Noche',
-                        icon: Moon,
-                        activeClass: 'border-indigo-300 bg-indigo-500/25 text-white',
-                        iconClass: 'text-indigo-300',
-                      },
-                    ] as const
-                  ).map(({ id, label, icon: Icon, activeClass, iconClass }) => (
+                <div className={`grid grid-cols-6 sm:grid-cols-5 gap-2 mt-1.5 ${matchActive ? 'opacity-55' : ''}`}>
+                  {LIGHTING_PRESET_INFO.map(({ id, label, icon: Icon, activeClass, iconClass }, idx) => (
                     <button
                       key={id}
                       type="button"
@@ -876,7 +850,7 @@ export function SettingsModal({
                         if (!matchActive) update({ lightingPreset: id });
                       }}
                       title={matchActive ? 'Bloqueado durante la partida' : label}
-                      className={`py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
+                      className={`${idx < 3 ? 'col-span-2' : 'col-span-3'} sm:col-span-1 py-2.5 px-1.5 rounded-xl border flex flex-col items-center gap-1.5 transition ${
                         matchActive ? 'cursor-not-allowed' : ''
                       } ${
                         settings.lightingPreset === id
@@ -886,8 +860,8 @@ export function SettingsModal({
                             }`
                       }`}
                     >
-                      <Icon className={`w-4 h-4 ${iconClass}`} />
-                      <span className="font-bold text-xs">{label}</span>
+                      <Icon className={`w-4 h-4 shrink-0 ${iconClass}`} />
+                      <span className="font-bold text-[11px] sm:text-xs leading-none">{label}</span>
                     </button>
                   ))}
                 </div>

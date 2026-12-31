@@ -2129,6 +2129,41 @@ test('Votación de escenario: elige 2 canchas distintas excluyendo la actual y r
   );
   assert.equal(eng.state.config.courtTheme, 'clasica');
   assert.equal(eng.getNetworkSnapshot().config.courtTheme, 'clasica');
+  assert.equal(eng.state.config.lightingPreset, undefined);
+});
+
+test('Momento del día online: normalización, selección aleatoria y propagación en snapshot', async () => {
+  const {
+    LIGHTING_PRESETS,
+    pickRandomLightingPreset,
+    resolveLightingPreset,
+  } = await import('../types.js');
+
+  assert.equal(resolveLightingPreset('morning'), 'morning');
+  assert.equal(resolveLightingPreset('golden'), 'golden');
+  assert.equal(resolveLightingPreset('night'), 'night');
+  assert.equal(resolveLightingPreset('rain'), 'rain');
+  assert.equal(resolveLightingPreset('snow'), 'snow');
+  assert.equal(resolveLightingPreset('invalid'), 'golden');
+  assert.equal(resolveLightingPreset(undefined), 'golden');
+
+  assert.equal(pickRandomLightingPreset(() => 0.0), 'morning');
+  assert.equal(pickRandomLightingPreset(() => 0.25), 'golden');
+  assert.equal(pickRandomLightingPreset(() => 0.5), 'night');
+  assert.equal(pickRandomLightingPreset(() => 0.7), 'rain');
+  assert.equal(pickRandomLightingPreset(() => 0.99), 'snow');
+
+  for (const preset of LIGHTING_PRESETS) {
+    const eng = new FrontenisMatchEngine(
+      { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio', lightingPreset: preset },
+      [
+        { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+        { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+      ],
+    );
+    assert.equal(eng.state.config.lightingPreset, preset);
+    assert.equal(eng.getNetworkSnapshot().config.lightingPreset, preset);
+  }
 });
 
 test('replaceParticipant reemplaza COM en vivo conservando equipo/posición y limpiando estado de carga', () => {

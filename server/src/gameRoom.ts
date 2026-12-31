@@ -3,6 +3,7 @@ import {
   FIXED_DT,
   SURRENDER_UNLOCK_SECONDS,
   pickRandomCourtVoteOptions,
+  pickRandomLightingPreset,
   resolveBallType,
   resolveCourtThemeId,
   resolveCourtVoteWinner,
@@ -147,8 +148,9 @@ export class GameRoom {
     this.onMatchFinished = onMatchFinished;
     this.code = code;
     this.hostId = hostProfile.id;
+    const { lightingPreset: _ignoredLighting, ...baseConfig } = config;
     this.config = {
-      ...config,
+      ...baseConfig,
       playTier: resolvePlayTier(config.playTier),
       ballType: resolveBallType(config.ballType),
       courtTheme: resolveCourtThemeId(config.courtTheme),
@@ -999,7 +1001,9 @@ export class GameRoom {
   public updateConfig(requesterId: string, partial: Partial<MatchConfig>): void {
     if (this.status !== 'lobby' || requesterId !== this.hostId) return;
     const modeChanged = partial.mode && partial.mode !== this.config.mode;
-    const nextConfig = { ...this.config, ...partial };
+    const { lightingPreset: _ignoredLighting, ...partialConfig } = partial;
+    const nextConfig: MatchConfig = { ...this.config, ...partialConfig };
+    delete nextConfig.lightingPreset;
     nextConfig.playTier = resolvePlayTier(nextConfig.playTier);
     nextConfig.ballType = resolveBallType(nextConfig.ballType);
     nextConfig.courtTheme = resolveCourtThemeId(nextConfig.courtTheme);
@@ -1029,6 +1033,11 @@ export class GameRoom {
     this.comCover.clear();
     this.pauseUsed.clear();
     this.applyResolvedCourtVote();
+    // Sortear ambiente (mañana/tarde/noche/lluvia/nieve) al iniciar cada partida online
+    this.config = {
+      ...this.config,
+      lightingPreset: pickRandomLightingPreset(),
+    };
 
     // Competitivo: sin COM. Se limpian bots heredados de otra configuración
     if (this.isCompetitive) {
@@ -1397,6 +1406,7 @@ export class GameRoom {
     this.stopLoop();
     this.turnReadyIds.clear();
     this.applyResolvedCourtVote();
+    delete this.config.lightingPreset;
     this.status = 'lobby';
     this.engine = null;
     if (this.allowQueue) {

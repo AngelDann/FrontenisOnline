@@ -1,4 +1,4 @@
-import { COURT_THEME_IDS, resolveCharacterId, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type CourtThemeId, type PlayTier, type PlayerProfile } from '@frontenis/shared';
+import { COURT_THEME_IDS, LIGHTING_PRESETS, resolveCharacterId, resolveLightingPreset, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type CourtThemeId, type LightingPreset, type PlayTier, type PlayerProfile } from '@frontenis/shared';
 import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
 import {
   getTouchLayoutPreset,
@@ -45,11 +45,10 @@ function writeGuestCookie(profile: PlayerProfile): void {
 
 export type GraphicsQuality = 'ultra' | 'high' | 'medium';
 export type FpsLimit = 30 | 60 | 'unlimited';
-export type LightingPreset = 'morning' | 'golden' | 'night';
 export type CourtTheme = CourtThemeId;
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 export type TouchControlsSize = 'compact' | 'normal' | 'large';
-export { COURT_THEME_IDS };
+export { COURT_THEME_IDS, LIGHTING_PRESETS, type LightingPreset };
 
 /**
  * Estima una calidad inicial apropiada para el hardware del usuario (ej. móvil, 4 GB RAM / iGPU).
@@ -240,10 +239,8 @@ export function sanitizeGameSettings(
         ? parsed.fpsLimit
         : base.fpsLimit,
     lightingPreset:
-      parsed.lightingPreset === 'morning' ||
-      parsed.lightingPreset === 'night' ||
-      parsed.lightingPreset === 'golden'
-        ? parsed.lightingPreset
+      parsed.lightingPreset !== undefined
+        ? resolveLightingPreset(parsed.lightingPreset)
         : base.lightingPreset,
     courtTheme: COURT_THEME_IDS.includes(parsed.courtTheme as CourtTheme)
       ? (parsed.courtTheme as CourtTheme)

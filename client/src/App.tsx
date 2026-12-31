@@ -9,6 +9,7 @@ import {
   resolveBallType,
   resolveCharacterId,
   resolveCourtThemeId,
+  resolveLightingPreset,
   resolvePlayTier,
   resolveRacketId,
   type AuthUser,
@@ -109,6 +110,7 @@ import { ConnectionBanners, type RejoinOffer } from './components/ConnectionBann
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
 import { getBinding } from './lib/controls';
 import { getCourtThemeInfo } from './lib/courtThemes';
+import { getNextLightingPreset } from './lib/lightingPresets';
 import { shouldShowTouchControls, useIsTouchDevice } from './lib/mobile';
 import { soundEngine, type MusicIntensity } from './lib/soundEngine';
 import type { SoundtrackTrack } from './lib/soundtrack';
@@ -370,6 +372,15 @@ export default function App() {
           : settings.courtTheme;
   const activeCourtThemeRef = useRef<CourtThemeId>(activeCourtTheme);
   activeCourtThemeRef.current = activeCourtTheme;
+  // Momento del día efectivo: en partida online manda el sorteo del servidor; fuera de partida, la preferencia local.
+  const activeLightingPreset: LightingPreset =
+    screen === 'playing_online' && matchState?.config.lightingPreset
+      ? resolveLightingPreset(matchState.config.lightingPreset)
+      : screen === 'playing_online' && room?.config.lightingPreset
+        ? resolveLightingPreset(room.config.lightingPreset)
+        : settings.lightingPreset;
+  const activeLightingPresetRef = useRef<LightingPreset>(activeLightingPreset);
+  activeLightingPresetRef.current = activeLightingPreset;
   // Ayudas visuales: siempre activas en tutorial; siempre desactivadas en Competitivo; opcionales en Casual.
   const assistsEnabled =
     screen === 'playing_tutorial' || (!isCompetitiveMode && !settings.noAssists);
@@ -777,18 +788,14 @@ export default function App() {
     if (screen !== 'locker') {
       sceneRef.current?.setCourtTheme(activeCourtTheme);
     }
-    sceneRef.current?.setLightingPreset(settings.lightingPreset);
+    sceneRef.current?.setLightingPreset(activeLightingPreset);
+    soundEngine.setWeatherAmbience(activeLightingPreset);
     sceneRef.current?.setAssistsEnabled(assistsEnabled);
     saveSettings(settings);
-  }, [settings, assistsEnabled, touchControlsActive, activeCourtTheme, screen]);
+  }, [settings, assistsEnabled, touchControlsActive, activeCourtTheme, activeLightingPreset, screen]);
 
   const cycleLightingPreset = useCallback(() => {
-    const order: LightingPreset[] = ['morning', 'golden', 'night'];
-    setSettings((s) => {
-      const idx = order.indexOf(s.lightingPreset);
-      const next = order[(idx + 1) % order.length];
-      return { ...s, lightingPreset: next };
-    });
+    setSettings((s) => ({ ...s, lightingPreset: getNextLightingPreset(s.lightingPreset) }));
   }, []);
 
   // Atajos rápidos globales en partida: V (1P/3P), H (Controles), Esc (Pausa / Cerrar modales)
@@ -1260,6 +1267,11 @@ export default function App() {
       setReplayUI(null);
       resetMatchTransitionFlags();
       sceneRef.current?.setCourtTheme(resolveCourtThemeId(state.config.courtTheme));
+      if (state.config.lightingPreset) {
+        const resolved = resolveLightingPreset(state.config.lightingPreset);
+        sceneRef.current?.setLightingPreset(resolved);
+        soundEngine.setWeatherAmbience(resolved);
+      }
       sceneRef.current?.resetBallTrail();
       sceneRef.current?.clearPlayerMeshes();
       setMatchState(state);
@@ -2201,7 +2213,7 @@ export default function App() {
         scene.setCameraMode(latest.cameraMode);
         scene.setGraphicsQuality(latest.graphicsQuality);
         scene.setCourtTheme(activeCourtThemeRef.current);
-        scene.setLightingPreset(latest.lightingPreset);
+        scene.setLightingPreset(activeLightingPresetRef.current);
         scene.setAssistsEnabled(assistsEnabledRef.current);
 
         inputCtrl.setAimResolvers({

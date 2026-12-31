@@ -31,6 +31,27 @@ export function resolveCourtThemeId(raw: unknown): CourtThemeId {
     : 'clasica';
 }
 
+export type LightingPreset = 'morning' | 'golden' | 'night' | 'rain' | 'snow';
+export const LIGHTING_PRESETS: readonly LightingPreset[] = [
+  'morning',
+  'golden',
+  'night',
+  'rain',
+  'snow',
+];
+export function resolveLightingPreset(raw: unknown): LightingPreset {
+  return typeof raw === 'string' && LIGHTING_PRESETS.includes(raw as LightingPreset)
+    ? (raw as LightingPreset)
+    : 'golden';
+}
+export function pickRandomLightingPreset(rng: () => number = Math.random): LightingPreset {
+  const idx = Math.min(
+    LIGHTING_PRESETS.length - 1,
+    Math.max(0, Math.floor(rng() * LIGHTING_PRESETS.length)),
+  );
+  return LIGHTING_PRESETS[idx];
+}
+
 export interface CourtVoteState {
   /** Los 2 escenarios concretos elegidos al azar para esta votación. */
   options: [CourtThemeId, CourtThemeId];
@@ -252,6 +273,8 @@ export interface MatchConfig {
   ballType?: BallType;
   /** Cancha seleccionada para la partida (sincronizada entre todos los jugadores). */
   courtTheme?: CourtThemeId;
+  /** Momento del día efectivo de la partida (en online se sortea al iniciar). */
+  lightingPreset?: LightingPreset;
   /** Límite de tiempo de juego en segundos (0 o undefined = sin límite). */
   timeLimitSec?: number;
 }

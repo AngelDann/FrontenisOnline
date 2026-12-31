@@ -62,6 +62,8 @@ interface PresetConfig {
   cloudShadow: [number, number, number];
   cloudLit: [number, number, number];
   cloudOpacity: number;
+  cloudCover: number;
+  cloudSpeed: number;
   starIntensity: number;
   isNight: number;
   // PMREM probe settings
@@ -118,6 +120,8 @@ const PRESETS: Record<LightingPreset, PresetConfig> = {
     cloudShadow: [0.68, 0.82, 0.96],
     cloudLit: [1.08, 1.07, 1.05],
     cloudOpacity: 0.42,
+    cloudCover: 0.0,
+    cloudSpeed: 1.0,
     starIntensity: 0.0,
     isNight: 0.0,
     pmremHorizon: [0.68, 0.89, 1.0],
@@ -171,6 +175,8 @@ const PRESETS: Record<LightingPreset, PresetConfig> = {
     cloudShadow: [0.32, 0.34, 0.48],
     cloudLit: [1.08, 0.84, 0.62],
     cloudOpacity: 0.78,
+    cloudCover: 0.0,
+    cloudSpeed: 1.0,
     starIntensity: 0.0,
     isNight: 0.0,
     pmremHorizon: [0.96, 0.68, 0.44],
@@ -224,6 +230,8 @@ const PRESETS: Record<LightingPreset, PresetConfig> = {
     cloudShadow: [0.022, 0.038, 0.085],
     cloudLit: [0.16, 0.25, 0.42],
     cloudOpacity: 0.46,
+    cloudCover: 0.0,
+    cloudSpeed: 1.0,
     starIntensity: 1.0,
     isNight: 1.0,
     pmremHorizon: [0.10, 0.16, 0.28],
@@ -233,6 +241,116 @@ const PRESETS: Record<LightingPreset, PresetConfig> = {
     pmremDiscColor: [1.8, 2.2, 3.0],
     pmremLampColor: [7.6, 7.5, 6.9],
     pmremLampEnabled: true,
+  },
+  rain: {
+    background: '#253244',
+    fogColor: '#4a5c72',
+    fogDensity: 0.0066,
+    exposure: 1.08,
+    envIntensity: 0.86,
+    skylineTint: '#40536b',
+    skyBodyPos: [18, 26, -18],
+    keyLightPos: [20, 24, 24],
+    keyLightTarget: [5.0, 0.0, 18.0],
+    keyLightColor: '#c6ddf5',
+    keyLightIntensity: 1.62,
+    shadowRadiusHigh: 4.6,
+    shadowRadiusLow: 2.6,
+    hemiSky: '#6e88a6',
+    hemiGround: '#293545',
+    hemiIntensity: 1.02,
+    fillPos: [-16, 18, 26],
+    fillColor: '#8eb4db',
+    fillIntensity: 0.62,
+    floodBouncePos: [6.0, 9.8, 9.0],
+    floodBounceColor: '#e2f1ff',
+    floodBounceIntensity: 10.5,
+    floodBounceDistance: 36,
+    floodBounceDecay: 1.25,
+    stadiumColor: '#dceeff',
+    stadiumIntensity: 20.0,
+    stadiumDistance: 42,
+    stadiumDecay: 1.22,
+    zenith: [0.10, 0.15, 0.24],
+    mid: [0.19, 0.25, 0.35],
+    horizon: [0.33, 0.40, 0.49],
+    ground: [0.11, 0.14, 0.19],
+    sunHalo: [0.55, 0.66, 0.78],
+    sunTight: [0.72, 0.80, 0.90],
+    sunCore: [0.85, 0.90, 0.96],
+    sunHaloStrength: 0.16,
+    sunTightStrength: 0.12,
+    sunCorePower: 260.0,
+    sunCoreStrength: 0.0,
+    cloudShadow: [0.12, 0.16, 0.23],
+    cloudLit: [0.38, 0.46, 0.57],
+    cloudOpacity: 0.94,
+    cloudCover: 0.28,
+    cloudSpeed: 2.4,
+    starIntensity: 0.0,
+    isNight: 0.0,
+    pmremHorizon: [0.36, 0.44, 0.54],
+    pmremZenith: [0.14, 0.20, 0.30],
+    pmremGroundMid: [0.16, 0.20, 0.27],
+    pmremGroundLow: [0.08, 0.10, 0.14],
+    pmremDiscColor: [1.6, 1.9, 2.3],
+    pmremLampColor: [6.4, 7.0, 7.6],
+    pmremLampEnabled: true,
+  },
+  snow: {
+    background: '#9bb5cc',
+    fogColor: '#cde0ef',
+    fogDensity: 0.0054,
+    exposure: 1.12,
+    envIntensity: 1.0,
+    skylineTint: '#d6e5f2',
+    skyBodyPos: [22, 22, -20],
+    keyLightPos: [24, 26, 30],
+    keyLightTarget: [5.0, 0.0, 18.0],
+    keyLightColor: '#f0f7ff',
+    keyLightIntensity: 2.35,
+    shadowRadiusHigh: 3.8,
+    shadowRadiusLow: 2.2,
+    hemiSky: '#d4e8ff',
+    hemiGround: '#b6cce0',
+    hemiIntensity: 1.46,
+    fillPos: [-16, 18, 28],
+    fillColor: '#cde4ff',
+    fillIntensity: 0.78,
+    floodBouncePos: [9, 10.5, 18],
+    floodBounceColor: '#eaf4ff',
+    floodBounceIntensity: 2.2,
+    floodBounceDistance: 44,
+    floodBounceDecay: 1.3,
+    stadiumColor: '#eaf4ff',
+    stadiumIntensity: 0.0,
+    stadiumDistance: 40,
+    stadiumDecay: 1.25,
+    zenith: [0.33, 0.48, 0.67],
+    mid: [0.55, 0.68, 0.82],
+    horizon: [0.81, 0.88, 0.96],
+    ground: [0.76, 0.83, 0.90],
+    sunHalo: [0.95, 0.98, 1.0],
+    sunTight: [0.98, 0.99, 1.0],
+    sunCore: [1.0, 1.0, 1.0],
+    sunHaloStrength: 0.30,
+    sunTightStrength: 0.38,
+    sunCorePower: 340.0,
+    sunCoreStrength: 1.1,
+    cloudShadow: [0.56, 0.66, 0.78],
+    cloudLit: [0.96, 0.99, 1.04],
+    cloudOpacity: 0.86,
+    cloudCover: 0.22,
+    cloudSpeed: 1.4,
+    starIntensity: 0.0,
+    isNight: 0.0,
+    pmremHorizon: [0.82, 0.89, 0.96],
+    pmremZenith: [0.38, 0.54, 0.74],
+    pmremGroundMid: [0.74, 0.82, 0.90],
+    pmremGroundLow: [0.60, 0.68, 0.76],
+    pmremDiscColor: [3.8, 4.1, 4.5],
+    pmremLampColor: [1.4, 1.6, 1.9],
+    pmremLampEnabled: false,
   },
 };
 
@@ -420,6 +538,8 @@ export function buildCourtEnvironment(
       uCloudShadowColor: { value: new THREE.Vector3(0.32, 0.34, 0.48) },
       uCloudLitColor: { value: new THREE.Vector3(1.08, 0.84, 0.62) },
       uCloudOpacity: { value: 0.78 },
+      uCloudCover: { value: 0.0 },
+      uCloudSpeed: { value: 1.0 },
       uStarIntensity: { value: 0.0 },
       uIsNight: { value: 0.0 },
     },
@@ -449,6 +569,8 @@ export function buildCourtEnvironment(
       uniform vec3 uCloudShadowColor;
       uniform vec3 uCloudLitColor;
       uniform float uCloudOpacity;
+      uniform float uCloudCover;
+      uniform float uCloudSpeed;
       uniform float uStarIntensity;
       uniform float uIsNight;
       varying vec3 vWorldDir;
@@ -504,10 +626,12 @@ export function buildCourtEnvironment(
         float cloudMask = 0.0;
         if (elev > 0.02) {
           vec2 cloudUv = dir.xz / (elev + 0.18) * 0.36;
-          cloudUv += vec2(uTime * 0.003, uTime * 0.001);
+          cloudUv += vec2(uTime * 0.003 * uCloudSpeed, uTime * 0.001 * uCloudSpeed);
           float c1 = texture2D(uCloudNoise, cloudUv).r;
-          float c2 = texture2D(uCloudNoise, cloudUv * 1.95 - vec2(uTime * 0.002, 0.0)).g;
-          float cloudDensity = smoothstep(0.45, 0.74, c1 * 0.72 + c2 * 0.28);
+          float c2 = texture2D(uCloudNoise, cloudUv * 1.95 - vec2(uTime * 0.002 * uCloudSpeed, 0.0)).g;
+          float cloudLo = max(0.08, 0.45 - uCloudCover);
+          float cloudHi = max(cloudLo + 0.18, 0.74 - uCloudCover * 0.65);
+          float cloudDensity = smoothstep(cloudLo, cloudHi, c1 * 0.72 + c2 * 0.28);
           cloudDensity *= smoothstep(0.02, 0.18, elev) * smoothstep(0.95, 0.35, elev);
           cloudMask = cloudDensity;
 
@@ -626,6 +750,8 @@ export function buildCourtEnvironment(
     skyMat.uniforms.uCloudShadowColor.value.set(...cfg.cloudShadow);
     skyMat.uniforms.uCloudLitColor.value.set(...cfg.cloudLit);
     skyMat.uniforms.uCloudOpacity.value = cfg.cloudOpacity;
+    skyMat.uniforms.uCloudCover.value = cfg.cloudCover;
+    skyMat.uniforms.uCloudSpeed.value = cfg.cloudSpeed;
     skyMat.uniforms.uStarIntensity.value = cfg.starIntensity;
     skyMat.uniforms.uIsNight.value = cfg.isNight;
 

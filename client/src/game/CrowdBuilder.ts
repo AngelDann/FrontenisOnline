@@ -50,7 +50,7 @@ const STYLES: Record<CourtTheme, CrowdStyle> = {
     accentColor: '#ff6a00',
     bodyPalette: ['#ff6a00', '#f59e0b', '#dc2626', '#27272a', '#fb923c', '#facc15', '#52525b', '#ea580c'],
     headPalette: ['#f5f5f4', '#fed7aa', '#fde68a', '#e7e5e4'],
-    neonK: { morning: 0.45, golden: 0.9, night: 1.35 },
+    neonK: { morning: 0.45, golden: 0.9, night: 1.35, rain: 1.2, snow: 0.8 },
   },
   alba: {
     riserColor: '#525256',
@@ -68,7 +68,7 @@ const STYLES: Record<CourtTheme, CrowdStyle> = {
     accentColor2: '#ec4899',
     bodyPalette: ['#22d3ee', '#ec4899', '#a78bfa', '#38bdf8', '#f472b6', '#c084fc', '#e0f2fe', '#facc15'],
     headPalette: ['#f0f9ff', '#fae8ff', '#ede9fe', '#e0f2fe'],
-    neonK: { morning: 0.45, golden: 0.9, night: 1.3 },
+    neonK: { morning: 0.45, golden: 0.9, night: 1.3, rain: 1.2, snow: 0.85 },
   },
   bruno: {
     riserColor: '#4a5234',

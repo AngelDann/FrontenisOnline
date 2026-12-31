@@ -78,6 +78,7 @@ import {
 } from './ranking.js';
 import {
   resolveCourtThemeId,
+  resolveLightingPreset,
   type MatchConfig,
   MatchState,
   PlayerInput,
@@ -233,6 +234,9 @@ export class FrontenisMatchEngine {
         playTier: resolvePlayTier(config.playTier),
         ballType: resolveBallType(config.ballType),
         courtTheme: resolveCourtThemeId(config.courtTheme),
+        ...(config.lightingPreset !== undefined
+          ? { lightingPreset: resolveLightingPreset(config.lightingPreset) }
+          : {}),
       },
       phase: 'serve_ready',
       scores: { A: 0, B: 0 },

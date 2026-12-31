@@ -1163,15 +1163,44 @@ export function buildFrontenisCourt(
   scene.add(courtGroup);
 
   const syncVolumetricsVisibility = () => {
-    const showFlood = volumetricsEnabled && activeLightingPreset !== 'morning';
-    const showShafts = volumetricsEnabled && activeLightingPreset !== 'night';
+    const showFlood =
+      volumetricsEnabled && activeLightingPreset !== 'morning' && activeLightingPreset !== 'snow';
+    const showShafts =
+      volumetricsEnabled &&
+      (activeLightingPreset === 'morning' || activeLightingPreset === 'golden');
     for (const s of glareSprites) s.visible = showFlood;
     for (const b of floodBeamMeshes) b.visible = showFlood;
     for (const sh of sunShaftMeshes) sh.visible = showShafts;
   };
 
+  const baseGrassColor = new THREE.Color(art ? art.groundColor : '#ffffff');
+  const baseGrassRoughness = art ? 0.96 : 1.0;
+  const baseCurbColor = new THREE.Color(art?.curbColor ?? '#9ca3af');
+  const snowGroundTint = new THREE.Color('#dceeff');
+
   const applyLightingPreset = (preset: LightingPreset, lightDir: THREE.Vector3) => {
     activeLightingPreset = preset;
+
+    // Reset weather-reactive material properties before applying preset specifics
+    floorMat.color.set('#ffffff');
+    floorMat.roughness = 1.0;
+    floorMat.metalness = 0.05;
+    grassMat.color.copy(baseGrassColor);
+    grassMat.emissive.set('#000000');
+    grassMat.emissiveIntensity = 0;
+    grassMat.roughness = baseGrassRoughness;
+    concreteMat.color.copy(baseCurbColor);
+    concreteMat.roughness = 0.86;
+    if (foliageMat) {
+      foliageMat.color.set('#ffffff');
+      foliageMat.emissive.set('#000000');
+      foliageMat.emissiveIntensity = 0;
+    }
+    if (bushMat) {
+      bushMat.color.set('#3c6e34');
+      bushMat.emissive.set('#000000');
+      bushMat.emissiveIntensity = 0;
+    }
 
     if (preset === 'morning') {
       lampLedMat.color.set('#dce6f0');
@@ -1255,6 +1284,114 @@ export function buildFrontenisCourt(
           ambient: 0.04,
         });
       }
+    } else if (preset === 'rain') {
+      lampLedMat.color.set('#eef6ff');
+      lampLedMat.emissive.set('#d6ecff');
+      lampLedMat.emissiveIntensity = 4.8;
+
+      glareMat.color.set('#cfe6ff');
+      glareMat.opacity = 0.74;
+      for (const s of glareSprites) s.scale.set(5.4, 5.4, 1);
+
+      for (const bm of floodBeamMaterials) {
+        bm.uniforms.uColor.value.set('#c6dff7');
+        bm.uniforms.uOpacity.value = 0.19;
+      }
+      for (const sm of sunShaftMaterials) {
+        sm.uniforms.uOpacity.value = 0;
+      }
+
+      // Piso mojado con reflejo especular intenso y concreto húmedo
+      floorMat.color.set('#d6e2ee');
+      floorMat.roughness = 0.52;
+      floorMat.metalness = 0.16;
+      grassMat.roughness = 0.58;
+      concreteMat.color.copy(baseCurbColor).multiplyScalar(0.76);
+      concreteMat.roughness = 0.48;
+
+      reflMat.uniforms.uReflectStrength.value = 1.52;
+      reflMat.uniforms.uTint.value.set('#b2cde8');
+      fenceMat.color.set('#96adc7');
+      backWallOuterMat.color.set('#cbd5e1');
+
+      if (foliageMat) {
+        updateSubsurfaceScattering(foliageMat, {
+          sunDir: lightDir,
+          color: '#3b7352',
+          scale: 0.24,
+          wrap: 0.14,
+          ambient: 0.06,
+        });
+      }
+      if (bushMat) {
+        updateSubsurfaceScattering(bushMat, {
+          sunDir: lightDir,
+          color: '#326347',
+          scale: 0.20,
+          wrap: 0.14,
+          ambient: 0.06,
+        });
+      }
+    } else if (preset === 'snow') {
+      lampLedMat.color.set('#e2eef8');
+      lampLedMat.emissive.set('#bcd6ee');
+      lampLedMat.emissiveIntensity = 0.65;
+
+      glareMat.opacity = 0;
+
+      for (const bm of floodBeamMaterials) {
+        bm.uniforms.uOpacity.value = 0;
+      }
+      for (const sm of sunShaftMaterials) {
+        sm.uniforms.uOpacity.value = 0;
+      }
+
+      // Escarcha invernal y suelo exterior nevado manteniendo la cancha 100 % legible
+      floorMat.color.set('#f4f9ff');
+      floorMat.roughness = 0.90;
+      floorMat.metalness = 0.07;
+      if (art) {
+        grassMat.color.copy(baseGrassColor).lerp(snowGroundTint, 0.46);
+        grassMat.emissive.set('#8ab6dc');
+        grassMat.emissiveIntensity = 0.14;
+      } else {
+        grassMat.color.set('#e6f2fc');
+        grassMat.emissive.set('#9dc4e4');
+        grassMat.emissiveIntensity = 0.44;
+      }
+      grassMat.roughness = 0.84;
+      concreteMat.color.set('#dbeafe');
+      concreteMat.roughness = 0.78;
+
+      reflMat.uniforms.uReflectStrength.value = 0.88;
+      reflMat.uniforms.uTint.value.set('#dceeff');
+      fenceMat.color.set('#e6f2ff');
+      backWallOuterMat.color.set('#e8f1fa');
+
+      if (foliageMat) {
+        foliageMat.color.set('#d8ecff');
+        foliageMat.emissive.set('#8ab6db');
+        foliageMat.emissiveIntensity = 0.26;
+        updateSubsurfaceScattering(foliageMat, {
+          sunDir: lightDir,
+          color: '#b8ddf5',
+          scale: 0.36,
+          wrap: 0.24,
+          ambient: 0.14,
+        });
+      }
+      if (bushMat) {
+        bushMat.color.set('#b8d6ea');
+        bushMat.emissive.set('#7fa8cc');
+        bushMat.emissiveIntensity = 0.22;
+        updateSubsurfaceScattering(bushMat, {
+          sunDir: lightDir,
+          color: '#b2d6f0',
+          scale: 0.30,
+          wrap: 0.22,
+          ambient: 0.12,
+        });
+      }
     } else {
       // golden hour
       lampLedMat.color.set('#fff9eb');
@@ -1312,7 +1449,7 @@ export function buildFrontenisCourt(
         if (l.neon) l.mat.color.copy(l.base).multiplyScalar(k);
       }
       fenceMat.color.multiply(new THREE.Color(art.fenceTint));
-      if (art.floodColor && preset !== 'morning') {
+      if (art.floodColor && preset !== 'morning' && preset !== 'snow') {
         lampLedMat.emissive.set(art.floodColor);
         glareMat.color.set(art.floodColor);
         for (const bm of floodBeamMaterials) bm.uniforms.uColor.value.set(art.floodColor);

@@ -139,7 +139,16 @@ export function createThemeDecor(
       }
     });
     presetHooks.push((p) => {
-      flameMat.opacity = p === 'morning' ? 0.55 : p === 'golden' ? 0.8 : 0.95;
+      flameMat.opacity =
+        p === 'morning'
+          ? 0.55
+          : p === 'golden'
+            ? 0.8
+            : p === 'rain'
+              ? 0.88
+              : p === 'snow'
+                ? 0.78
+                : 0.95;
     });
   }
 

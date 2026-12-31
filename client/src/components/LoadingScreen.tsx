@@ -1,5 +1,6 @@
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { getLightingPresetInfo } from '../lib/lightingPresets';
 import type { LightingPreset } from '../lib/storage';
 
 export type SceneLoadStatus = 'loading' | 'ready' | 'error';
@@ -120,12 +121,7 @@ export function LoadingScreen({
   if (!mounted) return null;
 
   const pct = Math.round(displayProgress);
-  const ambientGlow =
-    lightingPreset === 'morning'
-      ? 'rgba(56, 189, 248, 0.14)'
-      : lightingPreset === 'night'
-        ? 'rgba(99, 102, 241, 0.18)'
-        : 'rgba(251, 191, 36, 0.13)';
+  const ambientGlow = getLightingPresetInfo(lightingPreset).ambientGlow;
 
   return (
     <div

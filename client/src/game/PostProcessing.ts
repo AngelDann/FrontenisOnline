@@ -331,6 +331,22 @@ export class PostProcessingPipeline {
       u.uHighlightTint.value.set(1.02, 1.04, 1.08);
       u.uSaturation.value = 1.12;
       u.uVignetteStrength.value = 0.24;
+    } else if (this.preset === 'rain') {
+      this.bloomPass.strength = 0.36;
+      this.bloomPass.radius = 0.54;
+      this.bloomPass.threshold = 0.84;
+      u.uShadowTint.value.set(0.88, 0.95, 1.08);
+      u.uHighlightTint.value.set(0.96, 1.00, 1.06);
+      u.uSaturation.value = 0.96;
+      u.uVignetteStrength.value = 0.22;
+    } else if (this.preset === 'snow') {
+      this.bloomPass.strength = 0.26;
+      this.bloomPass.radius = 0.48;
+      this.bloomPass.threshold = 0.94;
+      u.uShadowTint.value.set(0.92, 0.97, 1.08);
+      u.uHighlightTint.value.set(1.02, 1.04, 1.06);
+      u.uSaturation.value = 1.02;
+      u.uVignetteStrength.value = 0.14;
     } else {
       this.bloomPass.strength = 0.30;
       this.bloomPass.radius = 0.50;
