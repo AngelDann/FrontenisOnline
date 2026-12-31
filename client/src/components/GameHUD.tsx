@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
+import { isKeyboardLockSupported } from '../lib/browserGuard';
 import type { ControlBindings } from '../lib/controls';
 import type { MusicIntensity } from '../lib/soundEngine';
 import type { SoundtrackTrack } from '../lib/soundtrack';
@@ -133,13 +134,16 @@ export function GameHUD({
   onOpenControls,
   onOpenPause,
 }: GameHUDProps) {
-  // Toast fugaz de música (solo 3.8 s en PC, 2.4 s en móvil al cambiar de pista o subir a clutch)
-  const { formFactor: touchFormFactor } = useTouchViewport();
-  const isCompactMobile = touchControlsActive && touchFormFactor !== 'tablet';
-  const isPhonePortrait = touchControlsActive && touchFormFactor === 'phone-portrait';
+  // Toast fugaz de música (solo 3.8 s en PC, 2.0 s en móvil al cambiar de pista o subir a clutch)
+  const { formFactor: touchFormFactor, width: vpWidth, height: vpHeight } = useTouchViewport();
+  const useCompactHud = touchControlsActive || vpWidth < 640 || vpHeight < 460;
+  const isCompactMobile = useCompactHud && touchFormFactor !== 'tablet';
+  const isPhonePortrait = useCompactHud && vpHeight > vpWidth;
+  const isShortLandscape = useCompactHud && !isPhonePortrait && vpHeight < 420;
 
   const canFullscreen =
     typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+  const supportsKeyboardLock = isKeyboardLockSupported();
   const [isFullscreen, setIsFullscreen] = useState<boolean>(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
   );
@@ -151,7 +155,8 @@ export function GameHUD({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, [canFullscreen]);
 
-  const handleToggleFullscreen = () => {
+  const handleToggleFullscreen = (e?: React.MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.blur();
     try {
       if (document.fullscreenElement) {
         void document.exitFullscreen?.();
@@ -170,7 +175,7 @@ export function GameHUD({
       return;
     }
     setShowTrackToast(true);
-    const duration = isCompactMobile ? 2400 : 3800;
+    const duration = isCompactMobile ? 2000 : 3800;
     const id = window.setTimeout(() => setShowTrackToast(false), duration);
     return () => window.clearTimeout(id);
   }, [currentTrackName, trackToast?.id, musicIntensity, musicEnabled, muted, isCompactMobile]);
@@ -357,16 +362,16 @@ export function GameHUD({
     if (isMyServe) {
       return (
         <div
-          className={`w-48 max-w-[58vw] px-2.5 py-1 rounded-full hud-glass-subtle border transition-opacity flex items-center gap-2 ${
+          className={`w-44 max-w-[54vw] px-2 py-0.5 rounded-full hud-glass-subtle border transition-opacity duration-150 flex items-center gap-1.5 ${
             serveChargeState.charging
-              ? 'border-limefront/70 opacity-100'
-              : 'border-limefront/35 opacity-85'
+              ? 'border-limefront/75 opacity-100'
+              : 'border-limefront/25 opacity-55'
           }`}
         >
-          <span className="text-[9px] font-black uppercase tracking-wider text-limefront shrink-0">
+          <span className="text-[8.5px] font-black uppercase tracking-wider text-limefront shrink-0">
             Saque
           </span>
-          <div className="relative flex-1 h-2 rounded-full overflow-hidden bg-slate-950/80 border border-white/15">
+          <div className="relative flex-1 h-1.5 rounded-full overflow-hidden bg-slate-950/75 border border-white/15">
             <div className="absolute inset-0 flex opacity-50">
               <div className="w-[25%] bg-rose-500" />
               <div className="w-[47%] bg-lime-400" />
@@ -394,7 +399,7 @@ export function GameHUD({
               style={{ left: `calc(${servePowerPct}% - 2px)` }}
             />
           </div>
-          <span className="font-mono text-[10px] font-bold text-white tabular-nums shrink-0 w-7 text-right">
+          <span className="font-mono text-[9.5px] font-bold text-white tabular-nums shrink-0 w-7 text-right">
             {servePowerPct}%
           </span>
         </div>
@@ -443,48 +448,46 @@ export function GameHUD({
       )}
 
       {/* FILA SUPERIOR */}
-      {touchControlsActive ? (
+      {useCompactHud ? (
         <div className="relative flex flex-col items-center gap-1 w-full">
-          <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
+          <div className="flex items-center justify-between gap-1.5 w-full min-w-0 opacity-85">
             {/* Izquierda: Scorebug táctil ultra-compacto (tocar abre tabla del partido) + brújula de recentrado */}
             <div className="flex items-center gap-1.5 min-w-0 pointer-events-auto">
               <button
                 type="button"
                 onClick={onOpenLeaderboard}
-                className="h-8 px-2.5 rounded-full hud-glass-subtle flex items-center gap-1.5 active:scale-95 transition shrink-0"
+                className={`${
+                  isShortLandscape ? 'h-7 px-2' : 'h-8 px-2.5'
+                } rounded-full hud-glass-subtle flex items-center gap-1.5 active:scale-95 transition shrink-0`}
                 title="Ver tabla del partido"
                 aria-label="Marcador y tabla del partido"
               >
                 <span
-                  className={`w-2 h-2 rounded-full shrink-0 transition-opacity ${
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 transition-opacity ${
                     state.servingTeam === 'A'
                       ? 'bg-limefront shadow-[0_0_6px_#d9ff3f] opacity-100'
                       : 'bg-limefront/30 opacity-60'
                   }`}
                 />
-                <span className="font-display text-base font-extrabold leading-none tabular-nums flex items-center gap-1">
+                <span className="font-display text-sm sm:text-base font-extrabold leading-none tabular-nums flex items-center gap-1">
                   <span className={localTeam === 'A' ? 'text-limefront' : 'text-white'}>
                     {state.scores.A}
                   </span>
-                  <span className="text-slate-400 text-xs">–</span>
+                  <span className="text-slate-400 text-[11px]">–</span>
                   <span className={localTeam === 'B' ? 'text-limefront' : 'text-white'}>
                     {state.scores.B}
                   </span>
                 </span>
                 <span
-                  className={`w-2 h-2 rounded-full shrink-0 transition-opacity ${
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 transition-opacity ${
                     state.servingTeam === 'B'
                       ? 'bg-orange-400 shadow-[0_0_6px_#fb923c] opacity-100'
                       : 'bg-orange-400/30 opacity-60'
                   }`}
                 />
-                {isBestOf3 ? (
-                  <span className="hidden xs:inline-flex items-center gap-0.5 ml-0.5 text-[9px] text-slate-300 font-bold">
+                {isBestOf3 && !isShortLandscape && (
+                  <span className="inline-flex items-center gap-0.5 ml-0.5 text-[9px] text-slate-300 font-bold">
                     {state.setsWon.A}-{state.setsWon.B}
-                  </span>
-                ) : (
-                  <span className="hidden sm:inline text-[9px] font-bold text-slate-300 uppercase ml-0.5">
-                    a {state.setTarget}
                   </span>
                 )}
                 {(state.suddenDeath || (state.config.timeLimitSec ?? 0) > 0) && (() => {
@@ -518,7 +521,7 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={onRecenterCamera}
-                  className="h-7 px-2 rounded-full hud-glass-subtle border-cyan-400/45 text-[10px] font-bold text-cyan-200 inline-flex items-center gap-1 active:scale-95 transition shrink-0"
+                  className="h-7 px-2 rounded-full hud-glass-subtle border-cyan-400/45 text-[9.5px] font-bold text-cyan-200 inline-flex items-center gap-1 active:scale-95 transition shrink-0"
                   title="Centrar cámara al frontis"
                   aria-label="Centrar cámara"
                 >
@@ -534,7 +537,9 @@ export function GameHUD({
               <button
                 type="button"
                 onClick={onToggleCamera}
-                className={`h-8 px-2.5 rounded-full hud-glass-subtle flex items-center gap-1 text-[11px] font-extrabold active:scale-95 transition ${
+                className={`${
+                  isShortLandscape ? 'h-7 px-2 text-[10px]' : 'h-8 px-2.5 text-[11px]'
+                } rounded-full hud-glass-subtle flex items-center gap-1 font-extrabold active:scale-95 transition ${
                   cameraMode === 'first-person'
                     ? 'text-cyan-200 border-cyan-400/50'
                     : 'text-white'
@@ -554,7 +559,9 @@ export function GameHUD({
                 <button
                   type="button"
                   onClick={handleToggleFullscreen}
-                  className="w-8 h-8 rounded-full hud-glass-subtle flex items-center justify-center text-slate-200 active:scale-95 transition"
+                  className={`${
+                    isShortLandscape ? 'w-7 h-7' : 'w-8 h-8'
+                  } rounded-full hud-glass-subtle flex items-center justify-center text-slate-200 active:scale-95 transition`}
                   title={isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
                   aria-label="Alternar pantalla completa"
                 >
@@ -569,7 +576,9 @@ export function GameHUD({
               <button
                 type="button"
                 onClick={onOpenPause}
-                className="w-8 h-8 rounded-full hud-glass-subtle flex items-center justify-center text-white active:scale-95 transition"
+                className={`${
+                  isShortLandscape ? 'w-7 h-7' : 'w-8 h-8'
+                } rounded-full hud-glass-subtle flex items-center justify-center text-white active:scale-95 transition`}
                 title="Pausa"
                 aria-label="Pausa"
               >
@@ -970,6 +979,32 @@ export function GameHUD({
             <HelpCircle className="w-4 h-4" />
           </button>
 
+          {canFullscreen && (
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className={`w-9 h-9 rounded-xl hud-glass flex items-center justify-center transition ${
+                isFullscreen
+                  ? 'text-limefront border-limefront/50'
+                  : 'text-slate-200 hover:text-white hover:border-white/35'
+              }`}
+              title={
+                isFullscreen
+                  ? 'Salir de pantalla completa (o mantén Esc)'
+                  : supportsKeyboardLock
+                    ? 'Pantalla completa (bloquea también Ctrl+W, Ctrl+T y atajos del navegador)'
+                    : 'Pantalla completa'
+              }
+              aria-label="Alternar pantalla completa"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenPause}
@@ -985,31 +1020,43 @@ export function GameHUD({
 
       {/* BANNER CENTRAL BREVE DE PUNTO / PASA */}
       {state.phase === 'point_over' && reasonMeta && (
-        <div className="my-auto mx-auto px-7 py-4 rounded-2xl hud-glass text-center shadow-hud animate-pop-in">
-          <div className="flex items-center justify-center gap-2.5">
+        <div
+          className={`my-auto mx-auto rounded-2xl text-center shadow-hud animate-pop-in ${
+            isCompactMobile ? 'px-4 py-2 hud-glass-subtle' : 'px-7 py-4 hud-glass'
+          }`}
+        >
+          <div className="flex items-center justify-center gap-2">
             {didIWinPoint ? (
-              <Trophy className="w-6 h-6 text-limefront shrink-0" />
+              <Trophy className={`${isCompactMobile ? 'w-4 h-4' : 'w-6 h-6'} text-limefront shrink-0`} />
             ) : (
-              <AlertTriangle className="w-6 h-6 text-rose-400 shrink-0" />
+              <AlertTriangle className={`${isCompactMobile ? 'w-4 h-4' : 'w-6 h-6'} text-rose-400 shrink-0`} />
             )}
             <span
-              className={`font-display text-3xl md:text-4xl font-extrabold italic tracking-tight ${
-                didIWinPoint ? 'text-limefront' : 'text-rose-400'
-              }`}
+              className={`font-display font-extrabold italic tracking-tight ${
+                isCompactMobile ? 'text-xl' : 'text-3xl md:text-4xl'
+              } ${didIWinPoint ? 'text-limefront' : 'text-rose-400'}`}
             >
               {didIWinPoint ? '¡PUNTO!' : 'RIVAL'}
             </span>
           </div>
-          <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 text-xs font-semibold text-slate-100">
+          <div className="mt-0.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/10 text-[10px] sm:text-xs font-semibold text-slate-100">
             {reasonMeta.title}
           </div>
         </div>
       )}
 
       {state.phase === 'pasa_notice' && (
-        <div className="my-auto mx-auto px-7 py-3.5 rounded-2xl hud-glass text-center shadow-hud animate-pop-in border border-amber-400/55">
-          <div className="flex items-center justify-center gap-2 text-amber-300 font-display text-2xl md:text-3xl font-extrabold italic">
-            <RotateCcw className="w-6 h-6" />
+        <div
+          className={`my-auto mx-auto rounded-2xl text-center shadow-hud animate-pop-in border border-amber-400/55 ${
+            isCompactMobile ? 'px-4 py-2 hud-glass-subtle' : 'px-7 py-3.5 hud-glass'
+          }`}
+        >
+          <div
+            className={`flex items-center justify-center gap-2 text-amber-300 font-display font-extrabold italic ${
+              isCompactMobile ? 'text-lg' : 'text-2xl md:text-3xl'
+            }`}
+          >
+            <RotateCcw className={isCompactMobile ? 'w-4 h-4' : 'w-6 h-6'} />
             <span>PASA · 1 / 2</span>
           </div>
         </div>
@@ -1017,17 +1064,17 @@ export function GameHUD({
 
       {/* FILA INFERIOR: Señales contextuales mínimas (cero muros de texto) */}
       <div
-        className={`relative flex flex-col items-center gap-1.5 sm:gap-2 transition-all ${
-          touchControlsActive ? 'pb-1' : ''
+        className={`relative flex flex-col items-center gap-1 sm:gap-2 transition-all ${
+          useCompactHud ? 'pb-1' : ''
         }`}
       >
         {/* En móvil HORIZONTAL y TABLET, la barra de saque/potencia va pegada al borde inferior central (hueco entre joystick y botones) */}
-        {touchControlsActive && !isPhonePortrait && renderMobileChargeStrip()}
+        {useCompactHud && !isPhonePortrait && renderMobileChargeStrip()}
 
         {/* Aviso 1P pelota atrás: solo icono + tecla */}
         {ballBehindInFP && !fpLook.lookingBack && (
-          <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-xs font-extrabold text-amber-100 animate-pulse">
-            <RotateCcw className="w-3.5 h-3.5" />
+          <div className="px-2.5 py-0.5 rounded-full bg-amber-500/25 border border-amber-300/65 backdrop-blur-md flex items-center gap-1.5 text-[11px] font-extrabold text-amber-100 animate-pulse">
+            <RotateCcw className="w-3 h-3" />
             {touchControlsActive ? (
               <span>180°</span>
             ) : (
@@ -1037,7 +1084,7 @@ export function GameHUD({
         )}
 
         {/* Medidor de potencia en RALLY (solo PC / escritorio; en móvil usa renderMobileChargeStrip) */}
-        {!touchControlsActive && assistsEnabled && isChargingRally && (
+        {!useCompactHud && assistsEnabled && isChargingRally && (
           <div className="w-52 sm:w-56 px-3 py-2 rounded-2xl hud-glass border border-amber-300/60 shadow-[0_0_20px_rgba(250,204,21,0.25)] animate-pop-in">
             <div className="flex items-center justify-between mb-1.5">
               <span
@@ -1106,7 +1153,7 @@ export function GameHUD({
         )}
 
         {/* Medidor de SAQUE (solo PC / escritorio; en móvil usa renderMobileChargeStrip) */}
-        {!touchControlsActive && assistsEnabled && isMyServe && (
+        {!useCompactHud && assistsEnabled && isMyServe && (
           <div
             className={`${
               touchControlsActive ? 'w-48 max-w-[46vw] px-2.5 py-1.5' : 'w-64 max-w-[90vw] px-3.5 py-2.5'

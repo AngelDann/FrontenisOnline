@@ -576,18 +576,28 @@ export class InputController {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.enabled) return;
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
 
     const code = e.code;
     if (
       code === 'Space' ||
+      code === 'Tab' ||
       code === 'ArrowUp' ||
       code === 'ArrowDown' ||
       code === 'ArrowLeft' ||
-      code === 'ArrowRight'
+      code === 'ArrowRight' ||
+      code === 'AltLeft' ||
+      code === 'AltRight' ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      this.isKeyBoundAnywhere(code)
     ) {
-      e.preventDefault();
+      if ((code !== 'F11' && code !== 'F12') || this.isKeyBoundAnywhere(code)) {
+        e.preventDefault();
+      }
     }
 
     this.keys.add(code);
@@ -759,7 +769,7 @@ export class InputController {
       baseShotType = 'alta';
     }
     if (!side) return;
-    if (e.button === 2) e.preventDefault();
+    if (e.button === 2 || e.button === 3 || e.button === 4) e.preventDefault();
 
     const shotType: ShotType =
       baseShotType ?? (this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante');

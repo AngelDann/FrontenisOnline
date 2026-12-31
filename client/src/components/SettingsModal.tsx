@@ -460,9 +460,9 @@ export function SettingsModal({
                       </div>
                       <input
                         type="range"
-                        min={0.25}
+                        min={0.2}
                         max={1.0}
-                        step={0.05}
+                        step={0.02}
                         value={settings.touchLayout.globalOpacity}
                         onChange={(e) =>
                           onChange({

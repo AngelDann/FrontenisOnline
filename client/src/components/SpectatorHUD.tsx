@@ -96,19 +96,19 @@ export function SpectatorHUD({
   const activeBallDef = getBallDef(activeBallType);
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2.5 sm:p-4 safe-area-inset">
+    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-1.5 sm:p-4 safe-area-inset">
       {/* Barra superior: Espectador + Marcador + Controles */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-1.5 sm:gap-2 min-w-0">
         {/* Izquierda: Badge de espectador + posición en cola */}
-        <div className="pointer-events-auto flex flex-col gap-1.5 max-w-[260px]">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-cyan-400/40 backdrop-blur-md shadow-hud">
+        <div className="pointer-events-auto flex flex-col gap-1.5 min-w-0 max-w-[140px] sm:max-w-[260px]">
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 sm:py-1.5 rounded-full sm:rounded-xl hud-glass-subtle border border-cyan-400/35">
             <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
             <Eye className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-            <span className="font-display text-xs font-extrabold uppercase tracking-wider text-white">
+            <span className="hidden sm:inline font-display text-xs font-extrabold uppercase tracking-wider text-white">
               Espectador
             </span>
             {room && (
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-200 truncate">
                 {room.code}
               </span>
             )}
@@ -220,9 +220,9 @@ export function SpectatorHUD({
         </div>
 
         {/* Centro: Marcador de transmisión */}
-        <div className="flex flex-col items-center gap-1.5">
-          <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-1.5 sm:py-2 rounded-2xl bg-slate-950/82 border border-white/15 backdrop-blur-md shadow-hud">
-            <div className="text-right min-w-[72px] sm:min-w-[100px]">
+        <div className="flex flex-col items-center gap-1 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 px-2.5 sm:px-4 py-1 sm:py-2 rounded-full sm:rounded-2xl hud-glass-subtle">
+            <div className="hidden sm:block text-right min-w-[72px] sm:min-w-[100px]">
               <div className="text-[10px] sm:text-xs font-bold text-limefront truncate">
                 {teamALabel}
               </div>
@@ -231,17 +231,17 @@ export function SpectatorHUD({
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 font-display text-lg sm:text-2xl font-extrabold tabular-nums">
+            <div className="flex items-center gap-1.5 px-1.5 sm:px-2.5 py-0.5 sm:py-1 rounded-full sm:rounded-xl sm:bg-white/5 sm:border sm:border-white/10 font-display text-base sm:text-2xl font-extrabold tabular-nums">
               <span className={state.servingTeam === 'A' ? 'text-limefront' : 'text-white'}>
                 {state.scores.A}
               </span>
-              <span className="text-slate-600 text-sm">–</span>
+              <span className="text-slate-500 text-xs sm:text-sm">–</span>
               <span className={state.servingTeam === 'B' ? 'text-orange-400' : 'text-white'}>
                 {state.scores.B}
               </span>
             </div>
 
-            <div className="text-left min-w-[72px] sm:min-w-[100px]">
+            <div className="hidden sm:block text-left min-w-[72px] sm:min-w-[100px]">
               <div className="text-[10px] sm:text-xs font-bold text-orange-300 truncate">
                 {teamBLabel}
               </div>
@@ -251,7 +251,7 @@ export function SpectatorHUD({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-slate-950/70 border border-white/10 text-[10px] font-mono text-slate-300">
+          <div className="hidden sm:flex items-center gap-2 px-2.5 py-0.5 rounded-full hud-glass-subtle text-[10px] font-mono text-slate-300">
             <span className="uppercase text-slate-400">{state.config.mode}</span>
             <span>·</span>
             <span className="inline-flex items-center gap-1">
@@ -306,18 +306,18 @@ export function SpectatorHUD({
         </div>
 
         {/* Derecha: Pausa y Salir */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
               soundEngine.playUiClick();
               onOpenPause();
             }}
-            className="w-9 h-9 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/15 text-white flex items-center justify-center backdrop-blur-md transition"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full sm:rounded-xl hud-glass-subtle hover:bg-slate-900/70 text-white flex items-center justify-center transition"
             title="Pausa / Ajustes"
             aria-label="Pausa"
           >
-            <Pause className="w-4 h-4" />
+            <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
           <button
             type="button"
@@ -325,7 +325,7 @@ export function SpectatorHUD({
               soundEngine.playUiClick();
               onLeave();
             }}
-            className="h-9 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 backdrop-blur-md transition"
+            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-full sm:rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-rose-200 text-xs font-bold flex items-center gap-1.5 backdrop-blur-md transition"
             title="Salir de la sala"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -335,15 +335,15 @@ export function SpectatorHUD({
       </div>
 
       {/* Barra inferior: Selector de cámaras de espectador */}
-      <div className="flex flex-col items-center gap-1.5">
-        <div className="pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1 px-2 py-1.5 rounded-2xl bg-slate-950/82 border border-white/15 backdrop-blur-md shadow-hud">
-          <div className="flex items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+      <div className="flex flex-col items-center gap-1 max-w-full">
+        <div className="pointer-events-auto flex items-center gap-1 px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-full sm:rounded-2xl hud-glass-subtle max-w-full overflow-x-auto scroll-thin">
+          <div className="hidden sm:flex items-center gap-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
             {cameraMode === 'auto' ? (
               <Sparkles className="w-3.5 h-3.5 text-limefront" />
             ) : (
               <Video className="w-3.5 h-3.5 text-cyan-300" />
             )}
-            <span className="hidden sm:inline">
+            <span>
               {cameraMode === 'auto' ? `Auto · ${ANGLE_LABELS[activeAutoAngle]}` : 'Cámara'}
             </span>
           </div>
@@ -358,10 +358,10 @@ export function SpectatorHUD({
                   soundEngine.playUiClick();
                   onSelectCamera(opt.id);
                 }}
-                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition ${
+                className={`px-2 sm:px-2.5 py-1 rounded-full sm:rounded-xl text-[10px] sm:text-[11px] font-bold flex items-center gap-1 shrink-0 transition ${
                   selected
                     ? 'bg-limefront text-slate-950 shadow-sm'
-                    : 'bg-white/5 text-slate-300 hover:bg-white/15 hover:text-white'
+                    : 'bg-white/5 text-slate-200 hover:bg-white/15 hover:text-white'
                 }`}
               >
                 {opt.id === 'stands' && <Camera className="w-3 h-3" />}
@@ -379,7 +379,7 @@ export function SpectatorHUD({
           })}
         </div>
 
-        <div className="text-[10px] text-slate-400 bg-slate-950/60 px-2.5 py-0.5 rounded-full border border-white/5 flex items-center gap-2">
+        <div className="hidden sm:flex text-[10px] text-slate-400 bg-slate-950/50 px-2.5 py-0.5 rounded-full border border-white/5 items-center gap-2">
           <span>[C] Cambiar cámara · [1–7] Ángulo directo</span>
           {myQueueEntry?.inQueue && (
             <span className="inline-flex items-center gap-1 text-limefront font-semibold">

@@ -418,9 +418,9 @@ export function TouchLayoutEditor({ layout, onSave, onClose }: TouchLayoutEditor
                 <>
                   <input
                     type="range"
-                    min={0.25}
+                    min={0.2}
                     max={1.0}
-                    step={0.05}
+                    step={0.02}
                     value={draft.globalOpacity}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, globalOpacity: Number(e.target.value) }))

@@ -26,7 +26,9 @@ export interface TouchControlItemConfig {
 export type TouchItemsMap = Record<TouchControlId, TouchControlItemConfig>;
 
 export interface TouchLayoutConfig {
-  /** Opacidad global de los controles táctiles (0.25..1.0) */
+  /** Versión de esquema para migraciones suaves de defaults */
+  version?: number;
+  /** Opacidad global de los controles táctiles (0.20..1.0) */
   globalOpacity: number;
   /** Escala global de los controles táctiles (0.7..1.4) */
   globalScale: number;
@@ -35,6 +37,8 @@ export interface TouchLayoutConfig {
   /** Alias retrocompatible (apunta al perfil phone-landscape) */
   items: TouchItemsMap;
 }
+
+export const TOUCH_LAYOUT_VERSION = 2;
 
 export const TOUCH_CONTROL_IDS: readonly TouchControlId[] = [
   'joystick',
@@ -199,6 +203,7 @@ export function cloneTouchLayout(layout: TouchLayoutConfig): TouchLayoutConfig {
     tablet: cloneItemsMap(layout.profiles.tablet),
   };
   return {
+    version: TOUCH_LAYOUT_VERSION,
     globalOpacity: layout.globalOpacity,
     globalScale: layout.globalScale,
     profiles,
@@ -213,7 +218,8 @@ export function getTouchLayoutPreset(preset: TouchLayoutPresetId): TouchLayoutCo
     tablet: buildPresetItemsForForm('tablet', preset),
   };
   return {
-    globalOpacity: preset === 'compact' ? 0.66 : 0.76,
+    version: TOUCH_LAYOUT_VERSION,
+    globalOpacity: preset === 'compact' ? 0.50 : 0.58,
     globalScale: preset === 'compact' ? 0.88 : 1.0,
     profiles,
     items: cloneItemsMap(profiles['phone-landscape']),
@@ -226,8 +232,9 @@ export function applyPresetToFormFactor(
   preset: TouchLayoutPresetId,
 ): TouchLayoutConfig {
   const next = cloneTouchLayout(layout);
+  next.version = TOUCH_LAYOUT_VERSION;
   next.profiles[form] = buildPresetItemsForForm(form, preset);
-  next.globalOpacity = preset === 'compact' ? 0.66 : 0.76;
+  next.globalOpacity = preset === 'compact' ? 0.50 : 0.58;
   next.globalScale = preset === 'compact' ? 0.88 : 1.0;
   if (form === 'phone-landscape') {
     next.items = cloneItemsMap(next.profiles['phone-landscape']);
@@ -286,10 +293,15 @@ export function sanitizeTouchLayout(
   }
 
   const obj = raw as Partial<TouchLayoutConfig>;
-  const globalOpacity =
+  const rawVersion = typeof obj.version === 'number' ? obj.version : 1;
+  let globalOpacity =
     typeof obj.globalOpacity === 'number' && Number.isFinite(obj.globalOpacity)
-      ? clampNum(obj.globalOpacity, 0.25, 1.0)
+      ? clampNum(obj.globalOpacity, 0.2, 1.0)
       : fallback.globalOpacity;
+  // Migración suave: si el jugador nunca cambió la opacidad predeterminada anterior (0.88 o 0.76), aplicar el nuevo default más limpio (0.58)
+  if (rawVersion < TOUCH_LAYOUT_VERSION && (Math.abs(globalOpacity - 0.88) < 0.015 || Math.abs(globalOpacity - 0.76) < 0.015)) {
+    globalOpacity = fallback.globalOpacity;
+  }
   const globalScale =
     typeof obj.globalScale === 'number' && Number.isFinite(obj.globalScale)
       ? clampNum(obj.globalScale, 0.7, 1.4)
@@ -311,6 +323,7 @@ export function sanitizeTouchLayout(
   const tablet = sanitizeItemsMap(rawProfiles?.tablet, TABLET_ITEMS);
 
   return {
+    version: TOUCH_LAYOUT_VERSION,
     globalOpacity,
     globalScale,
     profiles: {

@@ -36,16 +36,28 @@ interface TouchControlsProps {
   chargingSide: SwingSide;
 }
 
-export function useTouchViewport(): { formFactor: TouchFormFactor; vpScale: number } {
+export function useTouchViewport(): {
+  formFactor: TouchFormFactor;
+  vpScale: number;
+  width: number;
+  height: number;
+} {
   const read = () => {
     if (typeof window === 'undefined') {
-      return { formFactor: 'phone-landscape' as TouchFormFactor, vpScale: 1 };
+      return {
+        formFactor: 'phone-landscape' as TouchFormFactor,
+        vpScale: 1,
+        width: 1024,
+        height: 768,
+      };
     }
     const w = window.innerWidth;
     const h = window.innerHeight;
     return {
       formFactor: detectTouchFormFactor(w, h),
       vpScale: getViewportTouchScale(w, h),
+      width: w,
+      height: h,
     };
   };
 
@@ -128,7 +140,7 @@ export function resolveTouchItemStyle(
 } {
   const item = getTouchItemsForForm(layout, formFactor)[id];
   const scale = Number((layout.globalScale * item.scale * viewportScale).toFixed(3));
-  const opacity = Number(Math.max(0.15, Math.min(1, layout.globalOpacity * item.opacity)).toFixed(3));
+  const opacity = Number(Math.max(0.12, Math.min(1, layout.globalOpacity * item.opacity)).toFixed(3));
   return {
     left: `${item.x}%`,
     top: `${item.y}%`,
@@ -334,8 +346,8 @@ export function TouchControls({
     pressedShot === 'backhand' || (isCharging && chargingSide === 'backhand');
   const lobActive = pressedShot === 'lob';
 
-  // Atenuación contextual en saque: los botones que no se usan para sacar bajan opacidad para despejar la cancha
-  const serveDim = isMyServe ? 0.28 : 1;
+  // Atenuación contextual en saque: los botones que no se usan para sacar casi desaparecen para despejar la cancha
+  const serveDim = isMyServe ? 0.16 : 1;
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none">
@@ -367,12 +379,12 @@ export function TouchControls({
           onPointerUp={handleJoyUp}
           onPointerCancel={handleJoyUp}
           onLostPointerCapture={handleJoyUp}
-          className={`relative w-[112px] h-[112px] rounded-full border backdrop-blur-sm flex items-center justify-center transition-colors ${
+          className={`relative w-[108px] h-[108px] rounded-full border backdrop-blur-[2px] flex items-center justify-center transition-colors ${
             joyKnob.sprint
-              ? 'bg-cyan-500/20 border-cyan-300/80 shadow-[0_0_20px_rgba(34,211,238,0.35)]'
+              ? 'bg-cyan-500/18 border-cyan-300/75 shadow-[0_0_16px_rgba(34,211,238,0.3)]'
               : joyKnob.active
-                ? 'bg-slate-950/38 border-limefront/65 shadow-[0_0_14px_rgba(217,255,63,0.18)]'
-                : 'bg-slate-950/22 border-white/16'
+                ? 'bg-slate-950/28 border-limefront/60'
+                : 'bg-slate-950/16 border-white/14'
           }`}
           role="application"
           aria-label="Joystick de movimiento"
@@ -402,14 +414,14 @@ export function TouchControls({
         </div>
       </div>
 
-      {/* BOTÓN SPRINT */}
+      {/* BOTÓN SPRINT (discreto: el borde del joystick ya activa auto-sprint) */}
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
         style={{
           left: sprintStyle.left,
           top: sprintStyle.top,
-          opacity: sprintStyle.opacity,
+          opacity: Number((sprintStyle.opacity * (sprintBtnHeld || joyKnob.sprint ? 1 : 0.72)).toFixed(3)),
           transform: sprintStyle.transform,
         }}
       >
@@ -436,14 +448,14 @@ export function TouchControls({
             setSprintBtnHeld(false);
             input?.setTouchSprint(joyKnob.sprint);
           }}
-          className={`h-8 px-2.5 rounded-full border backdrop-blur-sm flex items-center gap-1 text-[9.5px] font-extrabold uppercase tracking-wider transition ${
+          className={`h-7 px-2 rounded-full border backdrop-blur-[2px] flex items-center gap-1 text-[8.5px] font-extrabold uppercase tracking-wider transition ${
             sprintBtnHeld || joyKnob.sprint
-              ? 'bg-cyan-400/90 text-slate-950 border-white scale-95 shadow-[0_0_16px_rgba(34,211,238,0.6)]'
-              : 'bg-slate-950/32 text-cyan-200/90 border-cyan-400/35'
+              ? 'bg-cyan-400/90 text-slate-950 border-white scale-95 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
+              : 'bg-slate-950/22 text-cyan-200/85 border-cyan-400/30'
           }`}
           aria-label="Correr (Sprint)"
         >
-          <Zap className="w-3 h-3" />
+          <Zap className="w-2.5 h-2.5" />
           <span>Sprint</span>
         </button>
       </div>

@@ -89,6 +89,7 @@ import {
   saveUserState,
   updateAccountProfile,
 } from './lib/auth';
+import { BrowserGameplayGuard, isEditableElement } from './lib/browserGuard';
 import {
   clearActiveRoomCode,
   clearLocalMatchSnapshot,
@@ -633,6 +634,61 @@ export default function App() {
   const isIntroActive = introUI !== null;
   const isTransitionCovering =
     transitionState.stage === 'enter' || transitionState.stage === 'hold';
+
+  const isMatchScreen =
+    screen === 'playing_local' ||
+    screen === 'playing_practice' ||
+    screen === 'playing_tutorial' ||
+    screen === 'playing_online';
+  const isMatchOver = matchState?.phase === 'match_over';
+  const isAnyUiModalOpen =
+    isMatchOverlayOpen ||
+    showAuthModal ||
+    showProfileModal ||
+    showSoloModal ||
+    showPlayTierInfo;
+  const isBrowserGuardActive =
+    isMatchScreen && !isAnyUiModalOpen && !chatOpen && !isMatchOver;
+  const isMatchInProgress = isMatchScreen && !isMatchOver;
+
+  const browserGuardRef = useRef<BrowserGameplayGuard | null>(null);
+  const browserGuardActiveRef = useRef(isBrowserGuardActive);
+  browserGuardActiveRef.current = isBrowserGuardActive;
+  const matchInProgressRef = useRef(isMatchInProgress);
+  matchInProgressRef.current = isMatchInProgress;
+  const boundKeyCodesRef = useRef<Set<string>>(new Set());
+  {
+    const nextBound = new Set<string>();
+    const activeSchemeBinds = settings.controlBindings[settings.controlScheme];
+    if (activeSchemeBinds) {
+      for (const bind of Object.values(activeSchemeBinds)) {
+        if (bind?.kind === 'key') {
+          nextBound.add(bind.code);
+          if (bind.code === 'ShiftLeft') nextBound.add('ShiftRight');
+        }
+      }
+    }
+    boundKeyCodesRef.current = nextBound;
+  }
+
+  useEffect(() => {
+    const guard = new BrowserGameplayGuard({
+      isGameplayActive: () => browserGuardActiveRef.current,
+      isMatchInProgress: () => matchInProgressRef.current,
+      getBoundKeyCodes: () => boundKeyCodesRef.current,
+    });
+    browserGuardRef.current = guard;
+    guard.attach();
+    return () => {
+      guard.detach();
+      browserGuardRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    browserGuardRef.current?.sync();
+  }, [isBrowserGuardActive, isMatchInProgress]);
+
   useEffect(() => {
     screenRef.current = screen;
     const isPlaying =
@@ -643,6 +699,7 @@ export default function App() {
     inputRef.current?.setEnabled(
       isPlaying &&
         !isMatchOverlayOpen &&
+        !chatOpen &&
         !isReplayActive &&
         !isIntroActive &&
         !isTransitionCovering,
@@ -670,6 +727,7 @@ export default function App() {
   }, [
     screen,
     isMatchOverlayOpen,
+    chatOpen,
     isReplayActive,
     isIntroActive,
     isTransitionCovering,
@@ -710,15 +768,39 @@ export default function App() {
   // Atajos rápidos globales en partida: V (1P/3P), H (Controles), Esc (Pausa / Cerrar modales)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
       const cur = screenRef.current;
       const inMatch =
         cur === 'playing_local' ||
         cur === 'playing_practice' ||
         cur === 'playing_tutorial' ||
         cur === 'playing_online';
+
+      const scoreboardBind = getBinding(
+        settings.controlBindings,
+        settings.controlScheme,
+        'scoreboard',
+      );
+      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
+        if (
+          inMatch &&
+          !showPauseModal &&
+          !showSettingsModal &&
+          !showRulesModal &&
+          !showSoundtrackModal &&
+          !showLeaderboardModal &&
+          !showControlsOverlay
+        ) {
+          e.preventDefault();
+          if (!e.repeat) {
+            setShowScoreboardHeld(true);
+          }
+          return;
+        }
+      }
+
+      if (e.repeat) return;
+      const hasSystemMod = e.ctrlKey || e.metaKey || e.altKey;
 
       // Atajos exclusivos del modo práctica: R (reiniciar saque) / T (lanzar bola)
       if (cur === 'playing_practice' && !isPausedRef.current) {
@@ -775,42 +857,21 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyN') {
+      if (!hasSystemMod && e.code === 'KeyN') {
         soundEngine.unlock();
         soundEngine.playUiClick();
         soundEngine.playNextTrack();
         return;
       }
 
-      if (e.code === 'KeyB') {
+      if (!hasSystemMod && e.code === 'KeyB') {
         soundEngine.unlock();
         soundEngine.playUiClick();
         soundEngine.playPrevTrack();
         return;
       }
 
-      const scoreboardBind = getBinding(
-        settings.controlBindings,
-        settings.controlScheme,
-        'scoreboard',
-      );
-      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
-        if (
-          inMatch &&
-          !showPauseModal &&
-          !showSettingsModal &&
-          !showRulesModal &&
-          !showSoundtrackModal &&
-          !showLeaderboardModal &&
-          !showControlsOverlay
-        ) {
-          e.preventDefault();
-          setShowScoreboardHeld(true);
-          return;
-        }
-      }
-
-      if (e.code === 'KeyM') {
+      if (!hasSystemMod && e.code === 'KeyM') {
         soundEngine.unlock();
         soundEngine.playUiClick();
         setSoundtrackTab('tracks');
@@ -820,6 +881,7 @@ export default function App() {
 
       // Atajo T para abrir el chat de sala en partidas online (jugadores y espectadores)
       if (
+        !hasSystemMod &&
         cur === 'playing_online' &&
         e.code === 'KeyT' &&
         !showPauseModal &&
@@ -2888,7 +2950,11 @@ export default function App() {
   );
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-950">
+    <div
+      className={`relative w-full h-full overflow-hidden bg-slate-950 ${
+        isBrowserGuardActive ? 'select-none' : ''
+      }`}
+    >
       {/* Canvas 3D Three.js a pantalla completa */}
       <div ref={canvasHostRef} className="absolute inset-0 z-0 cursor-crosshair touch-none" />
 
@@ -3208,6 +3274,7 @@ export default function App() {
           effectiveSpeed={replayUI.effectiveSpeed}
           localTeam={localTeam}
           waitingForOthers={screen === 'playing_online' && replayWaitingOthers}
+          touchControlsActive={touchControlsActive}
           onSkip={handleSkipReplay}
         />
       )}
