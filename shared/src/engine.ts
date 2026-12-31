@@ -164,6 +164,7 @@ export class FrontenisMatchEngine {
   private serverMode = false;
   private practiceMode = false;
   private practiceWallOnly = false;
+  private tutorialShotLock = false;
   private lastBouncePredShotId = -1;
   private bouncePredAgeTicks = 0;
   private playerStats = new Map<string, PlayerMatchStats>();
@@ -314,7 +315,7 @@ export class FrontenisMatchEngine {
     if (input.diveRequested) {
       this.diveRequests.add(playerId);
     }
-    if (input.shotRequest) {
+    if (input.shotRequest && !this.tutorialShotLock) {
       const player = this.state.players.find((pl) => pl.id === playerId);
       const isAirborne = Boolean(player && player.isJumping);
       const isDiving = Boolean(player && player.isDiving);
@@ -594,6 +595,54 @@ export class FrontenisMatchEngine {
       this.replayEnabled = false;
       this.introEnabled = false;
     }
+  }
+
+  public setTutorialShotLock(locked: boolean): void {
+    this.tutorialShotLock = locked;
+    if (locked) {
+      this.shotBuffers.clear();
+      for (const p of this.state.players) {
+        p.serveCharging = false;
+        p.chargeActive = false;
+        p.chargeLevel = 0;
+      }
+    }
+  }
+
+  public positionPlayer(playerId: string, x: number, z: number): void {
+    const p = this.state.players.find((pl) => pl.id === playerId);
+    if (!p) return;
+    p.x = clamp(x, PLAYER_MIN_X, PLAYER_MAX_X);
+    p.y = 0;
+    p.z = clamp(z, PLAYER_MIN_Z, PLAYER_MAX_Z);
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.isJumping = false;
+    p.airSwingUsed = false;
+    p.landingRecoveryTimer = 0;
+    p.landingRecoveryDuration = 0;
+    p.jumpDeniedTimer = 0;
+    p.isDiving = false;
+    p.diveTimer = 0;
+    p.diveDuration = 0;
+    p.diveSwingUsed = false;
+    p.diveRecoveryTimer = 0;
+    p.diveRecoveryDuration = 0;
+    p.swingTimer = 0;
+    p.serveCharging = false;
+    p.chargeActive = false;
+    p.chargeLevel = 0;
+    p.stamina = STAMINA_MAX;
+    p.sprinting = false;
+    p.staminaExhausted = false;
+    p.wrongSideTimer = 0;
+    p.expectedSide = null;
+    p.hitCooldown = 0;
+    this.staminaRegenDelays.set(p.id, 0);
+    this.shotBuffers.delete(p.id);
+    this.jumpRequests.delete(p.id);
+    this.diveRequests.delete(p.id);
   }
 
   public resetPracticeServe(serverId?: string): void {
@@ -947,7 +996,7 @@ export class FrontenisMatchEngine {
         if (input.diveRequested) {
           this.diveRequests.add(player.id);
         }
-        if (input.shotRequest) {
+        if (input.shotRequest && !this.tutorialShotLock) {
           const isAirborne = player.isJumping;
           const isDiving = player.isDiving;
           if (isDiving) {
@@ -1038,6 +1087,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'dive_start',
               intensity: 0.95,
+              hitterId: player.id,
               x: player.x,
               y: 0.08,
               z: player.z,
@@ -1047,6 +1097,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'stamina_low',
               intensity: 0.6,
+              hitterId: player.id,
               x: player.x,
               y: 0.8,
               z: player.z,
@@ -1082,6 +1133,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'jump_takeoff',
               intensity: 0.9,
+              hitterId: player.id,
               x: player.x,
               y: 0.05,
               z: player.z,
@@ -1091,6 +1143,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'stamina_low',
               intensity: 0.6,
+              hitterId: player.id,
               x: player.x,
               y: 0.8,
               z: player.z,
@@ -1142,6 +1195,7 @@ export class FrontenisMatchEngine {
           this.callbacks.onSfx?.({
             kind: 'jump_land',
             intensity: recoveryDur === JUMP_LANDING_RECOVERY_SMASH ? 1.0 : 0.72,
+            hitterId: player.id,
             x: player.x,
             y: 0.04,
             z: player.z,
@@ -1164,10 +1218,12 @@ export class FrontenisMatchEngine {
       }
       player.effectActive = input.effectHeld;
       player.serveCharging =
+        !this.tutorialShotLock &&
         state.phase === 'serve_ready' &&
         player.id === state.serverPlayerId &&
         Boolean(input.serveCharging || input.chargeActive);
       player.chargeActive =
+        !this.tutorialShotLock &&
         !player.isJumping &&
         !player.isDiving &&
         player.diveRecoveryTimer <= 0 &&
@@ -1281,8 +1337,8 @@ export class FrontenisMatchEngine {
       player.x = clamp(player.x + player.vx * dt, PLAYER_MIN_X, PLAYER_MAX_X);
       player.z = clamp(player.z + player.vz * dt, PLAYER_MIN_Z, PLAYER_MAX_Z);
 
-      // Si es sacador en serve_ready, impedir adelantarse de la línea de saque
-      if (state.phase === 'serve_ready' && player.id === state.serverPlayerId) {
+      // Si es sacador en serve_ready, impedir adelantarse de la línea de saque (salvo ejercicios libres de tutorial)
+      if (!this.tutorialShotLock && state.phase === 'serve_ready' && player.id === state.serverPlayerId) {
         const minServeZ = getServeLineZ(state.config.ruleSet) + 0.15;
         if (player.z < minServeZ) player.z = minServeZ;
         if (player.x > COURT_WIDTH - 0.6) player.x = COURT_WIDTH - 0.6;
@@ -1335,24 +1391,36 @@ export class FrontenisMatchEngine {
       state.players.find((p) => p.id === state.serverPlayerId && !p.inactive) ??
       state.players.find((p) => !p.inactive) ??
       state.players[0];
-      // Animación suave de bote frente al sacador (escala jugador 1.65 m)
-      const bouncePhase = Math.abs(Math.sin(this.serveElapsed * 4.2));
-      const serveSideOffset =
-        server.serveCharging && server.swingSide === 'backhand' ? -0.42 : 0.42;
-      state.ball.x = server.x + serveSideOffset;
-      state.ball.y = 0.22 + bouncePhase * 0.78;
-      state.ball.z = server.z - 0.5;
-      state.ball.vx = 0;
-      state.ball.vy = 0;
-      state.ball.vz = 0;
-      state.ball.speedKmh = 0;
-      state.predictedBounce = null;
-
-      // Comprobar si el sacador solicitó el golpe
-      const buffered = this.shotBuffers.get(server.id);
-      if (buffered) {
+      // Animación suave de bote frente al sacador (o pelota apartada en ejercicios sin bola del tutorial)
+      if (this.tutorialShotLock) {
+        state.ball.x = 12.2;
+        state.ball.y = 0.12;
+        state.ball.z = 18.0;
+        state.ball.vx = 0;
+        state.ball.vy = 0;
+        state.ball.vz = 0;
+        state.ball.speedKmh = 0;
+        state.predictedBounce = null;
         this.shotBuffers.delete(server.id);
-        this.executeShot(server, buffered.type, true, buffered.side, buffered.shotPower, 1);
+      } else {
+        const bouncePhase = Math.abs(Math.sin(this.serveElapsed * 4.2));
+        const serveSideOffset =
+          server.serveCharging && server.swingSide === 'backhand' ? -0.42 : 0.42;
+        state.ball.x = server.x + serveSideOffset;
+        state.ball.y = 0.22 + bouncePhase * 0.78;
+        state.ball.z = server.z - 0.5;
+        state.ball.vx = 0;
+        state.ball.vy = 0;
+        state.ball.vz = 0;
+        state.ball.speedKmh = 0;
+        state.predictedBounce = null;
+
+        // Comprobar si el sacador solicitó el golpe
+        const buffered = this.shotBuffers.get(server.id);
+        if (buffered) {
+          this.shotBuffers.delete(server.id);
+          this.executeShot(server, buffered.type, true, buffered.side, buffered.shotPower, 1);
+        }
       }
     } else if (state.phase === 'rally') {
       // Procesar intentos de golpe y salvadas en plancha de jugadores del equipo activo
@@ -1457,6 +1525,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'swing_miss',
               intensity: 0.85,
+              hitterId: player.id,
               x: player.x,
               y: state.ball.y,
               z: player.z,
@@ -1661,6 +1730,7 @@ export class FrontenisMatchEngine {
             this.callbacks.onSfx?.({
               kind: 'swing_miss',
               intensity: 0.72,
+              hitterId: pl.id,
               x: pl.x,
               y: pl.y + 1.4,
               z: pl.z,

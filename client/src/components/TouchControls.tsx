@@ -12,7 +12,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { InputController } from '../game/InputController';
 import { triggerTouchHaptic } from '../lib/mobile';
-import type { TouchSprintMode } from '../lib/storage';
+import type { TouchJoystickMode, TouchSprintMode } from '../lib/storage';
 import {
   detectTouchFormFactor,
   getTouchItemsForForm,
@@ -27,6 +27,7 @@ interface TouchControlsProps {
   cameraMode: CameraMode;
   layout: TouchLayoutConfig;
   sprintMode?: TouchSprintMode;
+  joystickMode?: TouchJoystickMode;
   hapticsEnabled: boolean;
   staminaPct: number;
   requiredSide: SwingSide | 'either';
@@ -37,6 +38,8 @@ interface TouchControlsProps {
   isCharging: boolean;
   chargingPower: number;
   chargingSide: SwingSide;
+  /** Controles táctiles destacados durante el tutorial interactivo. */
+  highlightControls?: TouchControlId[];
 }
 
 export function useTouchViewport(): {
@@ -140,6 +143,7 @@ export function resolveTouchItemStyle(
   opacity: number;
   scale: number;
   transform: string;
+  hidden: boolean;
 } {
   const item = getTouchItemsForForm(layout, formFactor)[id];
   const scale = Number((layout.globalScale * item.scale * viewportScale).toFixed(3));
@@ -150,6 +154,7 @@ export function resolveTouchItemStyle(
     opacity,
     scale,
     transform: `translate3d(-50%, -50%, 0) scale(${scale})`,
+    hidden: Boolean(item.hidden),
   };
 }
 
@@ -157,7 +162,8 @@ export function TouchControls({
   input,
   cameraMode,
   layout,
-  sprintMode = 'joystick',
+  sprintMode = 'button',
+  joystickMode = 'dynamic',
   hapticsEnabled,
   staminaPct,
   requiredSide,
@@ -168,12 +174,15 @@ export function TouchControls({
   isCharging,
   chargingPower,
   chargingSide,
+  highlightControls = [],
 }: TouchControlsProps) {
   const { formFactor, vpScale } = useTouchViewport();
+  const isTutorialHighlighted = (id: TouchControlId) => highlightControls.includes(id);
 
-  // Joystick virtual (soporte multi-touch por pointerId)
+  // Joystick virtual (soporte multi-touch por pointerId + modo dinámico flotante que sigue al pulgar)
   const joyPointerIdRef = useRef<number | null>(null);
   const joyOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [joyBasePos, setJoyBasePos] = useState<{ x: number; y: number } | null>(null);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number; active: boolean; sprint: boolean }>({
     x: 0,
     y: 0,
@@ -226,28 +235,66 @@ export function TouchControls({
   }, [effectToggle, input]);
 
   const joyStyle = resolveTouchItemStyle('joystick', layout, formFactor, vpScale);
+  const joyItemConfig = getTouchItemsForForm(layout, formFactor).joystick;
+  const joyOnRight = joyItemConfig.x > 50;
   const maxRadius = Math.round(42 * joyStyle.scale);
 
+  const isDynamicJoystick = joystickMode === 'dynamic' && !joyStyle.hidden;
+
+  const clampBaseToViewport = (x: number, y: number) => {
+    const pad = Math.max(24, Math.round(36 * joyStyle.scale));
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 900;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 500;
+    return {
+      x: Math.min(vw - pad, Math.max(pad, x)),
+      y: Math.min(vh - pad, Math.max(pad + 32, y)),
+    };
+  };
+
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (joyPointerIdRef.current !== null) return;
+    if (joyPointerIdRef.current !== null || joyStyle.hidden) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     joyPointerIdRef.current = e.pointerId;
 
-    const rect = e.currentTarget.getBoundingClientRect();
-    joyOriginRef.current = {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
-    };
+    if (joystickMode === 'dynamic') {
+      const origin = clampBaseToViewport(e.clientX, e.clientY);
+      joyOriginRef.current = origin;
+      setJoyBasePos(origin);
+    } else {
+      const rect = e.currentTarget.getBoundingClientRect();
+      joyOriginRef.current = {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      };
+      setJoyBasePos(null);
+    }
 
     updateJoystick(e.clientX, e.clientY);
   };
 
   const updateJoystick = (clientX: number, clientY: number) => {
-    const dx = clientX - joyOriginRef.current.x;
-    const dy = clientY - joyOriginRef.current.y;
-    const dist = Math.hypot(dx, dy);
+    let originX = joyOriginRef.current.x;
+    let originY = joyOriginRef.current.y;
+    let dx = clientX - originX;
+    let dy = clientY - originY;
+    let dist = Math.hypot(dx, dy);
     const radius = Math.max(24, maxRadius);
+
+    // En modo dinámico, cuando el dedo supera el radio máximo el joystick lo sigue
+    if (joystickMode === 'dynamic' && dist > radius) {
+      const followX = clientX - (dx / dist) * radius;
+      const followY = clientY - (dy / dist) * radius;
+      const nextOrigin = clampBaseToViewport(followX, followY);
+      originX = nextOrigin.x;
+      originY = nextOrigin.y;
+      joyOriginRef.current = nextOrigin;
+      setJoyBasePos(nextOrigin);
+      dx = clientX - originX;
+      dy = clientY - originY;
+      dist = Math.hypot(dx, dy);
+    }
+
     const clamped = Math.min(dist, radius);
     const angle = Math.atan2(dy, dx);
     // Convertir de píxeles pantalla a píxeles locales pre-escala del contenedor del joystick
@@ -282,6 +329,7 @@ export function TouchControls({
     } catch {
       // ignore
     }
+    setJoyBasePos(null);
     setJoyKnob({ x: 0, y: 0, active: false, sprint: false });
     input?.setTouchMove(0, 0);
     input?.setTouchSprint(sprintBtnHeld);
@@ -414,7 +462,11 @@ export function TouchControls({
   const lobActive = pressedShot === 'lob';
 
   // Atenuación contextual en saque: los botones que no se usan para sacar casi desaparecen para despejar la cancha
-  const serveDim = isMyServe ? 0.16 : 1;
+  const serveDim = isMyServe && highlightControls.length === 0 ? 0.16 : 1;
+  const tutRing = (id: TouchControlId) =>
+    isTutorialHighlighted(id)
+      ? 'ring-4 ring-white/85 ring-offset-2 ring-offset-slate-950/60 animate-pulse'
+      : '';
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none">
@@ -429,24 +481,44 @@ export function TouchControls({
         aria-hidden="true"
       />
 
-      {/* JOYSTICK VIRTUAL */}
-      <div
-        data-touch-control="true"
-        className="absolute z-10 pointer-events-auto transition-opacity duration-200"
-        style={{
-          left: joyStyle.left,
-          top: joyStyle.top,
-          opacity: joyStyle.opacity,
-          transform: joyStyle.transform,
-        }}
-      >
+      {/* Zona táctil dinámica del joystick (permite pulsar en el lado del joystick y que aparezca bajo el pulgar) */}
+      {isDynamicJoystick && (
         <div
           onPointerDown={handleJoyDown}
           onPointerMove={handleJoyMove}
           onPointerUp={handleJoyUp}
           onPointerCancel={handleJoyUp}
           onLostPointerCapture={handleJoyUp}
-          className={`relative w-[108px] h-[108px] rounded-full border backdrop-blur-[2px] flex items-center justify-center transition-colors ${
+          className={`absolute bottom-0 z-[1] pointer-events-auto ${
+            joyOnRight ? 'right-0' : 'left-0'
+          } ${
+            formFactor === 'phone-portrait' ? 'top-[42%] w-[52%]' : 'top-14 w-[44%]'
+          }`}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* JOYSTICK VIRTUAL */}
+      {!joyStyle.hidden && (
+      <div
+        data-touch-control="true"
+        className={`absolute z-10 ${
+          isDynamicJoystick ? 'pointer-events-none' : 'pointer-events-auto'
+        } transition-opacity duration-200`}
+        style={{
+          left: joyBasePos ? `${joyBasePos.x}px` : joyStyle.left,
+          top: joyBasePos ? `${joyBasePos.y}px` : joyStyle.top,
+          opacity: joyStyle.opacity,
+          transform: joyStyle.transform,
+        }}
+      >
+        <div
+          onPointerDown={isDynamicJoystick ? undefined : handleJoyDown}
+          onPointerMove={isDynamicJoystick ? undefined : handleJoyMove}
+          onPointerUp={isDynamicJoystick ? undefined : handleJoyUp}
+          onPointerCancel={isDynamicJoystick ? undefined : handleJoyUp}
+          onLostPointerCapture={isDynamicJoystick ? undefined : handleJoyUp}
+          className={`relative w-[108px] h-[108px] rounded-full border backdrop-blur-[2px] flex items-center justify-center transition-colors ${tutRing('joystick')} ${
             joyKnob.sprint
               ? 'bg-cyan-500/18 border-cyan-300/75 shadow-[0_0_16px_rgba(34,211,238,0.3)]'
               : joyKnob.active
@@ -480,8 +552,10 @@ export function TouchControls({
           </div>
         </div>
       </div>
+      )}
 
       {/* BOTÓN SPRINT (discreto en modo joystick; prominente y dedicado en modo botón) */}
+      {!sprintStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -522,7 +596,7 @@ export function TouchControls({
           }}
           className={`${
             sprintMode === 'button' ? 'h-9 px-3 text-[10px]' : 'h-7 px-2 text-[8.5px]'
-          } rounded-full border backdrop-blur-[2px] flex items-center gap-1 font-extrabold uppercase tracking-wider transition ${
+          } rounded-full border backdrop-blur-[2px] flex items-center gap-1 font-extrabold uppercase tracking-wider transition ${tutRing('sprint')} ${
             sprintBtnHeld || (sprintMode === 'joystick' && joyKnob.sprint)
               ? 'bg-cyan-400/95 text-slate-950 border-white scale-95 shadow-[0_0_14px_rgba(34,211,238,0.55)]'
               : sprintMode === 'button'
@@ -535,8 +609,10 @@ export function TouchControls({
           <span>Sprint</span>
         </button>
       </div>
+      )}
 
       {/* DERECHA / SACAR (Principal, con arco de carga radial) */}
+      {!forehandStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -550,7 +626,7 @@ export function TouchControls({
         <button
           type="button"
           {...makeShotHandlers('forehand', 'rasante', 'forehand')}
-          className={`relative w-[64px] h-[64px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+          className={`relative w-[64px] h-[64px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${tutRing('forehand')} ${
             forehandActive
               ? 'bg-limefront text-slate-950 border-white border-2 scale-95 shadow-[0_0_24px_rgba(217,255,63,0.85)]'
               : forehandHighlight
@@ -568,8 +644,10 @@ export function TouchControls({
           </span>
         </button>
       </div>
+      )}
 
       {/* REVÉS */}
+      {!backhandStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -583,7 +661,7 @@ export function TouchControls({
         <button
           type="button"
           {...makeShotHandlers('backhand', 'rasante', 'backhand')}
-          className={`relative w-[56px] h-[56px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+          className={`relative w-[56px] h-[56px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${tutRing('backhand')} ${
             backhandActive
               ? 'bg-cyan-400 text-slate-950 border-white border-2 scale-95 shadow-[0_0_20px_rgba(34,211,238,0.8)]'
               : backhandHighlight
@@ -601,8 +679,10 @@ export function TouchControls({
           </span>
         </button>
       </div>
+      )}
 
       {/* GLOBO */}
+      {!lobStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -616,7 +696,7 @@ export function TouchControls({
         <button
           type="button"
           {...makeShotHandlers('lob', 'alta', 'forehand')}
-          className={`relative w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+          className={`relative w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${tutRing('lob')} ${
             lobActive
               ? 'bg-amber-300 text-slate-950 border-white scale-95 shadow-[0_0_18px_rgba(251,191,36,0.75)]'
               : 'bg-slate-950/30 text-white/90 border-white/30'
@@ -630,8 +710,10 @@ export function TouchControls({
           <span className="text-[7.5px] font-black uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">Globo</span>
         </button>
       </div>
+      )}
 
       {/* SALTAR / REMATE AÉREO */}
+      {!jumpStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -650,7 +732,7 @@ export function TouchControls({
             triggerTouchHaptic(18, hapticsEnabled);
             input?.triggerTouchJump();
           }}
-          className={`relative w-[48px] h-[48px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center active:scale-90 transition ${
+          className={`relative w-[48px] h-[48px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center active:scale-90 transition ${tutRing('jump')} ${
             canJumpOrDive
               ? 'bg-slate-950/34 text-amber-200 border-amber-300/60'
               : 'bg-slate-950/28 text-slate-400 border-white/15 opacity-55'
@@ -664,8 +746,10 @@ export function TouchControls({
           <span className="text-[7.5px] font-extrabold uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">Saltar</span>
         </button>
       </div>
+      )}
 
       {/* SALVAR / PLANCHA */}
+      {!diveStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -684,7 +768,7 @@ export function TouchControls({
             triggerTouchHaptic(20, hapticsEnabled);
             input?.triggerTouchDive();
           }}
-          className={`relative w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center active:scale-90 transition ${
+          className={`relative w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center active:scale-90 transition ${tutRing('dive')} ${
             canJumpOrDive
               ? 'bg-slate-950/34 text-rose-200 border-rose-400/60'
               : 'bg-slate-950/28 text-slate-400 border-white/15 opacity-55'
@@ -698,8 +782,10 @@ export function TouchControls({
           <span className="text-[7.5px] font-extrabold uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">Salvar</span>
         </button>
       </div>
+      )}
 
       {/* EFECTO + (Toggle) */}
+      {!effectStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -718,7 +804,7 @@ export function TouchControls({
             triggerTouchHaptic(10, hapticsEnabled);
             setEffectToggle((v) => !v);
           }}
-          className={`w-[44px] h-[44px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${
+          className={`w-[44px] h-[44px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${tutRing('effect')} ${
             effectToggle || effectActive
               ? 'bg-cyan-400 text-slate-950 border-white shadow-[0_0_16px_rgba(34,211,238,0.7)]'
               : 'bg-slate-950/30 text-cyan-200/90 border-cyan-400/35'
@@ -729,8 +815,10 @@ export function TouchControls({
           <span className="text-[7px] font-extrabold uppercase leading-none mt-0.5">Efecto</span>
         </button>
       </div>
+      )}
 
       {/* VER ATRÁS 180° (1P) / CÁMARA LIBRE 360° (3P: arrastra para orbitar, toca para centrar) */}
+      {!lookBackStyle.hidden && (
       <div
         data-touch-control="true"
         className="absolute z-10 pointer-events-auto transition-opacity duration-200"
@@ -835,6 +923,7 @@ export function TouchControls({
           </button>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -21,6 +21,8 @@ export interface TouchControlItemConfig {
   scale: number;
   /** Multiplicador de opacidad individual (0.25..1.0) */
   opacity: number;
+  /** Si es true, el botón se oculta del HUD y no intercepta toques */
+  hidden?: boolean;
 }
 
 export type TouchItemsMap = Record<TouchControlId, TouchControlItemConfig>;
@@ -179,6 +181,7 @@ export function buildPresetItemsForForm(
         y: base.y,
         scale: base.scale,
         opacity: base.opacity,
+        hidden: false,
       };
     } else if (preset === 'compact') {
       const pulledX = base.x < 50 ? Math.max(8, base.x - 2) : Math.min(93, base.x + 2);
@@ -188,9 +191,10 @@ export function buildPresetItemsForForm(
         y: pulledY,
         scale: 0.92,
         opacity: 1.0,
+        hidden: false,
       };
     } else {
-      out[id] = { ...base };
+      out[id] = { ...base, hidden: false };
     }
   }
   return out;
@@ -275,6 +279,7 @@ function sanitizeItemsMap(raw: unknown, defaults: TouchItemsMap): TouchItemsMap 
         typeof it?.opacity === 'number' && Number.isFinite(it.opacity)
           ? clampNum(it.opacity, 0.25, 1.0)
           : def.opacity,
+      hidden: typeof it?.hidden === 'boolean' ? it.hidden : false,
     };
   }
   return out;

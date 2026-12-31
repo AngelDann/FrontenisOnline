@@ -37,6 +37,7 @@ export interface GamepadPollResult {
   centerCameraPressed: boolean;
   toggleCameraPressed: boolean;
   toggleSettingsPressed: boolean;
+  toggleHelpPressed: boolean;
 }
 
 type StatusListener = (info: GamepadInfo) => void;
@@ -60,13 +61,15 @@ function cleanPadName(raw: string): string {
 /**
  * Gestor plug-and-play para mandos PC (Xbox, PlayStation DualSense/DualShock, Switch Pro, XInput)
  * usando HTML5 Gamepad API (mapeo estándar W3C).
- * - RT/R2 (7): Derecha (forehand)
- * - LT/L2 (6): Revés (backhand)
- * - LB/L1 (4) y RB/R1 (5): Efecto +
- * - A/✕ (0): Derecha rasante · X/□ (2): Revés rasante
- * - B/○ (1): Derecha globo · Y/△ (3): Revés globo
- * - L3 (10): Vista atrás 180° (mantener) · R3 (11): Centrar cámara 1P
- * - View/Select (8): Alternar 1P/3P · Start/Menu (9): Ajustes
+ * Mapeo ergonómico por defecto (agarre estándar sin soltar sticks):
+ * - LS: Mover · RS: Apuntar mira (fijada en frontis / cámara libre 1P)
+ * - RT/R2 (7): Derecha (forehand) · LT/L2 (6): Revés (backhand)
+ * - LB/L1 (4): Sprint (mantener con índice izq mientras mueves LS)
+ * - RB/R1 (5): Efecto + (mantener con índice der sin soltar RS)
+ * - A/✕ (0): Saltar / Remate aéreo · B/○ (1): Lanzarse / Salvar (Plancha)
+ * - Y/△ (3): Globo · X/□ (2): Ver atrás 180° (sin soltar LS)
+ * - R3 (11): Centrar mira / vista · View/Select (8): Tabla del partido
+ * - Menu/Start (9): Pausa / Ajustes · D↑ (12): 1P/3P · D→ (15): Mapa controles
  */
 export class GamepadManager {
   private prevButtons = new Map<number, boolean[]>();
@@ -76,9 +79,34 @@ export class GamepadManager {
   private lastInfo: GamepadInfo = { connected: false, name: null };
   private listening = false;
   private activePadIndex: number | null = null;
+  private vibrationEnabled = true;
+  private lastRumbleAt = 0;
+  private activeRumbleUntil = 0;
+  private activeRumblePriority = 0;
+  private patternTimers: number[] = [];
 
   private onConnectedBound = () => this.refreshInfo();
   private onDisconnectedBound = () => this.refreshInfo();
+
+  public setVibrationEnabled(enabled: boolean): void {
+    this.vibrationEnabled = enabled;
+    if (!enabled) {
+      this.clearPatternTimers();
+      this.activeRumbleUntil = 0;
+      this.activeRumblePriority = 0;
+    }
+  }
+
+  public isVibrationEnabled(): boolean {
+    return this.vibrationEnabled;
+  }
+
+  private clearPatternTimers(): void {
+    for (const id of this.patternTimers) {
+      window.clearTimeout(id);
+    }
+    this.patternTimers = [];
+  }
 
   private ensureListeners(): void {
     if (this.listening || typeof window === 'undefined') return;
@@ -168,6 +196,7 @@ export class GamepadManager {
         centerCameraPressed: false,
         toggleCameraPressed: false,
         toggleSettingsPressed: false,
+        toggleHelpPressed: false,
       };
     }
 
@@ -195,13 +224,37 @@ export class GamepadManager {
     this.prevLtHeld.set(pad.index, ltHeld);
     this.prevRtHeld.set(pad.index, rtHeld);
 
-    // Movimiento: Stick izquierdo + D-Pad
+    const padBinds = bindings ?? DEFAULT_CONTROL_BINDINGS.gamepad;
+    const getPadBind = (action: ControlAction): InputBinding | undefined => {
+      if (action in padBinds) {
+        const value = padBinds[action];
+        if (value === null) return undefined;
+        if (value !== undefined) return value;
+      }
+      const def = DEFAULT_CONTROL_BINDINGS.gamepad[action];
+      return def ?? undefined;
+    };
+
+    // Solo usar el D-Pad para moverse si ningún botón del D-Pad está asignado a otra acción
+    const isDpadBound = (idx: number): boolean => {
+      for (const act of Object.keys(padBinds) as ControlAction[]) {
+        const b = getPadBind(act);
+        if (!b) continue;
+        if (b.kind === 'padButton' && b.index === idx) return true;
+        if (b.kind === 'padCombo' && (b.index === idx || b.mod === idx)) return true;
+      }
+      return false;
+    };
+    const anyDpadActionBound =
+      isDpadBound(12) || isDpadBound(13) || isDpadBound(14) || isDpadBound(15);
+
+    // Movimiento: Stick izquierdo (y D-Pad únicamente si no tiene acciones asignadas)
     const lx = applyRadialDeadzone(pad.axes[0] ?? 0, deadzone);
     const ly = applyRadialDeadzone(pad.axes[1] ?? 0, deadzone);
-    const dpadLeft = cur[14] ? -1 : 0;
-    const dpadRight = cur[15] ? 1 : 0;
-    const dpadUp = cur[12] ? -1 : 0;
-    const dpadDown = cur[13] ? 1 : 0;
+    const dpadLeft = !anyDpadActionBound && cur[14] ? -1 : 0;
+    const dpadRight = !anyDpadActionBound && cur[15] ? 1 : 0;
+    const dpadUp = !anyDpadActionBound && cur[12] ? -1 : 0;
+    const dpadDown = !anyDpadActionBound && cur[13] ? 1 : 0;
 
     const moveX = clamp(lx !== 0 ? lx : dpadLeft + dpadRight, -1, 1);
     const moveZ = clamp(ly !== 0 ? ly : dpadUp + dpadDown, -1, 1);
@@ -210,14 +263,10 @@ export class GamepadManager {
     const rawRightX = applyRadialDeadzone(pad.axes[2] ?? 0, deadzone);
     const rawRightY = applyRadialDeadzone(-(pad.axes[3] ?? 0), deadzone);
     const hasRightStickAim = Math.abs(rawRightX) > 0.01 || Math.abs(rawRightY) > 0.01;
-    const aimX = hasRightStickAim ? clamp(rawRightX * 1.1, -1, 1) : clamp(moveX * 0.85, -1, 1);
-    const aimY = hasRightStickAim ? clamp(rawRightY * 1.0, -1, 1) : clamp(-moveZ * 0.55, -0.7, 0.8);
+    const aimX = clamp(rawRightX, -1, 1);
+    const aimY = clamp(rawRightY, -1, 1);
 
     const triggerShotType: ShotType = rawRightY > 0.55 ? 'alta' : 'rasante';
-
-    const padBinds = bindings ?? DEFAULT_CONTROL_BINDINGS.gamepad;
-    const getPadBind = (action: ControlAction): InputBinding | undefined =>
-      padBinds[action] ?? DEFAULT_CONTROL_BINDINGS.gamepad[action];
 
     const isBtnHeld = (idx: number): boolean => {
       if (idx === 6) return ltHeld;
@@ -256,27 +305,11 @@ export class GamepadManager {
       return false;
     };
 
-    const isButtonUsedElsewhere = (idx: number): boolean => {
-      for (const [act, b] of Object.entries(padBinds)) {
-        if (act === 'forehand' || act === 'backhand' || !b) continue;
-        if (b.kind === 'padButton' && b.index === idx) return true;
-        if (b.kind === 'padCombo' && (b.index === idx || b.mod === idx)) return true;
-      }
-      return false;
-    };
-
     const forehandBind = getPadBind('forehand');
     const backhandBind = getPadBind('backhand');
     const lobBind = getPadBind('lob');
     const diveBind = getPadBind('dive');
     const jumpBind = getPadBind('jump');
-
-    const extraForehandPressed = !isButtonUsedElsewhere(0) && justPressed(0);
-    const extraBackhandPressed = !isButtonUsedElsewhere(2) && justPressed(2);
-    const extraForehandHeld = !isButtonUsedElsewhere(0) && Boolean(cur[0]);
-    const extraBackhandHeld = !isButtonUsedElsewhere(2) && Boolean(cur[2]);
-    const extraForehandReleased = !isButtonUsedElsewhere(0) && justReleased(0);
-    const extraBackhandReleased = !isButtonUsedElsewhere(2) && justReleased(2);
 
     // Golpes por flanco de subida con diferenciación Derecha / Revés
     let shotRequest: ShotType | null = null;
@@ -288,18 +321,12 @@ export class GamepadManager {
     } else if (isBindJustPressed(backhandBind)) {
       shotRequest = triggerShotType;
       swingSide = 'backhand';
-    } else if (extraForehandPressed) {
-      shotRequest = 'rasante';
-      swingSide = 'forehand';
-    } else if (extraBackhandPressed) {
-      shotRequest = 'rasante';
-      swingSide = 'backhand';
     } else if (isBindJustPressed(lobBind)) {
       shotRequest = 'alta';
       swingSide = 'forehand';
     }
 
-    // Estado mantenido / liberado (para la barra de potencia de saque)
+    // Estado mantenido / liberado (para la barra de potencia de saque y rally)
     let shotHeld = false;
     let shotHeldSide: SwingSide | null = null;
     let shotHeldType: ShotType | null = null;
@@ -312,14 +339,6 @@ export class GamepadManager {
       shotHeld = true;
       shotHeldSide = 'backhand';
       shotHeldType = triggerShotType;
-    } else if (extraForehandHeld) {
-      shotHeld = true;
-      shotHeldSide = 'forehand';
-      shotHeldType = 'rasante';
-    } else if (extraBackhandHeld) {
-      shotHeld = true;
-      shotHeldSide = 'backhand';
-      shotHeldType = 'rasante';
     } else if (isBindHeld(lobBind)) {
       shotHeld = true;
       shotHeldSide = 'forehand';
@@ -338,14 +357,6 @@ export class GamepadManager {
       shotJustReleased = true;
       releasedSide = 'backhand';
       releasedType = triggerShotType;
-    } else if (extraForehandReleased) {
-      shotJustReleased = true;
-      releasedSide = 'forehand';
-      releasedType = 'rasante';
-    } else if (extraBackhandReleased) {
-      shotJustReleased = true;
-      releasedSide = 'backhand';
-      releasedType = 'rasante';
     } else if (isBindJustReleased(lobBind)) {
       shotJustReleased = true;
       releasedSide = 'forehand';
@@ -366,6 +377,7 @@ export class GamepadManager {
     const centerCameraPressed = isBindJustPressed(getPadBind('centerCam'));
     const toggleCameraPressed = isBindJustPressed(getPadBind('toggleCam'));
     const toggleSettingsPressed = isBindJustPressed(getPadBind('pause'));
+    const toggleHelpPressed = isBindJustPressed(getPadBind('help'));
 
     const anyMove = Math.abs(moveX) > 0.01 || Math.abs(moveZ) > 0.01;
     const anyButton = cur.some(Boolean) || ltHeld || rtHeld;
@@ -397,29 +409,71 @@ export class GamepadManager {
       centerCameraPressed,
       toggleCameraPressed,
       toggleSettingsPressed,
+      toggleHelpPressed,
     };
   }
 
-  public rumble(intensity = 0.4, durationMs = 80, enabled = true): void {
-    if (!enabled) return;
+  public rumble(
+    intensity = 0.4,
+    durationMs = 80,
+    enabled = this.vibrationEnabled,
+  ): void {
     const clamped = clamp(intensity, 0.05, 1);
+    this.rumbleDual(clamped, Math.min(1, clamped * 0.8), durationMs, { enabled });
+  }
+
+  /**
+   * Vibración diferenciada de doble motor (`strong` = grave/peso, `weak` = agudo/táctil).
+   * Permite distinguir golpes propios, remates rivales, salvadas, alertas y clics de menú.
+   */
+  public rumbleDual(
+    strong: number,
+    weak: number,
+    durationMs = 80,
+    opts?: { enabled?: boolean; priority?: number; force?: boolean; allowMobile?: boolean },
+  ): void {
+    const enabled = opts?.force ? true : (opts?.enabled ?? this.vibrationEnabled);
+    if (!enabled || (!opts?.force && !this.vibrationEnabled)) return;
+
+    const strongClamped = clamp(strong, 0, 1);
+    const weakClamped = clamp(weak, 0, 1);
+    const peak = Math.max(strongClamped, weakClamped);
+    if (peak <= 0.01) return;
+
+    const dur = Math.round(clamp(durationMs, 18, 450));
+    const priority = opts?.priority ?? peak;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    // Evitar que micro-vibraciones (ej. menú o botes) corten una vibración fuerte activa
+    if (!opts?.force && now < this.activeRumbleUntil && priority + 0.05 < this.activeRumblePriority) {
+      return;
+    }
+    // Antirrebote ligero para pulsos rápidos
+    if (!opts?.force && priority <= 0.2 && now - this.lastRumbleAt < 45) {
+      return;
+    }
+    this.lastRumbleAt = now;
+    this.activeRumbleUntil = now + dur;
+    this.activeRumblePriority = priority;
 
     // Vibración háptica del navegador / dispositivos móviles compatibles
-    try {
-      if (
-        typeof navigator !== 'undefined' &&
-        typeof navigator.vibrate === 'function' &&
-        clamped >= 0.28
-      ) {
-        const ms = Math.round(clamp(durationMs * (0.42 + clamped * 0.32), 20, 140));
-        if (clamped >= 0.8) {
-          navigator.vibrate([Math.round(ms * 0.45), 22, Math.round(ms * 0.7)]);
-        } else {
-          navigator.vibrate(ms);
+    if (opts?.allowMobile !== false) {
+      try {
+        if (
+          typeof navigator !== 'undefined' &&
+          typeof navigator.vibrate === 'function' &&
+          peak >= 0.28
+        ) {
+          const ms = Math.round(clamp(dur * (0.42 + peak * 0.32), 20, 140));
+          if (peak >= 0.8) {
+            navigator.vibrate([Math.round(ms * 0.45), 22, Math.round(ms * 0.7)]);
+          } else {
+            navigator.vibrate(ms);
+          }
         }
+      } catch {
+        // Dispositivo o política del navegador sin soporte de vibración
       }
-    } catch {
-      // Dispositivo o política del navegador sin soporte de vibración
     }
 
     const pad = this.findActivePad();
@@ -444,14 +498,54 @@ export class GamepadManager {
         actuator
           .playEffect('dual-rumble', {
             startDelay: 0,
-            duration: durationMs,
-            weakMagnitude: Math.min(1, clamped * 0.8),
-            strongMagnitude: clamped,
+            duration: dur,
+            weakMagnitude: weakClamped,
+            strongMagnitude: strongClamped,
           })
           .catch(() => {});
       }
     } catch {
       // Navegador o mando sin soporte de vibración
+    }
+  }
+
+  /**
+   * Secuencia breve de pulsos hápticos (ej. doble golpe en remate, alerta de estamina, victoria).
+   */
+  public rumblePattern(
+    steps: Array<{ delayMs: number; strong: number; weak: number; durationMs: number }>,
+    opts?: { enabled?: boolean; priority?: number; force?: boolean },
+  ): void {
+    const enabled = opts?.force ? true : (opts?.enabled ?? this.vibrationEnabled);
+    if (!enabled || (!opts?.force && !this.vibrationEnabled)) return;
+    this.clearPatternTimers();
+    for (const step of steps) {
+      if (step.delayMs <= 0) {
+        this.rumbleDual(step.strong, step.weak, step.durationMs, {
+          ...opts,
+          allowMobile: false,
+        });
+      } else {
+        const id = window.setTimeout(() => {
+          this.patternTimers = this.patternTimers.filter((t) => t !== id);
+          if (!opts?.force && !this.vibrationEnabled) return;
+          this.rumbleDual(step.strong, step.weak, step.durationMs, {
+            ...opts,
+            allowMobile: false,
+          });
+        }, step.delayMs);
+        this.patternTimers.push(id);
+      }
+    }
+  }
+
+  /** Micro-pulso discreto para navegación e interacción en menús. */
+  public rumbleUi(kind: 'click' | 'confirm' = 'click'): void {
+    if (!this.vibrationEnabled) return;
+    if (kind === 'confirm') {
+      this.rumbleDual(0.16, 0.28, 48, { priority: 0.22, allowMobile: false });
+    } else {
+      this.rumbleDual(0.0, 0.14, 24, { priority: 0.12, allowMobile: false });
     }
   }
 }

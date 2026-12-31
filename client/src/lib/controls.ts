@@ -28,7 +28,7 @@ export type InputBinding =
   | { kind: 'padButton'; index: number }
   | { kind: 'padCombo'; mod: number; index: number };
 
-export type SchemeBindings = Partial<Record<ControlAction, InputBinding>>;
+export type SchemeBindings = Partial<Record<ControlAction, InputBinding | null>>;
 
 export type ControlBindings = Record<ControlScheme, SchemeBindings>;
 
@@ -76,20 +76,48 @@ export const DEFAULT_CONTROL_BINDINGS: ControlBindings = {
     help: { kind: 'key', code: 'KeyH' },
   },
   gamepad: {
-    sprint: { kind: 'padButton', index: 4 },
-    jump: { kind: 'padButton', index: 3 },
-    dive: { kind: 'padCombo', mod: 5, index: 3 },
-    backhand: { kind: 'padButton', index: 6 },
-    forehand: { kind: 'padButton', index: 7 },
-    lob: { kind: 'padButton', index: 1 },
-    effect: { kind: 'padButton', index: 5 },
-    lookBack: { kind: 'padButton', index: 10 },
-    centerCam: { kind: 'padButton', index: 11 },
-    toggleCam: { kind: 'padButton', index: 8 },
-    scoreboard: { kind: 'padButton', index: 2 },
-    pause: { kind: 'padButton', index: 9 },
+    sprint: { kind: 'padButton', index: 4 }, // LB: correr manteniendo LS con el pulgar izq
+    jump: { kind: 'padButton', index: 0 }, // A / ✕: salto / remate aéreo (estándar)
+    dive: { kind: 'padButton', index: 1 }, // B / ○: lanzarse / plancha en un solo botón
+    backhand: { kind: 'padButton', index: 6 }, // LT / L2: revés
+    forehand: { kind: 'padButton', index: 7 }, // RT / R2: derecha
+    lob: { kind: 'padButton', index: 3 }, // Y / △: globo (botón superior = tiro alto)
+    effect: { kind: 'padButton', index: 5 }, // RB / R1: efecto + sin soltar RS
+    lookBack: { kind: 'padButton', index: 2 }, // X / □: ver atrás 180° sin soltar LS
+    centerCam: { kind: 'padButton', index: 11 }, // R3: centrar mira / cámara
+    toggleCam: { kind: 'padButton', index: 12 }, // D↑: alternar 1P / 3P
+    scoreboard: { kind: 'padButton', index: 8 }, // VIEW / SELECT: tabla del partido
+    help: { kind: 'padButton', index: 15 }, // D→: mapa de controles
+    pause: { kind: 'padButton', index: 9 }, // MENU / START: pausa
   },
 };
+
+const LEGACY_V1_GAMEPAD_DEFAULTS: SchemeBindings = {
+  sprint: { kind: 'padButton', index: 4 },
+  jump: { kind: 'padButton', index: 3 },
+  dive: { kind: 'padCombo', mod: 5, index: 3 },
+  backhand: { kind: 'padButton', index: 6 },
+  forehand: { kind: 'padButton', index: 7 },
+  lob: { kind: 'padButton', index: 1 },
+  effect: { kind: 'padButton', index: 5 },
+  lookBack: { kind: 'padButton', index: 10 },
+  centerCam: { kind: 'padButton', index: 11 },
+  toggleCam: { kind: 'padButton', index: 8 },
+  scoreboard: { kind: 'padButton', index: 2 },
+  pause: { kind: 'padButton', index: 9 },
+};
+
+function isLegacyV1GamepadDefaults(raw: Record<string, unknown>): boolean {
+  const keys = Object.keys(LEGACY_V1_GAMEPAD_DEFAULTS) as ControlAction[];
+  for (const action of keys) {
+    const expected = LEGACY_V1_GAMEPAD_DEFAULTS[action];
+    const candidate = raw[action];
+    if (!isValidBinding(candidate) || !isSameBinding(candidate, expected)) {
+      return false;
+    }
+  }
+  return raw.help === undefined;
+}
 
 export function cloneDefaultBindings(): ControlBindings {
   return {
@@ -99,7 +127,7 @@ export function cloneDefaultBindings(): ControlBindings {
   };
 }
 
-export function isSameBinding(a?: InputBinding, b?: InputBinding): boolean {
+export function isSameBinding(a?: InputBinding | null, b?: InputBinding | null): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === 'key' && b.kind === 'key') return a.code === b.code;
   if (a.kind === 'mouse' && b.kind === 'mouse') return a.button === b.button;
@@ -145,10 +173,17 @@ export function sanitizeControlBindings(raw: unknown): ControlBindings {
   for (const scheme of ['mouse-keyboard', 'keyboard-only', 'gamepad'] as const) {
     const schemeRaw = src[scheme];
     if (!schemeRaw || typeof schemeRaw !== 'object') continue;
+    // Migrar automáticamente el mapeo antiguo v1 (sin sobrescribir remapeos personalizados)
+    if (scheme === 'gamepad' && isLegacyV1GamepadDefaults(schemeRaw as Record<string, unknown>)) {
+      result.gamepad = { ...DEFAULT_CONTROL_BINDINGS.gamepad };
+      continue;
+    }
     const defaults = DEFAULT_CONTROL_BINDINGS[scheme];
     for (const action of Object.keys(defaults) as ControlAction[]) {
       const candidate = (schemeRaw as Record<string, unknown>)[action];
-      if (isValidBinding(candidate)) {
+      if (candidate === null) {
+        result[scheme][action] = null;
+      } else if (isValidBinding(candidate)) {
         if (scheme === 'keyboard-only' && candidate.kind === 'mouse') continue;
         if (scheme === 'gamepad' && (candidate.kind === 'key' || candidate.kind === 'mouse')) continue;
         if (scheme !== 'gamepad' && (candidate.kind === 'padButton' || candidate.kind === 'padCombo')) {
@@ -166,7 +201,12 @@ export function getBinding(
   scheme: ControlScheme,
   action: ControlAction,
 ): InputBinding | undefined {
-  return bindings?.[scheme]?.[action] ?? DEFAULT_CONTROL_BINDINGS[scheme][action];
+  if (bindings && scheme in bindings && action in bindings[scheme]) {
+    const value = bindings[scheme][action];
+    if (value === null) return undefined;
+    if (value !== undefined) return value;
+  }
+  return DEFAULT_CONTROL_BINDINGS[scheme][action] ?? undefined;
 }
 
 export function formatKeyCode(code: string): string {

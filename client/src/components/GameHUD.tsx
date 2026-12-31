@@ -43,7 +43,7 @@ import {
   Video,
   Zap,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import type { FirstPersonLookState, ServeChargeState } from '../game/InputController';
 import { isKeyboardLockSupported } from '../lib/browserGuard';
 import type { ControlBindings } from '../lib/controls';
@@ -52,6 +52,7 @@ import type { SoundtrackTrack } from '../lib/soundtrack';
 import { AvatarBadge } from './AvatarBadge';
 import { BallIcon } from './BallTypePicker';
 import { ActionGlyph } from './InputGlyph';
+import { OffscreenBallIndicator, type OffscreenBallUpdater } from './OffscreenBallIndicator';
 import { useTouchViewport } from './TouchControls';
 
 interface GameHUDProps {
@@ -80,6 +81,7 @@ interface GameHUDProps {
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
   touchControlsActive?: boolean;
+  offscreenBallUpdaterRef?: MutableRefObject<OffscreenBallUpdater | null>;
   onToggleCamera: () => void;
   onTogglePointerLock: () => void;
   onRecenterCamera?: () => void;
@@ -125,6 +127,7 @@ export function GameHUD({
   serveChargeState,
   fpLook,
   touchControlsActive = false,
+  offscreenBallUpdaterRef,
   onToggleCamera,
   onTogglePointerLock,
   onRecenterCamera,
@@ -434,6 +437,18 @@ export function GameHUD({
           background: `radial-gradient(circle at center, rgba(0,0,0,0) 46%, ${chargeVignetteColor} 84%, rgba(5, 10, 22, 0.82) 100%)`,
         }}
       />
+
+      {/* Indicador direccional de pelota fuera de campo de visión (1P y 3P, desactivado sin ayudas) */}
+      {offscreenBallUpdaterRef && (
+        <OffscreenBallIndicator
+          enabled={assistsEnabled}
+          ballType={activeBallType}
+          updaterRef={offscreenBallUpdaterRef}
+          isCompactMobile={isCompactMobile}
+          isPhonePortrait={isPhonePortrait}
+          touchControlsActive={touchControlsActive}
+        />
+      )}
 
       {/* Crosshair mínimo en cámara 360° bloqueada o mira táctil móvil */}
       {assistsEnabled && (fpLook.pointerLocked || touchControlsActive) && (

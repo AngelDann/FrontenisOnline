@@ -156,7 +156,14 @@ export function ControlsOverlay({
                     <Icon className={`w-3.5 h-3.5 shrink-0 ${tone ?? 'text-slate-300'}`} />
                     <span className="text-xs font-semibold text-slate-100 truncate">{label}</span>
                   </div>
-                  <ActionGlyph action={action} scheme={scheme} bindings={bindings} size="xs" compact />
+                  <ActionGlyph
+                    action={action}
+                    scheme={scheme}
+                    bindings={bindings}
+                    size="xs"
+                    compact
+                    showUnbound
+                  />
                 </div>
               ))}
             </div>

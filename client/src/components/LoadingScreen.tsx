@@ -1,5 +1,6 @@
-import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Lightbulb, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { GAME_TIPS, TIP_CATEGORY_META, getInitialTipIndex } from '../lib/gameTips';
 import { getLightingPresetInfo } from '../lib/lightingPresets';
 import type { LightingPreset } from '../lib/storage';
 
@@ -27,8 +28,17 @@ export function LoadingScreen({
   const [exiting, setExiting] = useState(false);
   const [barComplete, setBarComplete] = useState(false);
   const [displayProgress, setDisplayProgress] = useState(() => Math.max(6, progress));
+  const [tipIndex, setTipIndex] = useState(() => getInitialTipIndex());
   const targetRef = useRef(Math.max(6, progress));
   const displayRef = useRef(Math.max(6, progress));
+
+  useEffect(() => {
+    if (!mounted || status !== 'loading') return;
+    const id = window.setInterval(() => {
+      setTipIndex((i) => (i + 1) % GAME_TIPS.length);
+    }, 4400);
+    return () => window.clearInterval(id);
+  }, [mounted, status]);
 
   targetRef.current = status === 'ready' ? 100 : Math.max(6, Math.min(100, progress));
 
@@ -122,6 +132,8 @@ export function LoadingScreen({
 
   const pct = Math.round(displayProgress);
   const ambientGlow = getLightingPresetInfo(lightingPreset).ambientGlow;
+  const activeTip = GAME_TIPS[tipIndex % GAME_TIPS.length];
+  const tipMeta = TIP_CATEGORY_META[activeTip.category];
 
   return (
     <div
@@ -236,6 +248,32 @@ export function LoadingScreen({
                 {pct}%
               </span>
             </div>
+
+            {/* Consejo táctico rotativo durante la carga */}
+            <button
+              type="button"
+              onClick={() => setTipIndex((i) => (i + 1) % GAME_TIPS.length)}
+              className="mt-3 w-full text-left rounded-2xl hud-glass px-3.5 py-2.5 border border-white/15 hover:border-amber-300/45 transition group"
+              title="Toca para ver otro consejo"
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
+                  <Lightbulb className="w-3.5 h-3.5 shrink-0" />
+                  <span>Consejo</span>
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full border text-[9px] font-extrabold uppercase tracking-wider ${tipMeta.badgeClass}`}
+                >
+                  {tipMeta.label}
+                </span>
+              </div>
+              <div className="font-display text-xs sm:text-sm font-bold text-white leading-snug">
+                {activeTip.title}
+              </div>
+              <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">
+                {activeTip.summary}
+              </p>
+            </button>
           </div>
         )}
       </div>

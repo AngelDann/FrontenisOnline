@@ -46,7 +46,9 @@ import { LIGHTING_PRESET_INFO } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { GameSettings } from '../lib/storage';
 import {
+  TOUCH_CONTROL_IDS,
   TOUCH_FORM_FACTOR_LABELS,
+  getTouchItemsForForm,
   getTouchLayoutPreset,
   touchScaleToLegacySize,
   type TouchLayoutPresetId,
@@ -111,6 +113,7 @@ const GAMEPAD_REMAP_ITEMS: RemapItem[] = [
   { action: 'centerCam', label: 'Centrar vista', icon: Crosshair, tone: 'text-slate-300' },
   { action: 'toggleCam', label: 'Cambiar 1P / 3P', icon: Eye, tone: 'text-slate-300' },
   { action: 'scoreboard', label: 'Tabla del partido', icon: Layers, tone: 'text-amber-300' },
+  { action: 'help', label: 'Mapa controles', icon: HelpCircle, tone: 'text-cyan-300' },
   { action: 'pause', label: 'Pausa / Ajustes', icon: Pause, tone: 'text-slate-300' },
 ];
 
@@ -129,6 +132,10 @@ export function SettingsModal({
   const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
   const { formFactor } = useTouchViewport();
 
+  const hiddenTouchCount = TOUCH_CONTROL_IDS.filter(
+    (id) => getTouchItemsForForm(settings.touchLayout, formFactor)[id]?.hidden,
+  ).length;
+
   const update = (patch: Partial<GameSettings>) => {
     soundEngine.unlock();
     soundEngine.playUiClick();
@@ -144,16 +151,39 @@ export function SettingsModal({
       };
       const prevBinding = currentSchemeBinds[action];
 
-      // Si otra acción ya usa esa tecla/botón, intercambiarlas para no dejar ninguna sin asignar
+      // Si otra acción ya usa esa tecla/botón, intercambiarlas (o dejar la otra sin asignar si esta estaba libre)
       for (const [otherAct, otherBind] of Object.entries(currentSchemeBinds) as Array<
-        [ControlAction, InputBinding | undefined]
+        [ControlAction, InputBinding | null | undefined]
       >) {
-        if (otherAct !== action && isSameBinding(otherBind, nextBinding) && prevBinding) {
-          currentSchemeBinds[otherAct] = prevBinding;
+        if (otherAct !== action && isSameBinding(otherBind, nextBinding)) {
+          currentSchemeBinds[otherAct] = prevBinding ?? null;
           break;
         }
       }
       currentSchemeBinds[action] = nextBinding;
+
+      soundEngine.unlock();
+      soundEngine.playUiClick();
+      onChange({
+        ...settings,
+        controlBindings: {
+          ...settings.controlBindings,
+          [scheme]: currentSchemeBinds,
+        },
+      });
+      setListeningAction(null);
+    },
+    [onChange, settings],
+  );
+
+  const handleClearBinding = useCallback(
+    (action: ControlAction) => {
+      const scheme = settings.controlScheme;
+      const currentSchemeBinds = {
+        ...DEFAULT_CONTROL_BINDINGS[scheme],
+        ...settings.controlBindings[scheme],
+      };
+      currentSchemeBinds[action] = null;
 
       soundEngine.unlock();
       soundEngine.playUiClick();
@@ -396,6 +426,11 @@ export function SettingsModal({
                     <span className="px-1.5 py-0.5 rounded bg-cyan-400/15 border border-cyan-400/35 text-cyan-200 text-[9px] font-extrabold uppercase leading-none">
                       {TOUCH_FORM_FACTOR_LABELS[formFactor]}
                     </span>
+                    {hiddenTouchCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[9px] font-extrabold uppercase leading-none">
+                        {hiddenTouchCount} ocultos
+                      </span>
+                    )}
                   </span>
                   <div className="flex items-center gap-1">
                     {(
@@ -476,6 +511,35 @@ export function SettingsModal({
                       />
                     </div>
 
+                    {/* Modo de joystick táctil: dinámico (flotante y sigue al pulgar) o fijo */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">Joystick</span>
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { id: 'dynamic' as const, label: 'Dinámico' },
+                            { id: 'fixed' as const, label: 'Fijo' },
+                          ]
+                        ).map((opt) => {
+                          const active = settings.touchJoystickMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => update({ touchJoystickMode: opt.id })}
+                              className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
+                                active
+                                  ? 'bg-limefront text-slate-950 border-limefront'
+                                  : 'bg-white/5 hover:bg-white/15 border-white/10 text-slate-200 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     {/* Modo de sprint táctil: borde del joystick o botón dedicado */}
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-300">Sprint</span>
@@ -545,7 +609,7 @@ export function SettingsModal({
                         className="w-full py-2 px-3 rounded-xl bg-limefront/15 hover:bg-limefront/25 border border-limefront/45 text-limefront text-xs font-extrabold flex items-center justify-center gap-2 transition"
                       >
                         <Move className="w-3.5 h-3.5" />
-                        <span>Editar posiciones, tamaño y opacidad</span>
+                        <span>Editar controles táctiles</span>
                       </button>
                     )}
                   </div>
@@ -590,36 +654,48 @@ export function SettingsModal({
 
               {/* Mapa interactivo de controles (clic para reasignar) */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {listeningAction
                       ? settings.controlScheme === 'gamepad'
-                        ? 'Pulsa un botón del mando (ESC cancela)'
+                        ? 'Pulsa botón del mando (ESC cancela)'
                         : settings.controlScheme === 'mouse-keyboard'
                           ? 'Pulsa tecla o clic (ESC cancela)'
                           : 'Pulsa una tecla (ESC cancela)'
                       : 'Toca un control para cambiarlo'}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    {listeningAction && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {listeningAction ? (
+                      <>
+                        <button
+                          type="button"
+                          data-cancel-rebind="true"
+                          onClick={() => handleClearBinding(listeningAction)}
+                          className="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 transition"
+                          title="Dejar este control sin asignar"
+                        >
+                          Sin asignar
+                        </button>
+                        <button
+                          type="button"
+                          data-cancel-rebind="true"
+                          onClick={() => setListeningAction(null)}
+                          className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 transition"
+                        >
+                          Cancelar
+                        </button>
+                      </>
+                    ) : (
                       <button
                         type="button"
-                        data-cancel-rebind="true"
-                        onClick={() => setListeningAction(null)}
-                        className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/50 text-[10px] font-bold text-rose-200 hover:bg-rose-500/30 transition"
+                        onClick={handleResetBindings}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 hover:text-white transition"
+                        title="Restablecer controles por defecto"
                       >
-                        Cancelar
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Restablecer</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleResetBindings}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-bold text-slate-300 hover:text-white transition"
-                      title="Restablecer controles por defecto"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Restablecer</span>
-                    </button>
                   </div>
                 </div>
 
@@ -645,7 +721,9 @@ export function SettingsModal({
                         className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-left transition ${
                           isListening
                             ? 'border-limefront bg-limefront/20 ring-1 ring-limefront/60 animate-pulse'
-                            : 'bg-slate-900/70 border-white/10 hover:border-white/30 hover:bg-slate-800/80'
+                            : binding
+                              ? 'bg-slate-900/70 border-white/10 hover:border-white/30 hover:bg-slate-800/80'
+                              : 'bg-slate-900/45 border-dashed border-white/15 opacity-75 hover:opacity-100 hover:border-white/30'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -658,8 +736,15 @@ export function SettingsModal({
                           <span className="text-[10px] font-extrabold text-limefront shrink-0">
                             Pulsa...
                           </span>
+                        ) : binding ? (
+                          <BindingGlyph binding={binding} size="xs" />
                         ) : (
-                          binding && <BindingGlyph binding={binding} size="xs" />
+                          <span
+                            className="inline-flex items-center justify-center h-5 px-1.5 rounded border border-dashed border-white/20 text-[10px] font-mono font-bold text-slate-500 shrink-0"
+                            title="Sin asignar"
+                          >
+                            —
+                          </span>
                         )}
                       </button>
                     );
@@ -691,50 +776,58 @@ export function SettingsModal({
               )}
 
               {settings.controlScheme === 'gamepad' && (
-                <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3 space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
-                      <span className="font-semibold">Zona muerta</span>
-                      <span className="font-mono font-bold text-white">
-                        {Math.round(settings.gamepadDeadzone * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={0.4}
-                      step={0.01}
-                      value={settings.gamepadDeadzone}
-                      onChange={(e) =>
-                        onChange({ ...settings, gamepadDeadzone: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#d9ff3f]"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                    <span className="flex items-center gap-2 text-xs font-semibold text-white">
-                      <Vibrate className="w-4 h-4 text-emerald-300" />
-                      Vibración
+                <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3">
+                  <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
+                    <span className="font-semibold">Zona muerta</span>
+                    <span className="font-mono font-bold text-white">
+                      {Math.round(settings.gamepadDeadzone * 100)}%
                     </span>
-                    <div className="flex items-center gap-2">
-                      {gamepadInfo.connected && (
-                        <button
-                          type="button"
-                          onClick={() => gamepadManager.rumble(0.7, 160, true)}
-                          className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition"
-                          title="Probar vibración"
-                          aria-label="Probar vibración"
-                        >
-                          <Play className="w-3 h-3 fill-current" />
-                        </button>
-                      )}
-                      <ToggleSwitch
-                        checked={settings.gamepadVibration}
-                        onChange={(v) => update({ gamepadVibration: v })}
-                        ariaLabel="Vibración"
-                      />
-                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={0.4}
+                    step={0.01}
+                    value={settings.gamepadDeadzone}
+                    onChange={(e) =>
+                      onChange({ ...settings, gamepadDeadzone: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#d9ff3f]"
+                  />
+                </div>
+              )}
+
+              {(settings.controlScheme === 'gamepad' || gamepadInfo.connected) && (
+                <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-900/60 border border-white/10">
+                  <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Vibrate className="w-4 h-4 text-emerald-300" />
+                    Vibración
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {gamepadInfo.connected && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          gamepadManager.rumblePattern(
+                            [
+                              { delayMs: 0, strong: 0.4, weak: 0.65, durationMs: 85 },
+                              { delayMs: 115, strong: 0.8, weak: 0.9, durationMs: 140 },
+                            ],
+                            { force: true, priority: 1 },
+                          )
+                        }
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition"
+                        title="Probar vibración"
+                        aria-label="Probar vibración"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                      </button>
+                    )}
+                    <ToggleSwitch
+                      checked={settings.gamepadVibration}
+                      onChange={(v) => update({ gamepadVibration: v })}
+                      ariaLabel="Vibración"
+                    />
                   </div>
                 </div>
               )}

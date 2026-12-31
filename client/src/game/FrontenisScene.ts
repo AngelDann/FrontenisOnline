@@ -55,6 +55,24 @@ export interface SceneCreateOptions {
   isCancelled?: () => boolean;
 }
 
+export interface OffscreenBallState {
+  visible: boolean;
+  /** Dirección unitaria en pantalla desde el centro (+X derecha, +Y abajo). */
+  dirX: number;
+  dirY: number;
+  /** true si la pelota está detrás del plano de la cámara. */
+  behindCamera: boolean;
+  /** Distancia del jugador local a la pelota (metros). */
+  distanceM: number;
+  /** true si es el turno del equipo local (o saque local). */
+  isMyTurn: boolean;
+  /** true si la cámara está en primera persona. */
+  isFirstPerson: boolean;
+  /** Dimensiones actuales del contenedor WebGL. */
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
 function yieldToPaint(): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
@@ -90,8 +108,20 @@ export class FrontenisScene {
   private disposed = false;
 
   private cameraMode: CameraMode = 'third-person';
-  /** Ayudas visuales en cancha (mira, rebote predicho, zona de saque). */
+  /** Ayudas visuales en cancha (mira, rebote predicho, zona de saque, indicador fuera de vista). */
   private assistsEnabled = true;
+  private offscreenBallCallback: ((state: OffscreenBallState) => void) | null = null;
+  private offscreenBallState: OffscreenBallState = {
+    visible: false,
+    dirX: 0,
+    dirY: 1,
+    behindCamera: false,
+    distanceM: 0,
+    isMyTurn: false,
+    isFirstPerson: false,
+    viewportWidth: 0,
+    viewportHeight: 0,
+  };
   private graphicsQuality: GraphicsQuality = 'ultra';
   private lightingPreset: LightingPreset = 'golden';
   private courtTheme: CourtTheme = 'clasica';
@@ -633,6 +663,123 @@ export class FrontenisScene {
 
   public setAssistsEnabled(enabled: boolean): void {
     this.assistsEnabled = enabled;
+    if (!enabled) {
+      this.hideOffscreenBallIndicator();
+    }
+  }
+
+  public setOffscreenBallCallback(cb: ((state: OffscreenBallState) => void) | null): void {
+    this.offscreenBallCallback = cb;
+    if (cb) {
+      cb(this.offscreenBallState);
+    }
+  }
+
+  private hideOffscreenBallIndicator(): void {
+    if (!this.offscreenBallState.visible) return;
+    this.offscreenBallState.visible = false;
+    this.offscreenBallCallback?.(this.offscreenBallState);
+  }
+
+  private updateOffscreenBallIndicator(
+    state: MatchState,
+    localPlayer: MatchState['players'][number] | undefined,
+    localPlayerId: string | null,
+    isFP: boolean,
+  ): void {
+    if (!this.offscreenBallCallback) return;
+    if (
+      !this.assistsEnabled ||
+      (state.phase !== 'rally' && state.phase !== 'serve_ready')
+    ) {
+      this.hideOffscreenBallIndicator();
+      return;
+    }
+
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    const ball = state.ball;
+
+    this.tmpVecA.set(ball.x, ball.y, ball.z);
+    const distanceM = localPlayer
+      ? Math.hypot(
+          ball.x - localPlayer.x,
+          ball.y - ((localPlayer.y ?? 0) + 1.0),
+          ball.z - localPlayer.z,
+        )
+      : this.camera.position.distanceTo(this.tmpVecA);
+
+    // Transformar pelota al espacio local de cámara (+X derecha, +Y arriba, -Z al frente)
+    this.tmpVecA.applyMatrix4(this.camera.matrixWorldInverse);
+    const vx = this.tmpVecA.x;
+    const vy = this.tmpVecA.y;
+    const vz = this.tmpVecA.z;
+
+    const halfFovRad = (this.camera.fov * Math.PI) / 360;
+    const tanHalfY = Math.max(1e-4, Math.tan(halfFovRad));
+    const tanHalfX = Math.max(1e-4, tanHalfY * this.camera.aspect);
+
+    const inFront = vz < -this.camera.near;
+    if (inFront && vz >= -this.camera.far) {
+      const ndcX = vx / (-vz * tanHalfX);
+      const ndcY = vy / (-vz * tanHalfY);
+      if (Math.abs(ndcX) <= 0.96 && Math.abs(ndcY) <= 0.96) {
+        this.hideOffscreenBallIndicator();
+        return;
+      }
+    }
+
+    const halfW = width * 0.5;
+    const halfH = height * 0.5;
+    const safeDepth = Math.max(-vz, 0.12);
+    const frontX = (vx / (safeDepth * tanHalfX)) * halfW;
+    const frontY = (-vy / (safeDepth * tanHalfY)) * halfH;
+
+    let dx: number;
+    let dy: number;
+    if (vz < -0.12) {
+      dx = frontX;
+      dy = frontY;
+    } else {
+      // Transición continua hacia el semicírculo inferior al pasar detrás de la cámara
+      const behindBlend = clamp((vz + 0.12) / 1.32, 0, 1);
+      const sideX = (vx / tanHalfX) * halfW;
+      const rawY = (-vy / tanHalfY) * halfH;
+      const backDownY = Math.max(Math.abs(rawY) * 0.45, Math.abs(vz) * halfH * 0.55);
+      dx = frontX + (sideX - frontX) * behindBlend;
+      dy = frontY + (backDownY - frontY) * behindBlend;
+    }
+
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) {
+      dx = 0;
+      dy = 1;
+    } else {
+      dx /= len;
+      dy /= len;
+    }
+
+    const isMyServe =
+      state.phase === 'serve_ready' &&
+      localPlayerId !== null &&
+      state.serverPlayerId === localPlayerId;
+    const isMyTurn =
+      isMyServe ||
+      (state.phase === 'rally' &&
+        localPlayer !== undefined &&
+        state.activeTeam === localPlayer.team);
+
+    const out = this.offscreenBallState;
+    out.visible = true;
+    out.dirX = dx;
+    out.dirY = dy;
+    out.behindCamera = vz >= 0;
+    out.distanceM = distanceM;
+    out.isMyTurn = isMyTurn;
+    out.isFirstPerson = isFP;
+    out.viewportWidth = width;
+    out.viewportHeight = height;
+    this.offscreenBallCallback(out);
   }
 
   public setCameraMode(mode: CameraMode): void {
@@ -949,6 +1096,7 @@ export class FrontenisScene {
     this.sprintWindLines.visible = false;
     this.frontisServeZoneMesh.visible = false;
     this.ballRenderer.group.visible = false;
+    this.hideOffscreenBallIndicator();
     this.impactBlurKick = 0;
 
     // Ocultar meshes de partido si quedaron de una sesión anterior
@@ -1077,6 +1225,7 @@ export class FrontenisScene {
     this.camera.lookAt(4.2, 2.3, 4.5);
     this.frontisServeZoneMesh.visible = false;
     this.ballRenderer.group.visible = false;
+    this.hideOffscreenBallIndicator();
     soundEngine.setCrowdTension(0, false);
     this.court.setCrowdBallFocus(5, 2, 18, 0);
     this.renderWithPostProcessing(dt, 0);
@@ -1439,6 +1588,7 @@ export class FrontenisScene {
     this.lastReplayCamAngle = null;
     this.lastSpectatorCamAngle = null;
     this.renderWithPostProcessing(dt, this.sprintCameraBlend);
+    this.updateOffscreenBallIndicator(state, localPlayer, localPlayerId, isFP);
   }
 
   /**
@@ -1455,6 +1605,7 @@ export class FrontenisScene {
     this.fpRacket.setVisible(false);
     this.sprintWindLines.visible = false;
     this.sprintWindMat.opacity = 0;
+    this.hideOffscreenBallIndicator();
     this.sprintCameraBlend = 0;
     this.chargeFocusBlend = 0;
     this.impactBlurKick = Math.max(0, this.impactBlurKick - dt * 3.5);
@@ -1686,6 +1837,7 @@ export class FrontenisScene {
     this.fpRacket.setVisible(false);
     this.sprintWindLines.visible = false;
     this.sprintWindMat.opacity = 0;
+    this.hideOffscreenBallIndicator();
     this.sprintCameraBlend = 0;
     this.chargeFocusBlend = 0;
     this.impactBlurKick = Math.max(0, this.impactBlurKick - dt * 3.5);
@@ -1969,6 +2121,7 @@ export class FrontenisScene {
     this.sprintWindLines.visible = false;
     this.frontisServeZoneMesh.visible = false;
     this.ballRenderer.group.visible = false;
+    this.hideOffscreenBallIndicator();
     this.impactBlurKick = 0;
 
     this.ensurePlayerMeshes(state, localPlayerId);
@@ -2072,6 +2225,7 @@ export class FrontenisScene {
     this.sprintWindLines.visible = false;
     this.frontisServeZoneMesh.visible = false;
     this.ballRenderer.group.visible = false;
+    this.hideOffscreenBallIndicator();
     this.impactBlurKick = 0;
 
     this.ensurePlayerMeshes(state, localPlayerId);

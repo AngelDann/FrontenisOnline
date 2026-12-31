@@ -1,4 +1,5 @@
 import {
+  COURT_LENGTH,
   clamp,
   type AimWall,
   type CameraMode,
@@ -19,6 +20,7 @@ import { gamepadManager } from './GamepadManager';
 export interface InputActionCallbacks {
   onToggleCamera?: () => void;
   onToggleSettings?: () => void;
+  onToggleHelp?: () => void;
   onFreeLookChange?: (enabled: boolean) => void;
 }
 
@@ -94,6 +96,13 @@ export class InputController {
   private localPlayerX = 5.0;
   private localPlayerY = 0;
   private localPlayerZ = 18.0;
+
+  // Mira persistente para mando en 3ª persona (queda fijada al soltar RS)
+  private padAimActive = false;
+  private padAimX = 0;
+  private padAimY = 0;
+  private padAimWall: AimWall = 'frontis';
+  private padAimWallZ = 0;
 
   // Solicitud de golpe, salto y plancha/salvada pendiente
   private pendingShot: { type: ShotType; side?: SwingSide; shotPower?: number } | null = null;
@@ -381,6 +390,10 @@ export class InputController {
     this.camPitch = 0.06;
     this.camZoom = 10.5;
     this.lookBackBlend = 0;
+    this.padAimX = 0;
+    this.padAimY = 0;
+    this.padAimWall = 'frontis';
+    this.padAimWallZ = 0;
   }
 
   public togglePointerLock(): void {
@@ -598,6 +611,7 @@ export class InputController {
   public setTouchAimScreen(clientX: number, clientY: number): void {
     if (!this.enabled || !this.element) return;
     this.touchActive = true;
+    this.padAimActive = false;
     const rect = this.element.getBoundingClientRect();
     this.touchNdcX = clamp(((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -1, 1);
     this.touchNdcY = clamp(1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2, -1, 1);
@@ -677,7 +691,12 @@ export class InputController {
         ? this.mouseAimY > 0.35
           ? 'alta'
           : this.chargeType
-        : this.chargeType;
+        : this.chargeSource === 'pad' &&
+            this.cameraMode !== 'first-person' &&
+            this.padAimWall === 'frontis' &&
+            this.padAimY > 0.55
+          ? 'alta'
+          : this.chargeType;
     this.pendingShot = {
       type: resolvedType,
       side: this.chargeSide,
@@ -822,6 +841,7 @@ export class InputController {
     }
 
     if (this.scheme !== 'mouse-keyboard') return;
+    this.padAimActive = false;
     const rect = this.element.getBoundingClientRect();
     this.mouseNdcX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     this.mouseNdcY = 1 - ((e.clientY - rect.top) / Math.max(1, rect.height)) * 2;
@@ -969,6 +989,9 @@ export class InputController {
     if (pad.toggleSettingsPressed) {
       this.callbacks.onToggleSettings?.();
     }
+    if (pad.toggleHelpPressed) {
+      this.callbacks.onToggleHelp?.();
+    }
     if (pad.centerCameraPressed) {
       this.resetFirstPersonLook();
     }
@@ -1009,11 +1032,59 @@ export class InputController {
       }
     }
 
+    if (pad.connected && pad.hasRightStickAim) {
+      this.padAimActive = true;
+    }
     const usePadAimEarly =
-      this.scheme === 'gamepad' || (pad.connected && pad.hasRightStickAim);
+      this.scheme === 'gamepad' || (pad.connected && this.padAimActive);
+
+    // Actualizar mira persistente del mando en 3ª persona (queda fijada en el frontis / pared izquierda al soltar RS)
+    const allowLeftWall = !this.canChargeServe;
+    if (usePadAimEarly && this.cameraMode !== 'first-person') {
+      if (!allowLeftWall && this.padAimWall === 'left_wall') {
+        this.padAimWall = 'frontis';
+        this.padAimWallZ = 0;
+        this.padAimX = -0.85;
+      }
+      if (pad.hasRightStickAim) {
+        const curveX = Math.sign(pad.rawRightX) * Math.pow(Math.abs(pad.rawRightX), 1.35);
+        const curveY = Math.sign(pad.rawRightY) * Math.pow(Math.abs(pad.rawRightY), 1.35);
+        const aimSpeed = 2.65 * clamp(this.sensitivity, 0.5, 2.2);
+        const nextY = clamp(this.padAimY + curveY * aimSpeed * dt, -1, 1);
+        this.padAimY = nextY;
+
+        if (this.padAimWall === 'left_wall') {
+          if (!allowLeftWall || this.localPlayerZ <= 2.2) {
+            this.padAimWall = 'frontis';
+            this.padAimWallZ = 0;
+            this.padAimX = -0.85;
+          } else {
+            const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(2.0, this.localPlayerZ - 1.0));
+            const nextWallZ = this.padAimWallZ - curveX * 9.5 * clamp(this.sensitivity, 0.5, 2.2) * dt;
+            if (nextWallZ <= 0.5 && pad.rawRightX > 0.1) {
+              this.padAimWall = 'frontis';
+              this.padAimWallZ = 0;
+              this.padAimX = -0.96;
+            } else {
+              this.padAimWallZ = clamp(nextWallZ, 0.55, maxWallZ);
+              this.padAimX = -1;
+            }
+          }
+        } else {
+          const nextX = this.padAimX + curveX * aimSpeed * dt;
+          if (allowLeftWall && nextX < -1.0 && pad.rawRightX < -0.35 && this.localPlayerZ > 2.2) {
+            const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(2.0, this.localPlayerZ - 1.0));
+            this.padAimWall = 'left_wall';
+            this.padAimX = -1;
+            this.padAimWallZ = clamp(0.75 + (-1.0 - nextX) * 6.0, 0.55, maxWallZ);
+          } else {
+            this.padAimX = clamp(nextX, -1, 1);
+          }
+        }
+      }
+    }
 
     // Re-proyectar puntero 3D sobre frontis, pared izquierda o dirección libre en cada frame
-    const allowLeftWall = !this.canChargeServe;
     const allowFreeAim = this.isFreeCamActive();
     const playerPos = this.getLocalPlayerPos();
     if (
@@ -1141,7 +1212,7 @@ export class InputController {
       (this.scheme === 'gamepad' ||
         (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01)));
     const usePadAim =
-      this.scheme === 'gamepad' || (pad.connected && pad.hasRightStickAim);
+      this.scheme === 'gamepad' || (pad.connected && this.padAimActive);
 
     let moveX = useTouchMove
       ? this.touchMoveX
@@ -1204,16 +1275,11 @@ export class InputController {
         aimDirZ = this.touchAimDirZ;
       }
     } else if (usePadAim && this.cameraMode !== 'first-person') {
-      aimX = pad.aimX;
-      aimY = pad.aimY;
-      // En mando, empujar el stick derecho a fondo a la izquierda apunta a la pared izquierda (dos paredes)
-      if (allowLeftWall && pad.rawRightX < -0.88 && this.localPlayerZ > 3.0) {
+      aimX = this.padAimX;
+      aimY = this.padAimY;
+      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
         aimWall = 'left_wall';
-        aimWallZ = clamp(
-          2.2 + ((1 - clamp(pad.rawRightY, -1, 1)) * 0.5) * Math.min(10.0, this.localPlayerZ - 2.6),
-          1.2,
-          Math.max(1.6, this.localPlayerZ - 1.2),
-        );
+        aimWallZ = this.padAimWallZ;
       }
     } else if (this.touchActive) {
       aimX = clamp(moveX * 0.85, -1, 1);

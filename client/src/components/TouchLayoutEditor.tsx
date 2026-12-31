@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  EyeOff,
   Maximize2,
   Move,
   RotateCcw,
@@ -128,10 +129,11 @@ export function TouchLayoutEditor({ layout, onSave, onClose }: TouchLayoutEditor
 
   const activeItems = getTouchItemsForForm(draft, formFactor);
   const selectedItem = activeItems[selectedId];
+  const hiddenCount = TOUCH_CONTROL_IDS.filter((id) => activeItems[id].hidden).length;
 
   const updateCurrentItem = (
     id: TouchControlId,
-    patch: Partial<{ x: number; y: number; scale: number; opacity: number }>,
+    patch: Partial<{ x: number; y: number; scale: number; opacity: number; hidden: boolean }>,
   ) => {
     setDraft((prev) => {
       const curProfile = prev.profiles[formFactor];
@@ -139,6 +141,31 @@ export function TouchLayoutEditor({ layout, onSave, onClose }: TouchLayoutEditor
         ...curProfile,
         [id]: { ...curProfile[id], ...patch },
       };
+      return {
+        ...prev,
+        profiles: {
+          ...prev.profiles,
+          [formFactor]: nextProfile,
+        },
+        items: formFactor === 'phone-landscape' ? nextProfile : prev.items,
+      };
+    });
+  };
+
+  const toggleItemHidden = (id: TouchControlId) => {
+    soundEngine.playUiClick();
+    const cur = getTouchItemsForForm(draft, formFactor)[id];
+    updateCurrentItem(id, { hidden: !cur.hidden });
+  };
+
+  const showAllItems = () => {
+    soundEngine.playUiClick();
+    setDraft((prev) => {
+      const curProfile = prev.profiles[formFactor];
+      const nextProfile = { ...curProfile };
+      for (const id of TOUCH_CONTROL_IDS) {
+        nextProfile[id] = { ...curProfile[id], hidden: false };
+      }
       return {
         ...prev,
         profiles: {
@@ -334,9 +361,39 @@ export function TouchLayoutEditor({ layout, onSave, onClose }: TouchLayoutEditor
 
             <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-300">
               {editScope === 'item' && (
-                <span>
-                  {Math.round(selectedItem.x)}%, {Math.round(selectedItem.y)}%
-                </span>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => toggleItemHidden(selectedId)}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-sans font-bold transition ${
+                      selectedItem.hidden
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30'
+                        : 'bg-white/8 hover:bg-white/15 border-white/10 text-slate-200'
+                    }`}
+                    title={selectedItem.hidden ? 'Mostrar botón en el HUD' : 'Ocultar botón del HUD'}
+                  >
+                    {selectedItem.hidden ? (
+                      <Eye className="w-3 h-3" />
+                    ) : (
+                      <EyeOff className="w-3 h-3" />
+                    )}
+                    <span>{selectedItem.hidden ? 'Mostrar' : 'Ocultar'}</span>
+                  </button>
+                  <span>
+                    {Math.round(selectedItem.x)}%, {Math.round(selectedItem.y)}%
+                  </span>
+                </>
+              )}
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={showAllItems}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-cyan-400/20 hover:bg-cyan-400/30 border border-cyan-400/45 text-[10px] font-sans font-bold text-cyan-200 transition"
+                  title="Volver a mostrar todos los botones ocultos"
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>Mostrar ({hiddenCount})</span>
+                </button>
               )}
               <button
                 type="button"
@@ -489,10 +546,40 @@ export function TouchLayoutEditor({ layout, onSave, onClose }: TouchLayoutEditor
               className={`relative rounded-full p-1 transition-shadow ${
                 isSelected
                   ? 'ring-2 ring-limefront shadow-[0_0_24px_rgba(217,255,63,0.45)]'
-                  : 'ring-1 ring-white/20 hover:ring-white/50'
+                  : st.hidden
+                    ? 'ring-1 ring-dashed ring-amber-400/50'
+                    : 'ring-1 ring-white/20 hover:ring-white/50'
               }`}
             >
-              <div style={{ opacity: st.opacity }}>{renderControlPreview(id)}</div>
+              <div style={{ opacity: st.hidden ? 0.25 : st.opacity }}>
+                {renderControlPreview(id)}
+              </div>
+              {/* Botón rápido para ocultar / volver a mostrar cada control individual */}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedId(id);
+                  toggleItemHidden(id);
+                }}
+                className={`absolute -top-2 -right-2 z-30 w-6 h-6 rounded-full border flex items-center justify-center shadow-md transition ${
+                  st.hidden
+                    ? 'bg-amber-400 text-slate-950 border-white hover:brightness-110'
+                    : 'bg-slate-950/90 text-slate-200 border-white/30 hover:bg-rose-500 hover:text-white hover:border-rose-300'
+                }`}
+                title={st.hidden ? `Mostrar ${TOUCH_CONTROL_LABELS[id]}` : `Ocultar ${TOUCH_CONTROL_LABELS[id]}`}
+                aria-label={st.hidden ? `Mostrar ${TOUCH_CONTROL_LABELS[id]}` : `Ocultar ${TOUCH_CONTROL_LABELS[id]}`}
+              >
+                {st.hidden ? (
+                  <Eye className="w-3.5 h-3.5" />
+                ) : (
+                  <EyeOff className="w-3 h-3" />
+                )}
+              </button>
               {isSelected && (
                 <span className="absolute -top-6 left-1/2 -translate-x-1/2 whitespace-nowrap px-1.5 py-0.5 rounded bg-limefront text-slate-950 font-mono text-[9px] font-extrabold shadow">
                   {TOUCH_CONTROL_LABELS[id]}

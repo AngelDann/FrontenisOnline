@@ -71,6 +71,7 @@ import { TouchControls } from './components/TouchControls';
 import { TouchLayoutEditor } from './components/TouchLayoutEditor';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { FrontenisScene } from './game/FrontenisScene';
+import type { OffscreenBallUpdater } from './components/OffscreenBallIndicator';
 import { gamepadManager, type GamepadInfo } from './game/GamepadManager';
 import { InputController, type FirstPersonLookState, type ServeChargeState } from './game/InputController';
 import {
@@ -128,11 +129,16 @@ import {
   type LightingPreset,
 } from './lib/storage';
 import { touchScaleToLegacySize } from './lib/touchLayout';
+import { TipsModal } from './components/TipsModal';
 import {
   TUTORIAL_STEPS,
   TUTORIAL_WAYPOINTS,
-  type TutorialCheckContext,
+  getTutorialInputMode,
 } from './tutorial/tutorialSteps';
+import type {
+  TutorialCoachPopup,
+  TutorialLiveCue,
+} from './components/TutorialOverlay';
 
 type Screen =
   | 'menu'
@@ -183,47 +189,122 @@ function makeLocalParticipants(
   ];
 }
 
-function triggerEventVibration(ev: SfxEvent | SfxKind, enabled: boolean): void {
+function triggerEventVibration(
+  ev: SfxEvent | SfxKind,
+  enabled: boolean,
+  localPlayerId?: string | null,
+): void {
+  if (!enabled) return;
   const kind = typeof ev === 'string' ? ev : ev.kind;
   const intensity = typeof ev === 'string' ? 0.72 : (ev.intensity ?? 0.72);
   const power = typeof ev === 'string' ? intensity : (ev.power ?? intensity);
+  const hitterId = typeof ev === 'string' ? undefined : ev.hitterId;
+  // Si el evento trae hitterId, distinguimos si fue el jugador local u otro jugador
+  const isLocal = !hitterId || !localPlayerId || hitterId === localPlayerId;
 
-  if (kind === 'jump_smash') {
-    gamepadManager.rumble(1.0, 220, enabled);
-  } else if (kind === 'hit_smash') {
-    gamepadManager.rumble(0.92, 170, enabled);
-  } else if (kind === 'hit_perfect') {
-    gamepadManager.rumble(Math.min(1, 0.48 + intensity * 0.3), 105, enabled);
-  } else if (kind === 'hit_rasante' || kind === 'hit_alta' || kind === 'hit_effect') {
-    const scaled = Math.min(0.82, Math.max(0.18, Math.max(intensity, power * 0.85) * 0.82));
-    const ms = Math.round(45 + intensity * 85);
-    gamepadManager.rumble(scaled, ms, enabled);
-  } else if (kind === 'wall_frontis') {
-    if (intensity >= 0.48) {
-      gamepadManager.rumble(Math.min(0.75, 0.28 + intensity * 0.45), Math.round(55 + intensity * 65), enabled);
+  // --- Eventos de otro jugador (rival / compañero) ---
+  if (!isLocal) {
+    if (kind === 'jump_smash') {
+      gamepadManager.rumbleDual(0.56, 0.22, 130, { enabled, priority: 0.56 });
+    } else if (kind === 'hit_smash') {
+      gamepadManager.rumbleDual(0.42, 0.16, 100, { enabled, priority: 0.42 });
+    } else if (kind === 'hit_perfect') {
+      gamepadManager.rumbleDual(0.16, 0.1, 55, { enabled, priority: 0.16 });
+    } else if (kind === 'dive_save') {
+      gamepadManager.rumbleDual(0.18, 0.14, 50, { enabled, priority: 0.18 });
     }
-  } else if (kind === 'wall_back' && intensity >= 0.6) {
-    gamepadManager.rumble(Math.min(0.55, 0.22 + intensity * 0.3), 70, enabled);
-  } else if (kind === 'chapa') {
-    gamepadManager.rumble(0.8, 175, enabled);
-  } else if (kind === 'jump_takeoff') {
-    gamepadManager.rumble(0.32, 65, enabled);
-  } else if (kind === 'jump_land') {
-    gamepadManager.rumble(0.42 + intensity * 0.14, 110, enabled);
-  } else if (kind === 'dive_start') {
-    gamepadManager.rumble(0.55, 130, enabled);
-  } else if (kind === 'dive_save') {
-    gamepadManager.rumble(0.45, 95, enabled);
+    return;
+  }
+
+  // --- Eventos del jugador local y de la cancha ---
+  if (kind === 'jump_smash') {
+    gamepadManager.rumblePattern(
+      [
+        { delayMs: 0, strong: 1.0, weak: 0.95, durationMs: 135 },
+        { delayMs: 115, strong: 0.45, weak: 0.65, durationMs: 95 },
+      ],
+      { enabled, priority: 1.0 },
+    );
+  } else if (kind === 'hit_smash') {
+    gamepadManager.rumbleDual(0.92, 0.85, 170, { enabled, priority: 0.92 });
+  } else if (kind === 'hit_perfect') {
+    gamepadManager.rumbleDual(
+      Math.min(0.65, 0.34 + intensity * 0.26),
+      Math.min(0.92, 0.58 + intensity * 0.3),
+      105,
+      { enabled, priority: 0.78 },
+    );
+  } else if (kind === 'hit_effect') {
+    gamepadManager.rumbleDual(
+      Math.min(0.45, 0.18 + power * 0.22),
+      Math.min(0.75, 0.45 + intensity * 0.26),
+      95,
+      { enabled, priority: 0.62 },
+    );
+  } else if (kind === 'hit_alta') {
+    gamepadManager.rumbleDual(
+      Math.min(0.32, 0.12 + power * 0.18),
+      Math.min(0.5, 0.28 + intensity * 0.2),
+      75,
+      { enabled, priority: 0.48 },
+    );
+  } else if (kind === 'hit_rasante') {
+    const scaled = Math.min(0.78, Math.max(0.22, Math.max(intensity, power * 0.85) * 0.78));
+    const ms = Math.round(48 + intensity * 72);
+    gamepadManager.rumbleDual(scaled * 0.72, scaled, ms, { enabled, priority: scaled });
   } else if (kind === 'hit_weak') {
-    gamepadManager.rumble(0.14, 38, enabled);
+    gamepadManager.rumbleDual(0.06, 0.22, 36, { enabled, priority: 0.25 });
   } else if (kind === 'swing_miss') {
-    gamepadManager.rumble(0.28, 70, enabled);
+    gamepadManager.rumbleDual(0.0, 0.28, 60, { enabled, priority: 0.28 });
+  } else if (kind === 'dive_start') {
+    // Intento de salvada: sensación ligera y ágil de deslizamiento
+    gamepadManager.rumbleDual(0.26, 0.42, 95, { enabled, priority: 0.44 });
+  } else if (kind === 'dive_save') {
+    // Salvada exitosa: impacto nítido distinto a un intento vacío
+    gamepadManager.rumbleDual(0.42, 0.72, 115, { enabled, priority: 0.72 });
+  } else if (kind === 'jump_takeoff') {
+    gamepadManager.rumbleDual(0.16, 0.36, 55, { enabled, priority: 0.36 });
+  } else if (kind === 'jump_land') {
+    gamepadManager.rumbleDual(0.38 + intensity * 0.16, 0.12, 95, { enabled, priority: 0.52 });
+  } else if (kind === 'stamina_low') {
+    gamepadManager.rumblePattern(
+      [
+        { delayMs: 0, strong: 0.0, weak: 0.42, durationMs: 45 },
+        { delayMs: 85, strong: 0.0, weak: 0.42, durationMs: 45 },
+      ],
+      { enabled, priority: 0.42 },
+    );
+  } else if (kind === 'wall_frontis') {
+    if (intensity >= 0.45) {
+      gamepadManager.rumbleDual(
+        Math.min(0.62, 0.2 + intensity * 0.42),
+        Math.min(0.28, 0.08 + intensity * 0.2),
+        Math.round(50 + intensity * 55),
+        { enabled, priority: 0.35 + intensity * 0.25 },
+      );
+    }
+  } else if (kind === 'wall_back' && intensity >= 0.55) {
+    gamepadManager.rumbleDual(Math.min(0.42, 0.18 + intensity * 0.24), 0.08, 65, {
+      enabled,
+      priority: 0.32,
+    });
+  } else if (kind === 'chapa') {
+    gamepadManager.rumblePattern(
+      [
+        { delayMs: 0, strong: 0.7, weak: 0.85, durationMs: 80 },
+        { delayMs: 95, strong: 0.45, weak: 0.6, durationMs: 75 },
+      ],
+      { enabled, priority: 0.85 },
+    );
+  } else if (kind === 'pasa') {
+    gamepadManager.rumbleDual(0.25, 0.48, 95, { enabled, priority: 0.48 });
   }
 }
 
 export default function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<FrontenisScene | null>(null);
+  const offscreenBallUpdaterRef = useRef<OffscreenBallUpdater | null>(null);
   const inputRef = useRef<InputController | null>(null);
   const localEngineRef = useRef<FrontenisMatchEngine | null>(null);
   const onlineStateRef = useRef<MatchState | null>(null);
@@ -286,6 +367,7 @@ export default function App() {
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSoloModal, setShowSoloModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showTipsModal, setShowTipsModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showControlsOverlay, setShowControlsOverlay] = useState(false);
@@ -458,40 +540,35 @@ export default function App() {
 
   // Estado del tutorial interactivo
   const [tutStepIdx, setTutStepIdx] = useState(() => initialSessionRef.current.tutorial.stepIdx);
+  const [tutSubStage, setTutSubStage] = useState(0);
+  const [tutAttempts, setTutAttempts] = useState(0);
   const [tutCompleted, setTutCompleted] = useState(() => initialSessionRef.current.tutorial.completed);
-  const [tutMoveCount, setTutMoveCount] = useState(0);
+  const [tutLiveCue, setTutLiveCue] = useState<TutorialLiveCue | null>(null);
+  const [tutCoachPopup, setTutCoachPopup] = useState<TutorialCoachPopup | null>(null);
   const tutCtxRef = useRef<{
     stepIdx: number;
+    subStage: number;
+    attempts: number;
     completed: boolean;
     reachedMoveTargets: number;
     sprintTicks: number;
-    lastShotType: 'rasante' | 'alta' | null;
-    lastShotHadEffect: boolean;
-    validServes: number;
-    rasanteHits: number;
-    altaHits: number;
-    effectHits: number;
-    leftWallHits: number;
-    jumpCount: number;
-    diveCount: number;
-    maxTutorialRally: number;
+    feedTimer: number;
+    popupTimer: number;
+    popupId: number;
+    ballLaunched: boolean;
     prevBallOwner: string | null;
     prevPhase: string;
   }>({
     stepIdx: 0,
+    subStage: 0,
+    attempts: 0,
     completed: false,
     reachedMoveTargets: 0,
     sprintTicks: 0,
-    lastShotType: null,
-    lastShotHadEffect: false,
-    validServes: 0,
-    rasanteHits: 0,
-    altaHits: 0,
-    effectHits: 0,
-    leftWallHits: 0,
-    jumpCount: 0,
-    diveCount: 0,
-    maxTutorialRally: 0,
+    feedTimer: 0,
+    popupTimer: 0,
+    popupId: 0,
+    ballLaunched: false,
     prevBallOwner: null,
     prevPhase: 'serve_ready',
   });
@@ -659,6 +736,7 @@ export default function App() {
     showPauseModal ||
     showSettingsModal ||
     showRulesModal ||
+    showTipsModal ||
     showControlsOverlay ||
     showSoundtrackModal ||
     showLeaderboardModal ||
@@ -793,6 +871,7 @@ export default function App() {
     inputRef.current?.setFreeLookEnabled(settings.freeLookEnabled);
     inputRef.current?.setTouchMode(touchControlsActive);
     vibrationRef.current = settings.gamepadVibration;
+    gamepadManager.setVibrationEnabled(settings.gamepadVibration);
     sceneRef.current?.setCameraMode(settings.cameraMode);
     sceneRef.current?.setGraphicsQuality(settings.graphicsQuality);
     document.documentElement.dataset.perfMode =
@@ -1018,6 +1097,10 @@ export default function App() {
           setShowRulesModal(false);
           return;
         }
+        if (showTipsModal) {
+          setShowTipsModal(false);
+          return;
+        }
         if (showAuthModal) {
           setShowAuthModal(false);
           return;
@@ -1087,7 +1170,7 @@ export default function App() {
     settings.controlScheme,
   ]);
 
-  // Soporte de mantener presionado el botón de tabla en mando (gamepad)
+  // Soporte de botones de UI en mando (tabla mantenida + cerrar mapa de controles)
   useEffect(() => {
     if (!gamepadInfo.connected) return;
     const isPlaying =
@@ -1096,27 +1179,38 @@ export default function App() {
       screen === 'playing_tutorial' ||
       screen === 'playing_online';
     if (!isPlaying) return;
-    const bind = getBinding(settings.controlBindings, 'gamepad', 'scoreboard');
-    if (!bind) return;
+    const scoreboardBind = getBinding(settings.controlBindings, 'gamepad', 'scoreboard');
+    const helpBind = getBinding(settings.controlBindings, 'gamepad', 'help');
+    if (!scoreboardBind && !helpBind) return;
+
+    const isPadBindHeld = (pad: Gamepad, bind: ReturnType<typeof getBinding>): boolean => {
+      if (!bind) return false;
+      if (bind.kind === 'padButton') return Boolean(pad.buttons[bind.index]?.pressed);
+      if (bind.kind === 'padCombo') {
+        return Boolean(pad.buttons[bind.mod]?.pressed && pad.buttons[bind.index]?.pressed);
+      }
+      return false;
+    };
 
     let raf = 0;
     let lastHeld = false;
+    // Ignorar si el botón de ayuda ya venía pulsado al abrir el overlay (evita cerrarlo al instante)
+    let lastHelpHeld = false;
+    const initPads = navigator.getGamepads?.() ?? [];
+    for (const pad of initPads) {
+      if (pad && isPadBindHeld(pad, helpBind)) {
+        lastHelpHeld = true;
+        break;
+      }
+    }
     const poll = () => {
       const pads = navigator.getGamepads?.() ?? [];
       let held = false;
+      let helpHeld = false;
       for (const pad of pads) {
         if (!pad) continue;
-        if (bind.kind === 'padButton') {
-          if (pad.buttons[bind.index]?.pressed) {
-            held = true;
-            break;
-          }
-        } else if (bind.kind === 'padCombo') {
-          if (pad.buttons[bind.mod]?.pressed && pad.buttons[bind.index]?.pressed) {
-            held = true;
-            break;
-          }
-        }
+        if (isPadBindHeld(pad, scoreboardBind)) held = true;
+        if (isPadBindHeld(pad, helpBind)) helpHeld = true;
       }
       if (held !== lastHeld) {
         lastHeld = held;
@@ -1126,6 +1220,11 @@ export default function App() {
           setShowScoreboardHeld(false);
         }
       }
+      if (helpHeld && !lastHelpHeld && showControlsOverlay) {
+        soundEngine.playUiClick();
+        setShowControlsOverlay(false);
+      }
+      lastHelpHeld = helpHeld;
       raf = requestAnimationFrame(poll);
     };
     raf = requestAnimationFrame(poll);
@@ -1133,7 +1232,7 @@ export default function App() {
       cancelAnimationFrame(raf);
       setShowScoreboardHeld(false);
     };
-  }, [gamepadInfo.connected, screen, settings.controlBindings]);
+  }, [gamepadInfo.connected, screen, settings.controlBindings, showControlsOverlay]);
 
   // Desbloqueo automático de AudioContext + arranque de música en primera interacción del usuario
   useEffect(() => {
@@ -1313,7 +1412,7 @@ export default function App() {
       soundEngine.play(ev);
       sceneRef.current?.onGameEvent(ev);
       replayRecorderRef.current.recordSfx(typeof ev === 'string' ? { kind: ev } : ev);
-      triggerEventVibration(ev, vibrationRef.current);
+      triggerEventVibration(ev, vibrationRef.current, profileRef.current.id);
     };
     const onMatchPoint = ({ winner }: { winner: Team }) => {
       const isSpec = Boolean(
@@ -1325,7 +1424,20 @@ export default function App() {
       soundEngine.play(ev);
       sceneRef.current?.onGameEvent(ev);
       if (!isSpec) {
-        gamepadManager.rumble(won ? 0.45 : 0.65, won ? 110 : 180, vibrationRef.current);
+        if (won) {
+          gamepadManager.rumblePattern(
+            [
+              { delayMs: 0, strong: 0.45, weak: 0.75, durationMs: 95 },
+              { delayMs: 120, strong: 0.78, weak: 0.9, durationMs: 180 },
+            ],
+            { enabled: vibrationRef.current, priority: 0.92 },
+          );
+        } else {
+          gamepadManager.rumbleDual(0.65, 0.22, 200, {
+            enabled: vibrationRef.current,
+            priority: 0.72,
+          });
+        }
       }
     };
     const onMatchOver = ({
@@ -1494,6 +1606,10 @@ export default function App() {
         } else {
           setShowSettingsModal((open) => !open);
         }
+      },
+      onToggleHelp: () => {
+        soundEngine.playUiClick();
+        setShowControlsOverlay((open) => !open);
       },
     });
     inputCtrl.attach(host);
@@ -1840,98 +1956,240 @@ export default function App() {
           }
         }
 
-        // Lógica de progreso del tutorial interactivo
+        // Lógica de progreso del tutorial interactivo (10 fases)
         if (curScreen === 'playing_tutorial' && !tutCtxRef.current.completed) {
           const tc = tutCtxRef.current;
           const localPlayer = snap.players.find((p) => p.id === pid);
           const currentStep = TUTORIAL_STEPS[tc.stepIdx];
+          const inputMode = getTutorialInputMode(touchControlsActive, settingsRef.current.controlScheme);
 
-          // Paso 1: waypoints de movimiento
+          const showCoach = (kind: TutorialCoachPopup['kind'], title: string, message: string, duration = 2.6) => {
+            tc.popupId += 1;
+            tc.popupTimer = duration;
+            setTutCoachPopup({ id: tc.popupId, kind, title, message });
+          };
+
+          if (tc.popupTimer > 0) {
+            tc.popupTimer = Math.max(0, tc.popupTimer - dt);
+            if (tc.popupTimer === 0) setTutCoachPopup(null);
+          }
+
+          const advanceTutorial = (nextSubStage = false) => {
+            soundEngine.play('point_win');
+            if (!currentStep) return;
+            if (nextSubStage && tc.subStage + 1 < currentStep.targetCount) {
+              tc.subStage += 1;
+              tc.attempts = 0;
+              tc.ballLaunched = false;
+              tc.feedTimer = 0.65;
+              setTutSubStage(tc.subStage);
+              setTutAttempts(0);
+              showCoach('success', '¡Bien!', 'Siguiente objetivo de la fase.', 1.6);
+              return;
+            }
+            if (tc.stepIdx + 1 >= TUTORIAL_STEPS.length) {
+              tc.completed = true;
+              setTutCompleted(true);
+              setTutLiveCue(null);
+              scene.setTutorialTarget(null);
+            } else {
+              const prevTitle = currentStep.title;
+              tc.stepIdx += 1;
+              tc.subStage = 0;
+              tc.attempts = 0;
+              tc.sprintTicks = 0;
+              tc.ballLaunched = false;
+              tc.feedTimer = 0.7;
+              setTutStepIdx(tc.stepIdx);
+              setTutSubStage(0);
+              setTutAttempts(0);
+              showCoach('success', `¡${prevTitle} listo!`, TUTORIAL_STEPS[tc.stepIdx].whenToUse, 2.8);
+            }
+          };
+
+          // Preparar pelota para fases de saque / lanzamientos (feed)
+          if (currentStep?.drillKind === 'serve') {
+            if (!tc.ballLaunched) {
+              tc.ballLaunched = true;
+              engine.resetPracticeServe(pid);
+              setTutLiveCue({
+                label: 'Mantén y suelta (45%–85%)',
+                tone: 'lime',
+                glyphs: ['forehand'],
+                holdPrompt: true,
+              });
+            }
+          } else if (currentStep?.drillKind === 'feed' && currentStep.getFeed) {
+            if (tc.feedTimer > 0) {
+              tc.feedTimer = Math.max(0, tc.feedTimer - dt);
+              if (tc.feedTimer === 0 && !tc.ballLaunched) {
+                const feed = currentStep.getFeed(tc.subStage);
+                scene.resetBallTrail();
+                engine.launchPracticeBall({ ...feed, hitFrontis: true });
+                tc.ballLaunched = true;
+                setTutLiveCue({
+                  label: feed.label,
+                  tone:
+                    currentStep.id === 'jump_smash'
+                      ? 'amber'
+                      : currentStep.id === 'dive_save'
+                        ? 'rose'
+                        : currentStep.id === 'effect' || currentStep.id === 'left_wall'
+                          ? 'cyan'
+                          : 'lime',
+                  glyphs:
+                    currentStep.id === 'forehand_backhand'
+                      ? [tc.subStage === 0 ? 'forehand' : 'backhand']
+                      : currentStep.glyphs,
+                  combineWithPlus: currentStep.combineWithPlus,
+                  holdPrompt: currentStep.holdPrompt,
+                  urgent: currentStep.id === 'jump_smash' || currentStep.id === 'dive_save',
+                });
+              }
+            } else if (!tc.ballLaunched) {
+              tc.feedTimer = 0.35;
+            }
+          }
+
+          // Aro guía 3D en cancha
           if (currentStep?.id === 'move' && localPlayer && tc.reachedMoveTargets < TUTORIAL_WAYPOINTS.length) {
             const wp = TUTORIAL_WAYPOINTS[tc.reachedMoveTargets];
             scene.setTutorialTarget(wp);
+            setTutLiveCue({ label: `Aro ${tc.reachedMoveTargets + 1}/2`, tone: 'lime', glyphs: ['move'] });
             if (Math.hypot(localPlayer.x - wp.x, localPlayer.z - wp.z) < 1.35) {
               tc.reachedMoveTargets += 1;
-              setTutMoveCount(tc.reachedMoveTargets);
-              soundEngine.play('point_win');
+              tc.subStage = tc.reachedMoveTargets;
+              setTutSubStage(tc.subStage);
+              if (tc.reachedMoveTargets >= TUTORIAL_WAYPOINTS.length) {
+                advanceTutorial(false);
+              } else {
+                soundEngine.play('point_win');
+              }
             }
+          } else if (currentStep?.drillKind === 'feed' && currentStep.getFeed) {
+            scene.setTutorialTarget(currentStep.getFeed(tc.subStage).guidePos ?? null);
           } else {
             scene.setTutorialTarget(null);
           }
 
           // Paso 2: Sprint
-          if (currentStep?.id === 'sprint' && localPlayer?.sprinting) {
-            tc.sprintTicks += 1;
-          }
-
-          // Pasos de salto y plancha (solo en rally)
-          if (currentStep?.id === 'jump' && localPlayer?.isJumping) {
-            tc.jumpCount += 1;
-          }
-          if (currentStep?.id === 'dive' && localPlayer?.isDiving) {
-            tc.diveCount += 1;
-          }
-
-          // Detectar nuevo golpe ejecutado por el jugador local
-          if (
-            snap.ball.lastHitterId === pid &&
-            (tc.prevBallOwner !== pid || (tc.prevPhase === 'serve_ready' && snap.phase === 'rally'))
-          ) {
-            if (tc.prevPhase === 'serve_ready') {
-              if (currentStep?.id === 'serve') tc.validServes += 1;
-            } else {
-              if (currentStep?.id === 'rasante' && localPlayer?.swingType === 'rasante') {
-                tc.rasanteHits += 1;
-              }
-              if (currentStep?.id === 'alta' && localPlayer?.swingType === 'alta') {
-                tc.altaHits += 1;
-              }
-              if (
-                currentStep?.id === 'effect' &&
-                (snap.ball.spinY < -80 || localPlayer?.effectActive)
-              ) {
-                tc.effectHits += 1;
-              }
-              if (currentStep?.id === 'left_wall' && localPlayer?.aimWall === 'left_wall') {
-                tc.leftWallHits += 1;
+          if (currentStep?.id === 'sprint') {
+            setTutLiveCue({
+              label: 'Sprint + Mover',
+              tone: 'cyan',
+              glyphs: ['sprint', 'move'],
+              combineWithPlus: true,
+            });
+            if (localPlayer?.sprinting) {
+              tc.sprintTicks += 1;
+              if (tc.sprintTicks >= 12) {
+                advanceTutorial(false);
               }
             }
           }
-          if (currentStep?.id === 'rally' && snap.rallyCount > tc.maxTutorialRally) {
-            tc.maxTutorialRally = snap.rallyCount;
+
+          // Detectar golpe ejecutado por el jugador local
+          const didLocalHit =
+            snap.ball.lastHitterId === pid &&
+            (tc.prevBallOwner !== pid || (tc.prevPhase === 'serve_ready' && snap.phase === 'rally'));
+
+          if (didLocalHit && currentStep) {
+            if (currentStep.id === 'serve' && tc.prevPhase === 'serve_ready') {
+              advanceTutorial(false);
+            } else if (currentStep.id === 'forehand_backhand') {
+              const expected = tc.subStage === 0 ? 'forehand' : 'backhand';
+              if (localPlayer?.swingSide === expected) {
+                advanceTutorial(true);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach(
+                  'retry',
+                  tc.subStage === 0 ? 'Usa Derecha' : 'Usa Revés',
+                  currentStep.struggleHint[inputMode],
+                );
+              }
+            } else if (currentStep.id === 'power_charge') {
+              if ((snap.ball.speedKmh ?? 0) >= 92 || (localPlayer?.chargeLevel ?? 0) >= 0.55) {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Carga un poco más', currentStep.struggleHint[inputMode]);
+              }
+            } else if (currentStep.id === 'lob') {
+              if (localPlayer?.swingType === 'alta') {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Faltó Globo', currentStep.struggleHint[inputMode]);
+              }
+            } else if (currentStep.id === 'effect') {
+              if (snap.ball.spinY < -60 || localPlayer?.effectActive) {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Sin Efecto +', currentStep.struggleHint[inputMode]);
+              }
+            } else if (currentStep.id === 'left_wall') {
+              if (localPlayer?.aimWall === 'left_wall') {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Apunta a la pared izq.', currentStep.struggleHint[inputMode]);
+              }
+            } else if (currentStep.id === 'jump_smash') {
+              if (localPlayer?.isJumping || snap.ball.lastShotQuality === 'remate') {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Salta antes de golpear', currentStep.struggleHint[inputMode]);
+              }
+            } else if (currentStep.id === 'dive_save') {
+              if (localPlayer?.isDiving || snap.ball.lastShotLabel?.toLowerCase().includes('salv')) {
+                advanceTutorial(false);
+              } else {
+                tc.attempts += 1;
+                setTutAttempts(tc.attempts);
+                tc.ballLaunched = false;
+                tc.feedTimer = 0.85;
+                showCoach('retry', 'Usa Salvar (Plancha)', currentStep.struggleHint[inputMode]);
+              }
+            }
           }
+
+          // Reintento automático si una bola lanzada termina en punto perdido / serve_ready
+          if (
+            currentStep?.drillKind === 'feed' &&
+            tc.ballLaunched &&
+            tc.feedTimer <= 0 &&
+            (snap.phase === 'point_over' || snap.phase === 'serve_ready')
+          ) {
+            tc.attempts += 1;
+            setTutAttempts(tc.attempts);
+            tc.ballLaunched = false;
+            tc.feedTimer = 0.9;
+            showCoach('retry', '¡Otra vez!', currentStep.struggleHint[inputMode]);
+          }
+
           tc.prevBallOwner = snap.ball.lastHitterId;
           tc.prevPhase = snap.phase;
-
-          if (currentStep) {
-            const checkCtx: TutorialCheckContext = {
-              state: snap,
-              localId: pid,
-              input: sampled,
-              reachedMoveTargets: tc.reachedMoveTargets,
-              sprintTicks: tc.sprintTicks,
-              lastShotType: tc.lastShotType,
-              lastShotHadEffect: tc.lastShotHadEffect,
-              validServes: tc.validServes,
-              rasanteHits: tc.rasanteHits,
-              altaHits: tc.altaHits,
-              effectHits: tc.effectHits,
-              leftWallHits: tc.leftWallHits,
-              jumpCount: tc.jumpCount,
-              diveCount: tc.diveCount,
-              maxTutorialRally: tc.maxTutorialRally,
-            };
-            if (currentStep.check(checkCtx)) {
-              soundEngine.play('point_win');
-              if (tc.stepIdx + 1 >= TUTORIAL_STEPS.length) {
-                tc.completed = true;
-                setTutCompleted(true);
-              } else {
-                tc.stepIdx += 1;
-                setTutStepIdx(tc.stepIdx);
-              }
-            }
-          }
         } else {
           scene.setTutorialTarget(null);
         }
@@ -2280,6 +2538,9 @@ export default function App() {
         scene.setCourtTheme(activeCourtThemeRef.current);
         scene.setLightingPreset(activeLightingPresetRef.current);
         scene.setAssistsEnabled(assistsEnabledRef.current);
+        scene.setOffscreenBallCallback((ballState) => {
+          offscreenBallUpdaterRef.current?.(ballState);
+        });
 
         inputCtrl.setAimResolvers({
           screenToAim: (ndcX, ndcY, playerZ, allowLeftWall, allowFreeAim, playerPos) =>
@@ -2701,13 +2962,26 @@ export default function App() {
           if (!isTutorial) {
             replayRecorderRef.current.recordSfx(typeof ev === 'string' ? { kind: ev } : ev);
           }
-          triggerEventVibration(ev, vibrationRef.current);
+          triggerEventVibration(ev, vibrationRef.current, profileRef.current.id);
         },
         onPoint: (winner) => {
           const ev = winner === 'A' ? 'point_win' : 'point_lose';
           soundEngine.play(ev);
           sceneRef.current?.onGameEvent(ev);
-          gamepadManager.rumble(winner === 'A' ? 0.45 : 0.65, winner === 'A' ? 110 : 180, vibrationRef.current);
+          if (winner === 'A') {
+            gamepadManager.rumblePattern(
+              [
+                { delayMs: 0, strong: 0.3, weak: 0.55, durationMs: 70 },
+                { delayMs: 90, strong: 0.22, weak: 0.42, durationMs: 65 },
+              ],
+              { enabled: vibrationRef.current, priority: 0.62 },
+            );
+          } else {
+            gamepadManager.rumbleDual(0.55, 0.18, 160, {
+              enabled: vibrationRef.current,
+              priority: 0.58,
+            });
+          }
         },
         onMatchOver: (winner) => {
           const won = winner === 'A';
@@ -2740,25 +3014,24 @@ export default function App() {
       if (isTutorial) {
         tutCtxRef.current = {
           stepIdx: 0,
+          subStage: 0,
+          attempts: 0,
           completed: false,
           reachedMoveTargets: 0,
           sprintTicks: 0,
-          lastShotType: null,
-          lastShotHadEffect: false,
-          validServes: 0,
-          rasanteHits: 0,
-          altaHits: 0,
-          effectHits: 0,
-          leftWallHits: 0,
-          jumpCount: 0,
-          diveCount: 0,
-          maxTutorialRally: 0,
+          feedTimer: 0,
+          popupTimer: 0,
+          popupId: 0,
+          ballLaunched: false,
           prevBallOwner: null,
           prevPhase: 'serve_ready',
         };
         setTutStepIdx(0);
+        setTutSubStage(0);
+        setTutAttempts(0);
         setTutCompleted(false);
-        setTutMoveCount(0);
+        setTutLiveCue(null);
+        setTutCoachPopup(null);
         introActiveRef.current = false;
         setIntroUI(null);
         setScreen('playing_tutorial');
@@ -2886,7 +3159,7 @@ export default function App() {
         onSfx: (ev) => {
           soundEngine.play(ev);
           sceneRef.current?.onGameEvent(ev);
-          triggerEventVibration(ev, vibrationRef.current);
+          triggerEventVibration(ev, vibrationRef.current, profileRef.current.id);
         },
       });
       engine.setPracticeMode(true, wallOnly);
@@ -3005,17 +3278,26 @@ export default function App() {
             soundEngine.play(ev);
             sceneRef.current?.onGameEvent(ev);
             replayRecorderRef.current.recordSfx(typeof ev === 'string' ? { kind: ev } : ev);
-            triggerEventVibration(ev, vibrationRef.current);
+            triggerEventVibration(ev, vibrationRef.current, profileRef.current.id);
           },
           onPoint: (winner) => {
             const ev = winner === 'A' ? 'point_win' : 'point_lose';
             soundEngine.play(ev);
             sceneRef.current?.onGameEvent(ev);
-            gamepadManager.rumble(
-              winner === 'A' ? 0.45 : 0.65,
-              winner === 'A' ? 110 : 180,
-              vibrationRef.current,
-            );
+            if (winner === 'A') {
+              gamepadManager.rumblePattern(
+                [
+                  { delayMs: 0, strong: 0.3, weak: 0.55, durationMs: 70 },
+                  { delayMs: 90, strong: 0.22, weak: 0.42, durationMs: 65 },
+                ],
+                { enabled: vibrationRef.current, priority: 0.62 },
+              );
+            } else {
+              gamepadManager.rumbleDual(0.55, 0.18, 160, {
+                enabled: vibrationRef.current,
+                priority: 0.58,
+              });
+            }
           },
           onMatchOver: (winner) => {
             const won = winner === 'A';
@@ -3260,6 +3542,7 @@ export default function App() {
           onPractice={handleStartPracticeWithTransition}
           onTutorial={handleStartTutorialWithTransition}
           onRules={() => setShowRulesModal(true)}
+          onTips={() => setShowTipsModal(true)}
           onSettings={() => setShowSettingsModal(true)}
           onLeaderboard={() => setShowLeaderboardModal(true)}
           onEditProfile={() => setShowProfileModal(true)}
@@ -3426,6 +3709,7 @@ export default function App() {
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}
             touchControlsActive={touchControlsActive}
+            offscreenBallUpdaterRef={offscreenBallUpdaterRef}
             onToggleCamera={() => {
               soundEngine.playUiClick();
               setSettings((s) => ({
@@ -3498,6 +3782,7 @@ export default function App() {
               cameraMode={settings.cameraMode}
               layout={settings.touchLayout}
               sprintMode={settings.touchSprintMode}
+              joystickMode={settings.touchJoystickMode}
               hapticsEnabled={settings.gamepadVibration}
               staminaPct={Math.round(localPlayer?.stamina ?? 100)}
               requiredSide={assistsEnabled ? requiredSide : 'either'}
@@ -3508,6 +3793,11 @@ export default function App() {
               isCharging={serveChargeUI.charging}
               chargingPower={serveChargeUI.power}
               chargingSide={serveChargeUI.side}
+              highlightControls={
+                screen === 'playing_tutorial'
+                  ? TUTORIAL_STEPS[Math.min(tutStepIdx, TUTORIAL_STEPS.length - 1)]?.touchHighlight ?? []
+                  : []
+              }
             />
           );
         })()}
@@ -3688,18 +3978,60 @@ export default function App() {
       {screen === 'playing_tutorial' && (
         <TutorialOverlay
           stepIndex={tutStepIdx}
+          subStage={tutSubStage}
+          attempts={tutAttempts}
           completed={tutCompleted}
           controlScheme={settings.controlScheme}
           controlBindings={settings.controlBindings}
-          reachedMoveTargets={tutMoveCount}
-          onSkipStep={() => {
-            if (tutStepIdx + 1 >= TUTORIAL_STEPS.length) {
+          touchControlsActive={touchControlsActive}
+          liveCue={tutLiveCue}
+          coachPopup={tutCoachPopup}
+          onSelectStep={(idx) => {
+            if (idx >= TUTORIAL_STEPS.length) {
               tutCtxRef.current.completed = true;
               setTutCompleted(true);
-            } else {
-              tutCtxRef.current.stepIdx = tutStepIdx + 1;
-              setTutStepIdx(tutStepIdx + 1);
+              setTutLiveCue(null);
+              return;
             }
+            const clamped = Math.max(0, Math.min(idx, TUTORIAL_STEPS.length - 1));
+            tutCtxRef.current.stepIdx = clamped;
+            tutCtxRef.current.subStage = 0;
+            tutCtxRef.current.attempts = 0;
+            tutCtxRef.current.reachedMoveTargets = 0;
+            tutCtxRef.current.sprintTicks = 0;
+            tutCtxRef.current.ballLaunched = false;
+            tutCtxRef.current.feedTimer = 0.2;
+            setTutStepIdx(clamped);
+            setTutSubStage(0);
+            setTutAttempts(0);
+            setTutLiveCue(null);
+            setTutCoachPopup(null);
+          }}
+          onRepeatDrill={() => {
+            tutCtxRef.current.ballLaunched = false;
+            tutCtxRef.current.feedTimer = 0.1;
+          }}
+          onRestartAll={() => {
+            tutCtxRef.current = {
+              stepIdx: 0,
+              subStage: 0,
+              attempts: 0,
+              completed: false,
+              reachedMoveTargets: 0,
+              sprintTicks: 0,
+              feedTimer: 0,
+              popupTimer: 0,
+              popupId: 0,
+              ballLaunched: false,
+              prevBallOwner: null,
+              prevPhase: 'serve_ready',
+            };
+            setTutStepIdx(0);
+            setTutSubStage(0);
+            setTutAttempts(0);
+            setTutCompleted(false);
+            setTutLiveCue(null);
+            setTutCoachPopup(null);
           }}
           onFinish={handleExitToMenu}
         />
@@ -3815,6 +4147,15 @@ export default function App() {
       )}
 
       {showRulesModal && <RulesModal onClose={() => setShowRulesModal(false)} />}
+
+      {showTipsModal && (
+        <TipsModal
+          controlScheme={settings.controlScheme}
+          controlBindings={settings.controlBindings}
+          touchControlsActive={touchControlsActive}
+          onClose={() => setShowTipsModal(false)}
+        />
+      )}
 
       {showSettingsModal && (
         <SettingsModal

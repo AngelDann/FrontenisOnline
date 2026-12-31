@@ -1,5 +1,6 @@
 import { getBallPhysics, type LightingPreset, type SfxEvent, type SfxKind } from '@frontenis/shared';
 import type { MusicPlaybackSnapshot } from '../components/SoundtrackModal';
+import { gamepadManager } from '../game/GamepadManager';
 import { AudioTrackPlayer } from './audioTrackPlayer';
 import { CrowdAudio } from './crowdAudio';
 import { MusicEngine, type MusicIntensity, type MusicTrack } from './musicEngine';
@@ -1040,6 +1041,7 @@ class SoundEngine {
   }
 
   public playUiClick(): void {
+    gamepadManager.rumbleUi('click');
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxGain) return;
     this.tone(ctx, this.sfxGain, 640, ctx.currentTime, 0.045, 0.065, 'sine');

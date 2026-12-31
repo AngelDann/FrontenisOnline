@@ -9,10 +9,12 @@ import {
 import {
   BookOpen,
   Bot,
+  ChevronLeft,
   ChevronRight,
   Gamepad2,
   Globe,
   GraduationCap,
+  Lightbulb,
   ListMusic,
   LogIn,
   Music,
@@ -28,7 +30,9 @@ import {
   UserPen,
   VolumeX,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { getCourtThemeInfo } from '../lib/courtThemes';
+import { GAME_TIPS, TIP_CATEGORY_META, getInitialTipIndex } from '../lib/gameTips';
 import { getLightingPresetInfo } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
@@ -66,6 +70,7 @@ interface MainMenuProps {
   onPractice: () => void;
   onTutorial: () => void;
   onRules: () => void;
+  onTips: () => void;
   onSettings: () => void;
   onLeaderboard: () => void;
   onEditProfile: () => void;
@@ -100,6 +105,7 @@ export function MainMenu({
   onPractice,
   onTutorial,
   onRules,
+  onTips,
   onSettings,
   onLeaderboard,
   onEditProfile,
@@ -117,6 +123,16 @@ export function MainMenu({
   const activeCourt = getCourtThemeInfo(courtTheme);
   const lightingMeta = getLightingPresetInfo(lightingPreset);
   const LightingIcon = lightingMeta.icon;
+
+  const [tipIndex, setTipIndex] = useState(() => getInitialTipIndex());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setTipIndex((i) => (i + 1) % GAME_TIPS.length);
+    }, 7500);
+    return () => window.clearInterval(id);
+  }, []);
+  const activeTip = GAME_TIPS[tipIndex % GAME_TIPS.length];
+  const tipMeta = TIP_CATEGORY_META[activeTip.category];
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between gap-3 [@media(max-height:520px)]:gap-1.5 p-3.5 sm:p-5 md:p-9 [@media(max-height:520px)]:p-2.5 safe-area-inset overflow-y-auto scroll-thin pointer-events-none">
@@ -428,8 +444,60 @@ export function MainMenu({
         </div>
       </div>
 
-      {/* Mini reproductor compacto en esquina inferior derecha (estilo Rocket League) */}
-      <div className="flex items-center justify-end pointer-events-none [@media(max-height:520px)]:fixed [@media(max-height:520px)]:bottom-2.5 [@media(max-height:520px)]:right-2.5 [@media(max-height:520px)]:z-30">
+      {/* Fila inferior: Consejos tácticos a la izquierda + Mini reproductor a la derecha */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 pointer-events-none shrink-0">
+        {/* Tarjeta compacta de Consejos rotativos (clic abre guía completa) */}
+        <div className="pointer-events-auto [@media(max-height:520px)]:hidden w-full sm:w-auto sm:max-w-md rounded-2xl hud-glass border border-white/15 hover:border-amber-300/45 shadow-hud px-3 py-2 flex items-center gap-2.5 transition">
+          <button
+            type="button"
+            onClick={click(onTips)}
+            className="flex items-start gap-2.5 min-w-0 flex-1 text-left group"
+            title="Abrir todos los consejos de cancha"
+          >
+            <span className="w-7 h-7 rounded-xl bg-amber-400/15 border border-amber-300/35 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
+              <Lightbulb className="w-3.5 h-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`px-1.5 py-0.2 rounded-full border text-[8.5px] font-extrabold uppercase tracking-wider shrink-0 ${tipMeta.badgeClass}`}
+                >
+                  {tipMeta.label}
+                </span>
+                <span className="font-display text-xs font-bold text-white group-hover:text-limefront truncate transition">
+                  {activeTip.title}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-snug line-clamp-2 sm:line-clamp-1 mt-0.5">
+                {activeTip.summary}
+              </p>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-0.5 pl-1.5 border-l border-white/10 shrink-0">
+            <button
+              type="button"
+              onClick={click(() => setTipIndex((i) => (i - 1 + GAME_TIPS.length) % GAME_TIPS.length))}
+              className="w-6 h-6 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition"
+              title="Consejo anterior"
+              aria-label="Consejo anterior"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={click(() => setTipIndex((i) => (i + 1) % GAME_TIPS.length))}
+              className="w-6 h-6 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition"
+              title="Siguiente consejo"
+              aria-label="Siguiente consejo"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mini reproductor compacto en esquina inferior derecha (estilo Rocket League) */}
+        <div className="flex items-center justify-end pointer-events-none [@media(max-height:520px)]:fixed [@media(max-height:520px)]:bottom-2.5 [@media(max-height:520px)]:right-2.5 [@media(max-height:520px)]:z-30">
         <div
           className="pointer-events-auto inline-flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-full hud-glass shadow-hud max-w-full"
           style={{ borderColor: `${playback.track.accentColor}44` }}
@@ -491,6 +559,7 @@ export function MainMenu({
               <ListMusic className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
         </div>
       </div>
     </div>
