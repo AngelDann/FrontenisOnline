@@ -1,6 +1,6 @@
 import cors from 'cors';
 import express from 'express';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -177,15 +177,47 @@ setInterval(() => {
   userStore.pruneExpiredSessions();
 }, 60 * 60 * 1000).unref();
 
+const clientDist = path.resolve(__dirname, '../../client/dist');
+
+function loadClientBuildId(): string | null {
+  try {
+    const versionPath = path.join(clientDist, 'version.json');
+    if (existsSync(versionPath)) {
+      const parsed = JSON.parse(readFileSync(versionPath, 'utf-8')) as { buildId?: unknown };
+      if (typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
+        return parsed.buildId.trim();
+      }
+    }
+  } catch {
+    // Ignorar error de lectura si no existe version.json
+  }
+  const envBuild = process.env.BUILD_ID?.trim();
+  return envBuild || null;
+}
+
+const SERVER_BUILD_ID = loadClientBuildId();
+
+function setNoCacheHeaders(res: express.Response): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+}
+
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'frontenis-online-server',
+    buildId: SERVER_BUILD_ID,
     database: 'sqlite',
     rooms: roomManager.getRoomCount(),
     users: userStore.getUserCount(),
     uptimeSec: Math.round(process.uptime()),
   });
+});
+
+app.get('/api/version', (_req, res) => {
+  setNoCacheHeaders(res);
+  res.json({ buildId: SERVER_BUILD_ID });
 });
 
 app.get('/api/auth/check-username', (req, res) => {
@@ -351,8 +383,8 @@ app.get('/api/rooms', (_req, res) => {
   res.json({ rooms: roomManager.listPublicRooms() });
 });
 
-// En producción, servir el build de Vite con caché agresiva en assets con hash para carga instantánea en cliente
-const clientDist = path.resolve(__dirname, '../../client/dist');
+// En producción, servir el build de Vite con caché agresiva solo en assets con hash
+// y sin caché en index.html / version.json para que los deploys se reflejen de inmediato.
 if (existsSync(clientDist)) {
   app.use(
     '/assets',
@@ -363,16 +395,26 @@ if (existsSync(clientDist)) {
   );
   app.use(
     express.static(clientDist, {
+      index: false,
       maxAge: '1h',
+      setHeaders: (res, filePath) => {
+        const base = path.basename(filePath);
+        if (base === 'index.html' || base === 'version.json') {
+          setNoCacheHeaders(res);
+        }
+      },
     }),
   );
   app.get('*', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
+    setNoCacheHeaders(res);
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
 
 io.on('connection', (socket) => {
+  if (SERVER_BUILD_ID) {
+    socket.emit('server:version', { buildId: SERVER_BUILD_ID });
+  }
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const authPayload = socket.handshake.auth as { token?: unknown } | undefined;
   const handshakeToken =

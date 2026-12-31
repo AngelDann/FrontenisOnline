@@ -107,6 +107,8 @@ import {
 } from './lib/sessionState';
 import { getSocket, type TypedSocket } from './lib/network';
 import { ConnectionBanners, type RejoinOffer } from './components/ConnectionBanners';
+import { UpdateBanner } from './components/UpdateBanner';
+import { fetchRemoteBuildId, isNewerBuild, reloadToLatestVersion } from './lib/appVersion';
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
 import { getBinding } from './lib/controls';
 import { getCourtThemeInfo } from './lib/courtThemes';
@@ -236,6 +238,8 @@ export default function App() {
   const activeRoomCodeRef = useRef<string | null>(initialSessionRef.current.activeRoomCode);
 
   const [screen, setScreen] = useState<Screen>('menu');
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
   const [sceneLoadState, setSceneLoadState] = useState<{
     status: SceneLoadStatus;
     progress: number;
@@ -1352,8 +1356,15 @@ export default function App() {
       }
     };
 
+    const onServerVersion = ({ buildId }: { buildId: string }) => {
+      if (isNewerBuild(buildId)) {
+        setUpdateAvailable(true);
+      }
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
+    socket.on('server:version', onServerVersion);
     socket.on('room:updated', onRoomUpdated);
     socket.on('room:returned_to_lobby', onRoomReturnedToLobby);
     socket.on('room:chat_message', onRoomChatMessage);
@@ -1377,6 +1388,7 @@ export default function App() {
       clearInterval(pingTimer);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
+      socket.off('server:version', onServerVersion);
       socket.off('room:updated', onRoomUpdated);
       socket.off('room:returned_to_lobby', onRoomReturnedToLobby);
       socket.off('room:chat_message', onRoomChatMessage);
@@ -1387,6 +1399,44 @@ export default function App() {
       socket.off('match:over', onMatchOver);
     };
   }, []);
+
+  // Detectar despliegues nuevos al volver a la pestaña o periódicamente (incluso sin socket activo)
+  useEffect(() => {
+    if (updateAvailable) return;
+    let active = true;
+    let lastCheckedAt = 0;
+
+    const checkVersion = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < 30_000) return;
+      lastCheckedAt = now;
+      const remoteBuildId = await fetchRemoteBuildId();
+      if (active && isNewerBuild(remoteBuildId)) {
+        setUpdateAvailable(true);
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkVersion();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkVersion(true);
+      }
+    }, 3 * 60 * 1000);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.clearInterval(timer);
+    };
+  }, [updateAvailable]);
 
   // Sincronizar rango y puntos actuales del jugador para el menú principal
   useEffect(() => {
@@ -3271,6 +3321,17 @@ export default function App() {
         }}
         onDismissRejoin={() => setRejoinOffer(null)}
       />
+      {updateAvailable &&
+        !updateDismissed &&
+        screen !== 'playing_local' &&
+        screen !== 'playing_practice' &&
+        screen !== 'playing_tutorial' &&
+        screen !== 'playing_online' && (
+          <UpdateBanner
+            onReload={reloadToLatestVersion}
+            onDismiss={() => setUpdateDismissed(true)}
+          />
+        )}
       {screen === 'playing_online' && room && (
         <RoomChat
           messages={chatMessages}

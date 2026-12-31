@@ -606,6 +606,7 @@ export interface ClientToServerEvents {
 }
 
 export interface ServerToClientEvents {
+  'server:version': (payload: { buildId: string }) => void;
   'room:updated': (room: RoomState) => void;
   'room:closed': (reason: string) => void;
   'room:returned_to_lobby': () => void;
