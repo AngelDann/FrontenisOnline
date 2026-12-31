@@ -11,7 +11,7 @@ export type RuleSet = 'olimpico' | 'preolimpico';
 export type MatchFormat = 'quick7' | 'set15' | 'official_bo3';
 export type ShotType = 'rasante' | 'alta';
 export type SwingSide = 'forehand' | 'backhand';
-export type AimWall = 'frontis' | 'left_wall';
+export type AimWall = 'frontis' | 'left_wall' | 'free';
 export type ShotQuality = 'malo' | 'regular' | 'bueno' | 'perfecto' | 'remate';
 export type BotDifficulty = 'facil' | 'medio' | 'dificil';
 export type ControlScheme = 'mouse-keyboard' | 'keyboard-only' | 'gamepad';
@@ -295,8 +295,11 @@ export interface PlayerInput {
   moveZ: number; // -1 frontis, +1 rebote
   aimX: number; // -1 pared izquierda, 0 centro, +1 derecha
   aimY: number; // -1 bajo, 0 medio, +1 alto
-  aimWall?: AimWall; // 'frontis' o 'left_wall' (dos paredes)
+  aimWall?: AimWall; // 'frontis', 'left_wall' (dos paredes) o 'free' (dirección 3D libre)
   aimWallZ?: number; // coordenada Z objetivo sobre la pared izquierda
+  aimDirX?: number; // dirección 3D normalizada cuando aimWall === 'free'
+  aimDirY?: number;
+  aimDirZ?: number;
   sprintHeld?: boolean; // true mientras mantiene botón de correr (Sprint)
   jumpRequested?: boolean; // true al pulsar Espacio para saltar y rematar en el aire
   diveRequested?: boolean; // true al pulsar C para lanzarse al suelo y salvar una pelota baja
@@ -359,6 +362,9 @@ export interface PlayerState {
   aimY: number;
   aimWall: AimWall;
   aimWallZ: number;
+  aimDirX?: number;
+  aimDirY?: number;
+  aimDirZ?: number;
   effectActive: boolean;
   hitCooldown: number;
 }

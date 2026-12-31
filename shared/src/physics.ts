@@ -378,9 +378,6 @@ export function stepBallPhysics(
         };
       }
       ball.z = COURT_LENGTH - r;
-      if (!ball.hitFrontis) {
-        return { fault: 'no_llego', pasa: false, events };
-      }
       const backImpactSpeed = Math.abs(ball.vz);
       const backSpeedKmh = speedToKmh(ball.vx, ball.vy, ball.vz);
       resolvePlaneBounce3D(ball, 0, 0, -1, bp, bp.concrete);
@@ -394,6 +391,9 @@ export function stepBallPhysics(
         speedKmh: backSpeedKmh,
         ballType: resolvedBallType,
       });
+      if (!ball.hitFrontis) {
+        return { fault: 'no_llego', pasa: false, events };
+      }
     }
 
     // Si se sale demasiado a la contracancha y cae o sigue de largo
@@ -811,8 +811,31 @@ export interface ComputedShot {
   swingSide: SwingSide;
 }
 
+function computeFreeDirectionVelocity(
+  aimDirX: number | undefined,
+  aimDirY: number | undefined,
+  aimDirZ: number | undefined,
+  launchSpeed: number,
+): { vx: number; vy: number; vz: number; ndx: number; ndy: number; ndz: number } | null {
+  if (aimDirX === undefined || aimDirY === undefined || aimDirZ === undefined) return null;
+  const len = Math.hypot(aimDirX, aimDirY, aimDirZ);
+  if (!Number.isFinite(len) || len < 1e-4) return null;
+  const ndx = aimDirX / len;
+  const ndy = aimDirY / len;
+  const ndz = aimDirZ / len;
+  return {
+    vx: ndx * launchSpeed,
+    vy: ndy * launchSpeed,
+    vz: ndz * launchSpeed,
+    ndx,
+    ndy,
+    ndz,
+  };
+}
+
 /**
- * Calcula la velocidad balística inicial (compensada por arrastre cuadrático) para impactar el frontis.
+ * Calcula la velocidad balística inicial (compensada por arrastre cuadrático) para impactar el frontis,
+ * la pared izquierda o una dirección 3D libre.
  */
 export function computeShotVelocity(params: {
   x: number;
@@ -823,6 +846,9 @@ export function computeShotVelocity(params: {
   aimY: number;
   aimWall?: AimWall;
   aimWallZ?: number;
+  aimDirX?: number;
+  aimDirY?: number;
+  aimDirZ?: number;
   effectActive: boolean;
   isServe: boolean;
   ruleSet: RuleSet;
@@ -845,6 +871,9 @@ export function computeShotVelocity(params: {
     aimY,
     aimWall = 'frontis',
     aimWallZ = 0,
+    aimDirX,
+    aimDirY,
+    aimDirZ,
     effectActive,
     isServe,
     ruleSet,
@@ -952,18 +981,24 @@ export function computeShotVelocity(params: {
     const spinZ =
       (effectActive ? (swingSide === 'backhand' ? 120 : -120) : 0) * bp.spinGenerationMult;
 
-    const { vx, vy, vz } = solveDragCompensatedVelocity({
-      x,
-      y,
-      z,
-      targetX,
-      targetY,
-      launchSpeedZ,
-      spinX,
-      spinY,
-      spinZ,
-      bp,
-    });
+    const freeVel =
+      aimWall === 'free'
+        ? computeFreeDirectionVelocity(aimDirX, aimDirY, aimDirZ, launchSpeedZ)
+        : null;
+    const { vx, vy, vz } =
+      freeVel ??
+      solveDragCompensatedVelocity({
+        x,
+        y,
+        z,
+        targetX,
+        targetY,
+        launchSpeedZ,
+        spinX,
+        spinY,
+        spinZ,
+        bp,
+      });
 
     let label: string;
     if (power < 0.25) {
@@ -980,6 +1015,7 @@ export function computeShotVelocity(params: {
       label = `Saque · ${sideLabel}`;
     }
 
+    const serveDirX = freeVel ? freeVel.ndx : clampedAimX;
     return {
       vx,
       vy,
@@ -992,13 +1028,13 @@ export function computeShotVelocity(params: {
         ? swingSide === 'backhand'
           ? 'down-left'
           : 'down-right'
-        : clampedAimX < -0.25
+        : serveDirX < -0.25
           ? 'left'
-          : clampedAimX > 0.25
+          : serveDirX > 0.25
             ? 'right'
             : 'center',
-      targetX,
-      targetY,
+      targetX: freeVel ? x + freeVel.ndx * 12 : targetX,
+      targetY: freeVel ? Math.max(0, y + freeVel.ndy * 12) : targetY,
       quality: resolvedQuality,
       swingSide,
     };
@@ -1022,21 +1058,28 @@ export function computeShotVelocity(params: {
     const spinY = 25 * bp.spinGenerationMult;
     const spinZ = 0;
 
-    const { vx, vy, vz } = solveDragCompensatedVelocity({
-      x,
-      y: Math.max(0.45, y),
-      z,
-      targetX: diveTargetX,
-      targetY: diveTargetY,
-      launchSpeedZ,
-      spinX,
-      spinY,
-      spinZ,
-      bp,
-    });
+    const freeVel =
+      aimWall === 'free'
+        ? computeFreeDirectionVelocity(aimDirX, aimDirY, aimDirZ, launchSpeedZ)
+        : null;
+    const { vx, vy, vz } =
+      freeVel ??
+      solveDragCompensatedVelocity({
+        x,
+        y: Math.max(0.45, y),
+        z,
+        targetX: diveTargetX,
+        targetY: diveTargetY,
+        launchSpeedZ,
+        spinX,
+        spinY,
+        spinZ,
+        bp,
+      });
 
+    const diveDirX = freeVel ? freeVel.ndx : clampedAimX;
     const dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right' =
-      clampedAimX < -0.25 ? 'left' : clampedAimX > 0.25 ? 'right' : 'center';
+      diveDirX < -0.25 ? 'left' : diveDirX > 0.25 ? 'right' : 'center';
 
     return {
       vx,
@@ -1047,8 +1090,8 @@ export function computeShotVelocity(params: {
       spinZ,
       label: `¡Salvada! · ${sideLabel}`,
       dir,
-      targetX: diveTargetX,
-      targetY: diveTargetY,
+      targetX: freeVel ? x + freeVel.ndx * 10 : diveTargetX,
+      targetY: freeVel ? Math.max(0, y + freeVel.ndy * 10) : diveTargetY,
       quality: 'malo',
       swingSide,
     };
@@ -1106,7 +1149,12 @@ export function computeShotVelocity(params: {
       isCleanJumpSmash ? 1.24 : 1.28,
       isCleanJumpSmash ? 2.45 : resolvedQuality === 'remate' ? 2.75 : 8.5,
     );
-    const heightSpeedMod = targetY > 5.0 ? clamp(1.0 - (targetY - 5.0) * 0.04, 0.82, 1.0) : 1.0;
+    const heightSpeedMod =
+      aimWall === 'free'
+        ? 1.0
+        : targetY > 5.0
+          ? clamp(1.0 - (targetY - 5.0) * 0.04, 0.82, 1.0)
+          : 1.0;
     const depthBoost = clamp((z - 14) * 0.48, 0, 11.5);
     launchSpeedZ =
       (31.0 + depthBoost + (effectActive ? -1.8 : 0)) *
@@ -1173,6 +1221,45 @@ export function computeShotVelocity(params: {
     14.0,
     isCleanJumpSmash ? bp.maxSmashSpeed : bp.maxLaunchSpeed,
   );
+
+  // Tiro libre en la dirección 3D exacta a la que apunta el jugador (cámara libre)
+  if (aimWall === 'free') {
+    const freeVel = computeFreeDirectionVelocity(aimDirX, aimDirY, aimDirZ, launchSpeedZ);
+    if (freeVel) {
+      let dir: 'left' | 'center' | 'right' | 'down-left' | 'down-right' = 'center';
+      if (effectActive) {
+        dir = swingSide === 'backhand' ? 'down-left' : 'down-right';
+      } else if (freeVel.ndx < -0.25) {
+        dir = 'left';
+      } else if (freeVel.ndx > 0.25) {
+        dir = 'right';
+      }
+
+      const touchTag = isDropTouch ? 'Dejada · ' : '';
+      const qualityTag = isCleanJumpSmash
+        ? 'Remate Aéreo'
+        : isJumpSmash
+          ? `Aéreo · ${SHOT_QUALITY_META[resolvedQuality].short}`
+          : SHOT_QUALITY_META[resolvedQuality].short;
+      const spinTag = effectActive ? ' · Efecto' : '';
+      const label = `Libre · ${touchTag}${qualityTag} · ${sideLabel}${spinTag}`;
+
+      return {
+        vx: freeVel.vx,
+        vy: freeVel.vy,
+        vz: freeVel.vz,
+        spinX,
+        spinY,
+        spinZ,
+        label,
+        dir,
+        targetX: x + freeVel.ndx * 12,
+        targetY: Math.max(0, y + freeVel.ndy * 12),
+        quality: resolvedQuality,
+        swingSide,
+      };
+    }
+  }
 
   // Tiro a PARED IZQUIERDA ("Dos paredes" / carambola hacia el frontis)
   if (aimWall === 'left_wall' && x > bp.radius + 0.25 && z > 1.2) {

@@ -5,6 +5,7 @@ import {
   getRequiredSwingSide,
   resolveBallType,
   resolvePlayTier,
+  type AimWall,
   type CameraMode,
   type ControlScheme,
   type MatchState,
@@ -69,7 +70,7 @@ interface GameHUDProps {
   pingMs: number | null;
   effectActive: boolean;
   localAimX: number;
-  localAimWall: 'frontis' | 'left_wall';
+  localAimWall: AimWall;
   currentTrackName: string;
   currentTrackArtist: string;
   currentTrackAccent: string;
@@ -441,7 +442,9 @@ export function GameHUD({
             className={`w-2.5 h-2.5 rounded-full border-2 transition-colors ${
               localAimWall === 'left_wall'
                 ? 'border-cyan-300 bg-cyan-200/80 shadow-[0_0_10px_rgba(34,211,238,0.95)]'
-                : 'border-limefront bg-white/80 shadow-[0_0_8px_rgba(217,255,63,0.9)]'
+                : localAimWall === 'free'
+                  ? 'border-rose-400 bg-rose-200/80 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
+                  : 'border-limefront bg-white/80 shadow-[0_0_8px_rgba(217,255,63,0.9)]'
             }`}
           />
         </div>

@@ -2217,3 +2217,150 @@ test('replaceParticipant reemplaza COM en vivo conservando equipo/posición y li
   assert.equal(stats['bot-1'], undefined, 'El bot saliente no debe seguir activo en estadísticas');
   assert.equal(stats['left:bot-1'], undefined, 'getPlayerMatchStats omite claves archivadas left:*');
 });
+
+test('Cámara libre (aimWall: free): respeta la dirección exacta sin redirigir al frontis', () => {
+  // 1) Tiro hacia la contracancha derecha (+X)
+  const rightShot = computeShotVelocity({
+    x: 5.0,
+    y: 1.3,
+    z: 18.0,
+    shotType: 'rasante',
+    aimX: 1,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 1,
+    aimDirY: 0.05,
+    aimDirZ: 0,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.7,
+  });
+  assert.ok(rightShot.vx > 20, `Debe salir hacia la derecha (+X), vx=${rightShot.vx.toFixed(2)}`);
+  assert.ok(Math.abs(rightShot.vz) < 1e-3, `No debe redirigirse al frontis, vz=${rightShot.vz.toFixed(3)}`);
+
+  const rightBall = createInitialBall(5.0, 1.3, 18.0);
+  rightBall.vx = rightShot.vx;
+  rightBall.vy = rightShot.vy;
+  rightBall.vz = rightShot.vz;
+  rightBall.isServeBall = false;
+  let rightFault: string | null = null;
+  for (let i = 0; i < 120; i++) {
+    const res = stepBallPhysics(rightBall, FIXED_DT, 'olimpico', 'olimpica');
+    if (res.fault) {
+      rightFault = res.fault;
+      break;
+    }
+  }
+  assert.equal(rightFault, 'fuera_contracancha');
+
+  // 2) Tiro hacia atrás (rebote trasero, +Z) debe rebotar con sonido wall_back y marcar no_llego
+  const backShot = computeShotVelocity({
+    x: 5.0,
+    y: 1.5,
+    z: 22.0,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: 0.05,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.12,
+    aimDirZ: 1,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.75,
+  });
+  assert.ok(backShot.vz > 20, `Debe ir hacia el rebote (+Z), vz=${backShot.vz.toFixed(2)}`);
+  const backBall = createInitialBall(5.0, 1.5, 22.0);
+  backBall.vx = backShot.vx;
+  backBall.vy = backShot.vy;
+  backBall.vz = backShot.vz;
+  backBall.isServeBall = false;
+  let backFault: string | null = null;
+  let sawBackWallEvent = false;
+  for (let i = 0; i < 180; i++) {
+    const res = stepBallPhysics(backBall, FIXED_DT, 'olimpico', 'olimpica');
+    if (res.events.some((e) => e.kind === 'wall_back')) sawBackWallEvent = true;
+    if (res.fault) {
+      backFault = res.fault;
+      break;
+    }
+  }
+  assert.equal(backFault, 'no_llego');
+  assert.equal(sawBackWallEvent, true, 'Debe emitir sonido wall_back al impactar el rebote');
+
+  // 3) Tiro hacia el piso (-Y) y hacia el cielo (+Y)
+  const floorShot = computeShotVelocity({
+    x: 5.0,
+    y: 1.4,
+    z: 18.0,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: -1,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: -0.9,
+    aimDirZ: -0.4,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.7,
+  });
+  assert.ok(floorShot.vy < -15, `Debe picar directo al suelo, vy=${floorShot.vy.toFixed(2)}`);
+
+  const skyShot = computeShotVelocity({
+    x: 5.0,
+    y: 1.4,
+    z: 18.0,
+    shotType: 'rasante',
+    aimX: 0,
+    aimY: 1,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.95,
+    aimDirZ: -0.3,
+    effectActive: false,
+    isServe: false,
+    ruleSet: 'olimpico',
+    swingSide: 'forehand',
+    quality: 'bueno',
+    shotPower: 0.7,
+  });
+  assert.ok(skyShot.vy > 20, `Debe subir directo al cielo, vy=${skyShot.vy.toFixed(2)}`);
+
+  // 4) Saque en cámara libre también respeta la dirección libre en el motor y snapshot
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+  );
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0.9,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 0.98,
+    aimDirY: 0.05,
+    aimDirZ: 0.15,
+    effectHeld: false,
+    shotRequest: 'rasante',
+    swingSide: 'forehand',
+    shotPower: 0.68,
+  });
+  engine.step(FIXED_DT);
+  const netPlayer = engine.getNetworkSnapshot().players.find((p) => p.id === 'p1');
+  assert.equal(netPlayer?.aimWall, 'free');
+  assert.ok((netPlayer?.aimDirX ?? 0) > 0.9);
+  assert.ok(engine.state.ball.vx > 15, `El saque libre no debe redirigirse al frontis, vx=${engine.state.ball.vx.toFixed(2)}`);
+  assert.ok(engine.state.ball.vz > 0, `El saque libre debe conservar componente +Z, vz=${engine.state.ball.vz.toFixed(2)}`);
+});

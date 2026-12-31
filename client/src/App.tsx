@@ -12,6 +12,7 @@ import {
   resolveLightingPreset,
   resolvePlayTier,
   resolveRacketId,
+  type AimWall,
   type AuthUser,
   type BallType,
   type BotDifficulty,
@@ -392,7 +393,7 @@ export default function App() {
   assistsEnabledRef.current = assistsEnabled;
   const [effectActiveUI, setEffectActiveUI] = useState(false);
   const [localAimXUI, setLocalAimXUI] = useState(0);
-  const [localAimWallUI, setLocalAimWallUI] = useState<'frontis' | 'left_wall'>('frontis');
+  const [localAimWallUI, setLocalAimWallUI] = useState<AimWall>('frontis');
   const [currentTrackName, setCurrentTrackName] = useState(() =>
     soundEngine.getCurrentMatchSongName(),
   );
@@ -1572,6 +1573,9 @@ export default function App() {
           activeState.phase === 'rally' &&
           activeState.activeTeam === localTeamRef.current,
       );
+      if (localPlayerObj) {
+        inputCtrl.setLocalPlayerPos(localPlayerObj.x, localPlayerObj.y, localPlayerObj.z);
+      }
       inputCtrl.setChargeContext(
         canChargeServe,
         canChargeRally && !localPlayerObj?.isDiving && (localPlayerObj?.diveRecoveryTimer ?? 0) <= 0,
@@ -2278,10 +2282,22 @@ export default function App() {
         scene.setAssistsEnabled(assistsEnabledRef.current);
 
         inputCtrl.setAimResolvers({
-          screenToAim: (ndcX, ndcY, playerZ, allowLeftWall) =>
-            scene.projectScreenToCourtAim(ndcX, ndcY, playerZ, allowLeftWall),
-          centerToAim: (playerZ, allowLeftWall) =>
-            scene.projectCameraCenterToCourtAim(playerZ, allowLeftWall),
+          screenToAim: (ndcX, ndcY, playerZ, allowLeftWall, allowFreeAim, playerPos) =>
+            scene.projectScreenToCourtAim(
+              ndcX,
+              ndcY,
+              playerZ,
+              allowLeftWall,
+              allowFreeAim,
+              playerPos,
+            ),
+          centerToAim: (playerZ, allowLeftWall, allowFreeAim, playerPos) =>
+            scene.projectCameraCenterToCourtAim(
+              playerZ,
+              allowLeftWall,
+              allowFreeAim,
+              playerPos,
+            ),
         });
 
         startLoop(scene);

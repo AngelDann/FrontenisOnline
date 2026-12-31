@@ -32,6 +32,13 @@ export function quantizePlayerInput(input: PlayerInput): PlayerInput {
     aimY: r3(input.aimY),
     aimWall: input.aimWall,
     aimWallZ: input.aimWallZ !== undefined ? r3(input.aimWallZ) : undefined,
+    ...(input.aimWall === 'free'
+      ? {
+          aimDirX: input.aimDirX !== undefined ? r3(input.aimDirX) : 0,
+          aimDirY: input.aimDirY !== undefined ? r3(input.aimDirY) : 0,
+          aimDirZ: input.aimDirZ !== undefined ? r3(input.aimDirZ) : -1,
+        }
+      : {}),
     sprintHeld: input.sprintHeld,
     jumpRequested: input.jumpRequested,
     diveRequested: input.diveRequested,
@@ -77,6 +84,9 @@ export function shouldSendInputNow(
     Math.abs(next.aimX - prev.aimX) > 0.025 ||
     Math.abs(next.aimY - prev.aimY) > 0.025 ||
     Math.abs((next.aimWallZ ?? 0) - (prev.aimWallZ ?? 0)) > 0.08 ||
+    Math.abs((next.aimDirX ?? 0) - (prev.aimDirX ?? 0)) > 0.02 ||
+    Math.abs((next.aimDirY ?? 0) - (prev.aimDirY ?? 0)) > 0.02 ||
+    Math.abs((next.aimDirZ ?? -1) - (prev.aimDirZ ?? -1)) > 0.02 ||
     Math.abs((next.chargeLevel ?? 0) - (prev.chargeLevel ?? 0)) > 0.04;
 
   if (aimMoved && elapsedSec >= 0.033) return true;

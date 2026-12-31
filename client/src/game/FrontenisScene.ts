@@ -105,8 +105,14 @@ export class FrontenisScene {
   private raycaster = new THREE.Raycaster();
   private frontisPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
   private leftWallPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+  private backWallPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), COURT_LENGTH);
+  private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private frontisHit = new THREE.Vector3();
   private leftWallHit = new THREE.Vector3();
+  private freePlaneHit = new THREE.Vector3();
+  private freeBestHit = new THREE.Vector3();
+  private freeRefPos = new THREE.Vector3();
+  private freeToHit = new THREE.Vector3();
   private ndcVec = new THREE.Vector2();
   private fpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private fpQuat = new THREE.Quaternion();
@@ -684,7 +690,17 @@ export class FrontenisScene {
     ndcY: number,
     playerZ = 18.0,
     allowLeftWall = true,
-  ): { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null {
+    allowFreeAim = false,
+    playerPos?: { x: number; y: number; z: number },
+  ): {
+    aimX: number;
+    aimY: number;
+    aimWall: AimWall;
+    aimWallZ: number;
+    aimDirX?: number;
+    aimDirY?: number;
+    aimDirZ?: number;
+  } | null {
     this.camera.updateMatrixWorld();
     this.ndcVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
@@ -693,12 +709,22 @@ export class FrontenisScene {
     const dir = this.raycaster.ray.direction;
 
     let bestDist = Infinity;
-    let best: { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null = null;
+    let best: {
+      aimX: number;
+      aimY: number;
+      aimWall: AimWall;
+      aimWallZ: number;
+      aimDirX?: number;
+      aimDirY?: number;
+      aimDirZ?: number;
+    } | null = null;
 
     if (allowLeftWall && dir.x < -0.015) {
       const hitL = this.raycaster.ray.intersectPlane(this.leftWallPlane, this.leftWallHit);
       const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(1.8, playerZ - 0.55));
-      if (hitL && hitL.z >= 0.25 && hitL.z <= maxWallZ && hitL.y >= 0.4 && hitL.y <= 10.6) {
+      const minY = allowFreeAim ? FRONTIS_AIM_MIN_Y : 0.4;
+      const maxY = allowFreeAim ? FRONTIS_AIM_MAX_Y : 10.6;
+      if (hitL && hitL.z >= 0.25 && hitL.z <= maxWallZ && hitL.y >= minY && hitL.y <= maxY) {
         const dist = origin.distanceTo(hitL);
         if (dist < bestDist) {
           bestDist = dist;
@@ -716,7 +742,11 @@ export class FrontenisScene {
 
     if (dir.z < -0.015) {
       const hitF = this.raycaster.ray.intersectPlane(this.frontisPlane, this.frontisHit);
-      if (hitF && hitF.x >= -0.1 && hitF.x <= COURT_WIDTH + 0.8 && hitF.y >= 0.2 && hitF.y <= 11.2) {
+      const minX = allowFreeAim ? 0.05 : -0.1;
+      const maxX = allowFreeAim ? COURT_WIDTH - 0.05 : COURT_WIDTH + 0.8;
+      const minY = allowFreeAim ? FRONTIS_AIM_MIN_Y : 0.2;
+      const maxY = allowFreeAim ? FRONTIS_AIM_MAX_Y : 11.2;
+      if (hitF && hitF.x >= minX && hitF.x <= maxX && hitF.y >= minY && hitF.y <= maxY) {
         const dist = origin.distanceTo(hitF);
         if (dist < bestDist) {
           bestDist = dist;
@@ -734,6 +764,87 @@ export class FrontenisScene {
     }
 
     if (best) return best;
+
+    if (allowFreeAim) {
+      let fx = dir.x;
+      let fy = dir.y;
+      let fz = dir.z;
+
+      if (this.cameraMode !== 'first-person') {
+        const refX = playerPos?.x ?? 5.0;
+        const refY = Math.max(1.0, (playerPos?.y ?? 0) + 1.25);
+        const refZ = playerPos?.z ?? playerZ;
+        this.freeRefPos.set(refX, refY, refZ);
+
+        let bestFreeDist = Infinity;
+        let foundFreeHit = false;
+        const considerPlane = (
+          plane: THREE.Plane,
+          inBounds: (p: THREE.Vector3) => boolean,
+        ) => {
+          const hit = this.raycaster.ray.intersectPlane(plane, this.freePlaneHit);
+          if (!hit || !inBounds(hit)) return;
+          const d = origin.distanceTo(hit);
+          if (d < 0.5 || d >= bestFreeDist) return;
+          this.freeToHit.subVectors(hit, this.freeRefPos);
+          if (this.freeToHit.dot(dir) > 0.25) {
+            bestFreeDist = d;
+            this.freeBestHit.copy(hit);
+            foundFreeHit = true;
+          }
+        };
+
+        if (dir.z < -0.015) {
+          considerPlane(
+            this.frontisPlane,
+            (p) => p.x >= -6 && p.x <= 22 && p.y >= 0 && p.y <= 14,
+          );
+        }
+        if (dir.x < -0.015) {
+          considerPlane(
+            this.leftWallPlane,
+            (p) => p.z >= 0 && p.z <= COURT_LENGTH && p.y >= 0 && p.y <= 14,
+          );
+        }
+        if (dir.z > 0.015) {
+          considerPlane(
+            this.backWallPlane,
+            (p) => p.x >= -6 && p.x <= 22 && p.y >= 0 && p.y <= 14,
+          );
+        }
+        if (dir.y < -0.015) {
+          considerPlane(
+            this.floorPlane,
+            (p) => p.x >= -6 && p.x <= 28 && p.z >= -4 && p.z <= COURT_LENGTH + 4,
+          );
+        }
+
+        if (foundFreeHit) {
+          this.freeToHit.subVectors(this.freeBestHit, this.freeRefPos);
+          const len = this.freeToHit.length();
+          if (len > 1e-4) {
+            fx = this.freeToHit.x / len;
+            fy = this.freeToHit.y / len;
+            fz = this.freeToHit.z / len;
+          }
+        }
+      }
+
+      const normLen = Math.hypot(fx, fy, fz) || 1;
+      fx /= normLen;
+      fy /= normLen;
+      fz /= normLen;
+
+      return {
+        aimX: clamp(fx, -1, 1),
+        aimY: clamp(fy * 1.4, -1, 1),
+        aimWall: 'free',
+        aimWallZ: 0,
+        aimDirX: fx,
+        aimDirY: fy,
+        aimDirZ: fz,
+      };
+    }
 
     if (dir.z < -0.02) {
       const hitF = this.raycaster.ray.intersectPlane(this.frontisPlane, this.frontisHit);
@@ -765,8 +876,18 @@ export class FrontenisScene {
   public projectCameraCenterToCourtAim(
     playerZ = 18.0,
     allowLeftWall = true,
-  ): { aimX: number; aimY: number; aimWall: AimWall; aimWallZ: number } | null {
-    return this.projectScreenToCourtAim(0, 0, playerZ, allowLeftWall);
+    allowFreeAim = false,
+    playerPos?: { x: number; y: number; z: number },
+  ): {
+    aimX: number;
+    aimY: number;
+    aimWall: AimWall;
+    aimWallZ: number;
+    aimDirX?: number;
+    aimDirY?: number;
+    aimDirZ?: number;
+  } | null {
+    return this.projectScreenToCourtAim(0, 0, playerZ, allowLeftWall, allowFreeAim, playerPos);
   }
 
   private renderWithPostProcessing(dt: number, sprintBlur: number): void {
@@ -1057,7 +1178,7 @@ export class FrontenisScene {
       localEffect,
       showReticle,
       dt,
-      state.phase === 'serve_ready' ? 'frontis' : localAimWall,
+      state.phase === 'serve_ready' && localAimWall !== 'free' ? 'frontis' : localAimWall,
       localAimWallZ,
       localPlayer ? { x: localPlayer.x, z: localPlayer.z } : undefined,
       state.config.ballType,

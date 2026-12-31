@@ -105,12 +105,23 @@ export interface EngineCallbacks {
   onMatchOver?: (winner: Team, setsWon: Record<Team, number>) => void;
 }
 
+function normalizeAimWall(raw: PlayerInput['aimWall']): 'frontis' | 'left_wall' | 'free' {
+  if (raw === 'left_wall') return 'left_wall';
+  if (raw === 'free') return 'free';
+  return 'frontis';
+}
+
 function emptyInput(): PlayerInput {
   return {
     moveX: 0,
     moveZ: 0,
     aimX: 0,
     aimY: 0,
+    aimWall: 'frontis',
+    aimWallZ: 0,
+    aimDirX: 0,
+    aimDirY: 0,
+    aimDirZ: -1,
     effectHeld: false,
     shotRequest: null,
   };
@@ -215,6 +226,9 @@ export class FrontenisMatchEngine {
         aimY: 0,
         aimWall: 'frontis',
         aimWallZ: 0,
+        aimDirX: 0,
+        aimDirY: 0,
+        aimDirZ: -1,
         effectActive: false,
         hitCooldown: 0,
       };
@@ -277,8 +291,11 @@ export class FrontenisMatchEngine {
       moveZ: clamp(input.moveZ, -1, 1),
       aimX: clamp(input.aimX, -1, 1),
       aimY: clamp(input.aimY, -1, 1),
-      aimWall: input.aimWall === 'left_wall' ? 'left_wall' : 'frontis',
+      aimWall: normalizeAimWall(input.aimWall),
       aimWallZ: clamp(input.aimWallZ ?? 0, 0, 39),
+      aimDirX: input.aimDirX !== undefined ? clamp(input.aimDirX, -1, 1) : undefined,
+      aimDirY: input.aimDirY !== undefined ? clamp(input.aimDirY, -1, 1) : undefined,
+      aimDirZ: input.aimDirZ !== undefined ? clamp(input.aimDirZ, -1, 1) : undefined,
       sprintHeld: Boolean(input.sprintHeld),
       jumpRequested: false,
       diveRequested: false,
@@ -1134,8 +1151,17 @@ export class FrontenisMatchEngine {
 
       player.aimX = input.aimX;
       player.aimY = input.aimY;
-      player.aimWall = input.aimWall === 'left_wall' ? 'left_wall' : 'frontis';
+      player.aimWall = normalizeAimWall(input.aimWall);
       player.aimWallZ = clamp(input.aimWallZ ?? 0, 0, 39);
+      if (player.aimWall === 'free') {
+        player.aimDirX = input.aimDirX !== undefined ? clamp(input.aimDirX, -1, 1) : 0;
+        player.aimDirY = input.aimDirY !== undefined ? clamp(input.aimDirY, -1, 1) : 0;
+        player.aimDirZ = input.aimDirZ !== undefined ? clamp(input.aimDirZ, -1, 1) : -1;
+      } else {
+        player.aimDirX = undefined;
+        player.aimDirY = undefined;
+        player.aimDirZ = undefined;
+      }
       player.effectActive = input.effectHeld;
       player.serveCharging =
         state.phase === 'serve_ready' &&
@@ -1695,8 +1721,11 @@ export class FrontenisMatchEngine {
       shotType,
       aimX: player.aimX,
       aimY: player.aimY,
-      aimWall: isServe || isDiveSave ? 'frontis' : player.aimWall,
+      aimWall: (isServe || isDiveSave) && player.aimWall !== 'free' ? 'frontis' : player.aimWall,
       aimWallZ: isServe || isDiveSave ? 0 : player.aimWallZ,
+      aimDirX: player.aimWall === 'free' ? player.aimDirX : undefined,
+      aimDirY: player.aimWall === 'free' ? player.aimDirY : undefined,
+      aimDirZ: player.aimWall === 'free' ? player.aimDirZ : undefined,
       effectActive: isDiveSave ? false : player.effectActive,
       isServe,
       ruleSet: state.config.ruleSet,
@@ -1935,6 +1964,13 @@ export class FrontenisMatchEngine {
         aimX: r2(p.aimX),
         aimY: r2(p.aimY),
         aimWallZ: r2(p.aimWallZ),
+        ...(p.aimWall === 'free'
+          ? {
+              aimDirX: r3(p.aimDirX ?? 0),
+              aimDirY: r3(p.aimDirY ?? 0),
+              aimDirZ: r3(p.aimDirZ ?? -1),
+            }
+          : {}),
         hitCooldown: r2(p.hitCooldown),
       })),
       ball: {

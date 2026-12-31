@@ -27,6 +27,9 @@ export interface ProjectedCourtAim {
   aimY: number;
   aimWall: AimWall;
   aimWallZ: number;
+  aimDirX?: number;
+  aimDirY?: number;
+  aimDirZ?: number;
 }
 
 export interface AimResolverCallbacks {
@@ -35,8 +38,15 @@ export interface AimResolverCallbacks {
     ndcY: number,
     playerZ: number,
     allowLeftWall: boolean,
+    allowFreeAim?: boolean,
+    playerPos?: { x: number; y: number; z: number },
   ) => ProjectedCourtAim | null;
-  centerToAim?: (playerZ: number, allowLeftWall: boolean) => ProjectedCourtAim | null;
+  centerToAim?: (
+    playerZ: number,
+    allowLeftWall: boolean,
+    allowFreeAim?: boolean,
+    playerPos?: { x: number; y: number; z: number },
+  ) => ProjectedCourtAim | null;
 }
 
 export interface ServeChargeState {
@@ -78,6 +88,11 @@ export class InputController {
   private mouseAimY = 0;
   private mouseAimWall: AimWall = 'frontis';
   private mouseAimWallZ = 0;
+  private mouseAimDirX = 0;
+  private mouseAimDirY = 0;
+  private mouseAimDirZ = -1;
+  private localPlayerX = 5.0;
+  private localPlayerY = 0;
   private localPlayerZ = 18.0;
 
   // Solicitud de golpe, salto y plancha/salvada pendiente
@@ -120,6 +135,9 @@ export class InputController {
   private touchAimY = 0;
   private touchAimWall: AimWall = 'frontis';
   private touchAimWallZ = 0;
+  private touchAimDirX = 0;
+  private touchAimDirY = 0;
+  private touchAimDirZ = -1;
 
   // Cámara libre 360° (funciona tanto en 1P como orbitando en 3P)
   private camYaw = 0;
@@ -524,6 +542,59 @@ export class InputController {
     }
   }
 
+  public setLocalPlayerPos(x: number, y: number, z: number): void {
+    this.localPlayerX = x;
+    this.localPlayerY = y;
+    this.localPlayerZ = z;
+  }
+
+  private getLocalPlayerPos(): { x: number; y: number; z: number } {
+    return { x: this.localPlayerX, y: this.localPlayerY, z: this.localPlayerZ };
+  }
+
+  private isFreeCamActive(): boolean {
+    const effYaw = wrapAngle(this.camYaw + this.lookBackBlend * Math.PI);
+    return (
+      this.pointerLocked ||
+      this.freeLookEnabled ||
+      this.cameraMode === 'first-person' ||
+      Math.abs(effYaw) > 0.08 ||
+      Math.abs(this.camPitch - 0.06) > 0.08
+    );
+  }
+
+  private applyProjectedMouseAim(projected: ProjectedCourtAim): void {
+    this.mouseAimX = projected.aimX;
+    this.mouseAimY = projected.aimY;
+    this.mouseAimWall = projected.aimWall;
+    this.mouseAimWallZ = projected.aimWallZ;
+    if (projected.aimWall === 'free') {
+      this.mouseAimDirX = projected.aimDirX ?? 0;
+      this.mouseAimDirY = projected.aimDirY ?? 0;
+      this.mouseAimDirZ = projected.aimDirZ ?? -1;
+    } else {
+      this.mouseAimDirX = 0;
+      this.mouseAimDirY = 0;
+      this.mouseAimDirZ = -1;
+    }
+  }
+
+  private applyProjectedTouchAim(projected: ProjectedCourtAim): void {
+    this.touchAimX = projected.aimX;
+    this.touchAimY = projected.aimY;
+    this.touchAimWall = projected.aimWall;
+    this.touchAimWallZ = projected.aimWallZ;
+    if (projected.aimWall === 'free') {
+      this.touchAimDirX = projected.aimDirX ?? 0;
+      this.touchAimDirY = projected.aimDirY ?? 0;
+      this.touchAimDirZ = projected.aimDirZ ?? -1;
+    } else {
+      this.touchAimDirX = 0;
+      this.touchAimDirY = 0;
+      this.touchAimDirZ = -1;
+    }
+  }
+
   public setTouchAimScreen(clientX: number, clientY: number): void {
     if (!this.enabled || !this.element) return;
     this.touchActive = true;
@@ -537,17 +608,19 @@ export class InputController {
       this.touchNdcY,
       this.localPlayerZ,
       !this.canChargeServe,
+      this.isFreeCamActive(),
+      this.getLocalPlayerPos(),
     );
     if (projected) {
-      this.touchAimX = projected.aimX;
-      this.touchAimY = projected.aimY;
-      this.touchAimWall = projected.aimWall;
-      this.touchAimWallZ = projected.aimWallZ;
+      this.applyProjectedTouchAim(projected);
     } else {
       this.touchAimX = clamp(this.touchNdcX, -1, 1);
       this.touchAimY = clamp(this.touchNdcY, -1, 1);
       this.touchAimWall = 'frontis';
       this.touchAimWallZ = 0;
+      this.touchAimDirX = 0;
+      this.touchAimDirY = 0;
+      this.touchAimDirZ = -1;
     }
   }
 
@@ -600,7 +673,7 @@ export class InputController {
     const quickTapPower = this.chargeMode === 'serve' ? 0.58 : 0.56;
     const power = this.chargeHoldSeconds < 0.08 ? quickTapPower : this.chargePower;
     const resolvedType =
-      this.chargeSource === 'mouse'
+      this.chargeSource === 'mouse' && this.mouseAimWall !== 'free'
         ? this.mouseAimY > 0.35
           ? 'alta'
           : this.chargeType
@@ -759,17 +832,19 @@ export class InputController {
       this.mouseNdcY,
       this.localPlayerZ,
       !this.canChargeServe,
+      this.isFreeCamActive(),
+      this.getLocalPlayerPos(),
     );
     if (projected) {
-      this.mouseAimX = projected.aimX;
-      this.mouseAimY = projected.aimY;
-      this.mouseAimWall = projected.aimWall;
-      this.mouseAimWallZ = projected.aimWallZ;
+      this.applyProjectedMouseAim(projected);
     } else if (this.cameraMode !== 'first-person') {
       this.mouseAimX = clamp(this.mouseNdcX, -1, 1);
       this.mouseAimY = clamp(this.mouseNdcY, -1, 1);
       this.mouseAimWall = 'frontis';
       this.mouseAimWallZ = 0;
+      this.mouseAimDirX = 0;
+      this.mouseAimDirY = 0;
+      this.mouseAimDirZ = -1;
     }
   }
 
@@ -831,7 +906,8 @@ export class InputController {
     if (e.button === 2 || e.button === 3 || e.button === 4) e.preventDefault();
 
     const shotType: ShotType =
-      baseShotType ?? (this.mouseAimY > 0.35 || e.altKey ? 'alta' : 'rasante');
+      baseShotType ??
+      ((this.mouseAimWall !== 'free' && this.mouseAimY > 0.35) || e.altKey ? 'alta' : 'rasante');
 
     if (this.localPlayerAirborne) {
       // Remate aéreo inmediato al hacer clic en el aire (Derecha o Revés)
@@ -933,19 +1009,27 @@ export class InputController {
       }
     }
 
-    // Re-proyectar puntero 3D sobre frontis y pared izquierda en cada frame
+    const usePadAimEarly =
+      this.scheme === 'gamepad' || (pad.connected && pad.hasRightStickAim);
+
+    // Re-proyectar puntero 3D sobre frontis, pared izquierda o dirección libre en cada frame
     const allowLeftWall = !this.canChargeServe;
-    if (this.pointerLocked || (this.touchActive && !this.touchAimActive)) {
-      const centerAim = this.aimResolvers.centerToAim?.(this.localPlayerZ, allowLeftWall);
+    const allowFreeAim = this.isFreeCamActive();
+    const playerPos = this.getLocalPlayerPos();
+    if (
+      this.pointerLocked ||
+      (this.touchActive && !this.touchAimActive) ||
+      (this.cameraMode === 'first-person' && usePadAimEarly)
+    ) {
+      const centerAim = this.aimResolvers.centerToAim?.(
+        this.localPlayerZ,
+        allowLeftWall,
+        allowFreeAim,
+        playerPos,
+      );
       if (centerAim) {
-        this.mouseAimX = centerAim.aimX;
-        this.mouseAimY = centerAim.aimY;
-        this.mouseAimWall = centerAim.aimWall;
-        this.mouseAimWallZ = centerAim.aimWallZ;
-        this.touchAimX = centerAim.aimX;
-        this.touchAimY = centerAim.aimY;
-        this.touchAimWall = centerAim.aimWall;
-        this.touchAimWallZ = centerAim.aimWallZ;
+        this.applyProjectedMouseAim(centerAim);
+        this.applyProjectedTouchAim(centerAim);
       }
     } else if (this.touchAimActive) {
       const projected = this.aimResolvers.screenToAim?.(
@@ -953,12 +1037,11 @@ export class InputController {
         this.touchNdcY,
         this.localPlayerZ,
         allowLeftWall,
+        allowFreeAim,
+        playerPos,
       );
       if (projected) {
-        this.touchAimX = projected.aimX;
-        this.touchAimY = projected.aimY;
-        this.touchAimWall = projected.aimWall;
-        this.touchAimWallZ = projected.aimWallZ;
+        this.applyProjectedTouchAim(projected);
       }
     } else if (this.scheme === 'mouse-keyboard' && this.hasMousePos) {
       const projected = this.aimResolvers.screenToAim?.(
@@ -966,12 +1049,11 @@ export class InputController {
         this.mouseNdcY,
         this.localPlayerZ,
         allowLeftWall,
+        allowFreeAim,
+        playerPos,
       );
       if (projected) {
-        this.mouseAimX = projected.aimX;
-        this.mouseAimY = projected.aimY;
-        this.mouseAimWall = projected.aimWall;
-        this.mouseAimWallZ = projected.aimWallZ;
+        this.applyProjectedMouseAim(projected);
       }
     }
 
@@ -1087,22 +1169,40 @@ export class InputController {
     let aimY: number;
     let aimWall: AimWall = 'frontis';
     let aimWallZ = 0;
+    let aimDirX: number | undefined;
+    let aimDirY: number | undefined;
+    let aimDirZ: number | undefined;
 
-    if (this.pointerLocked) {
+    if (this.pointerLocked || (this.cameraMode === 'first-person' && usePadAim)) {
       aimX = this.mouseAimX;
       aimY = this.mouseAimY;
       aimWall = this.mouseAimWall;
       aimWallZ = this.mouseAimWallZ;
+      if (aimWall === 'free') {
+        aimDirX = this.mouseAimDirX;
+        aimDirY = this.mouseAimDirY;
+        aimDirZ = this.mouseAimDirZ;
+      }
     } else if (this.touchActive && !this.touchAimActive) {
       aimX = this.touchAimX;
       aimY = this.touchAimY;
       aimWall = this.touchAimWall;
       aimWallZ = this.touchAimWallZ;
+      if (aimWall === 'free') {
+        aimDirX = this.touchAimDirX;
+        aimDirY = this.touchAimDirY;
+        aimDirZ = this.touchAimDirZ;
+      }
     } else if (this.touchAimActive) {
       aimX = this.touchAimX;
       aimY = this.touchAimY;
       aimWall = this.touchAimWall;
       aimWallZ = this.touchAimWallZ;
+      if (aimWall === 'free') {
+        aimDirX = this.touchAimDirX;
+        aimDirY = this.touchAimDirY;
+        aimDirZ = this.touchAimDirZ;
+      }
     } else if (usePadAim && this.cameraMode !== 'first-person') {
       aimX = pad.aimX;
       aimY = pad.aimY;
@@ -1123,6 +1223,11 @@ export class InputController {
       aimY = this.mouseAimY;
       aimWall = this.mouseAimWall;
       aimWallZ = this.mouseAimWallZ;
+      if (aimWall === 'free') {
+        aimDirX = this.mouseAimDirX;
+        aimDirY = this.mouseAimDirY;
+        aimDirZ = this.mouseAimDirZ;
+      }
     } else {
       aimX = clamp(moveX * 0.85, -1, 1);
       aimY = clamp(-moveZ * 0.55, -0.7, 0.8);
@@ -1148,13 +1253,21 @@ export class InputController {
       swingSide = pad.swingSide;
     }
 
+    const resolvedAimWall: AimWall =
+      aimWall === 'free' && allowFreeAim
+        ? 'free'
+        : allowLeftWall && aimWall === 'left_wall'
+          ? 'left_wall'
+          : 'frontis';
+
     return {
       moveX,
       moveZ,
       aimX,
       aimY,
-      aimWall: allowLeftWall ? aimWall : 'frontis',
-      aimWallZ: allowLeftWall ? aimWallZ : 0,
+      aimWall: resolvedAimWall,
+      aimWallZ: resolvedAimWall === 'left_wall' ? aimWallZ : 0,
+      ...(resolvedAimWall === 'free' ? { aimDirX, aimDirY, aimDirZ } : {}),
       sprintHeld,
       jumpRequested,
       diveRequested,

@@ -900,8 +900,9 @@ export class BallRenderer {
       this.bounceInner.visible = false;
     }
 
-    this.reticle.visible = showReticle;
-    if (showReticle) {
+    const shouldShowReticle = showReticle && aimWall !== 'free';
+    this.reticle.visible = shouldShowReticle;
+    if (shouldShowReticle) {
       const targetPt = aimToFrontisPoint(aimX, aimY);
       const reticleLerp = Math.min(1, dt * 45);
 
