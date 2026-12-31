@@ -3,6 +3,7 @@ import {
   getRacketModifiers,
   resolveRacketId,
 } from './rackets.js';
+import type { PlayTier } from './types.js';
 
 export type CharacterId = 'pelotari' | 'alba' | 'kai' | 'bruno';
 
@@ -126,6 +127,41 @@ export interface CombinedModifiers extends CharacterModifiers {
     stamina: boolean;
     control: boolean;
   };
+}
+
+export const NEUTRAL_MODIFIERS: CombinedModifiers = {
+  speedMult: 1,
+  accelMult: 1,
+  powerMult: 1,
+  staminaDrainMult: 1,
+  staminaRegenMult: 1,
+  spinMult: 1,
+  cappedStats: {
+    speed: false,
+    power: false,
+    stamina: false,
+    control: false,
+  },
+};
+
+export function resolvePlayTier(raw?: string | null): PlayTier {
+  return raw === 'competitive' ? 'competitive' : 'casual';
+}
+
+/**
+ * Devuelve los modificadores efectivos según el modo de juego:
+ * - Casual: aplica las estadísticas reales de personaje + raqueta (con topes).
+ * - Competitivo: personaje y raqueta son únicamente cosméticos (todos 1.0×).
+ */
+export function getEffectiveModifiers(
+  characterRaw?: string | null,
+  racketRaw?: string | null,
+  playTier?: PlayTier | null,
+): CombinedModifiers {
+  if (resolvePlayTier(playTier) === 'competitive') {
+    return NEUTRAL_MODIFIERS;
+  }
+  return getCombinedModifiers(characterRaw, racketRaw);
 }
 
 /**

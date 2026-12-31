@@ -26,7 +26,8 @@ export function getServeLineZ(ruleSet: RuleSet): number {
  * En 2v2 prioriza al delantero (o alterna si se cambia de equipo).
  */
 export function pickServerForTeam(state: MatchState, team: Team): string {
-  const teamPlayers = state.players.filter((p) => p.team === team);
+  const activePlayers = state.players.filter((p) => p.team === team && !p.inactive);
+  const teamPlayers = activePlayers.length > 0 ? activePlayers : state.players.filter((p) => p.team === team);
   if (teamPlayers.length === 0) return state.players[0].id;
   if (teamPlayers.length === 1) return teamPlayers[0].id;
 

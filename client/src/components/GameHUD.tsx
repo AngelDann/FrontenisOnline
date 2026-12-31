@@ -4,6 +4,7 @@ import {
   getRacketDef,
   getRequiredSwingSide,
   resolveBallType,
+  resolvePlayTier,
   type CameraMode,
   type ControlScheme,
   type MatchState,
@@ -443,8 +444,17 @@ export function GameHUD({
                 </span>
               </div>
 
-              {/* Pips de sets + ping online */}
+              {/* Pips de sets + modo competitivo + ping online */}
               <div className="flex items-center gap-2 mt-0.5 text-[9px] font-bold text-slate-400">
+                {resolvePlayTier(state.config.playTier) === 'competitive' && (
+                  <span
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-amber-400/20 border border-amber-300/45 text-amber-200 uppercase tracking-wider"
+                    title="Modo Competitivo: personajes y raquetas solo cosméticos · ayudas visuales desactivadas"
+                  >
+                    <Trophy className="w-2.5 h-2.5" />
+                    Comp
+                  </span>
+                )}
                 {isBestOf3 ? (
                   <div className="flex items-center gap-1" title={`Sets ${state.setsWon.A}–${state.setsWon.B}`}>
                     <span className="flex gap-0.5">
@@ -482,6 +492,26 @@ export function GameHUD({
                   <BallIcon ballType={activeBallType} size="xs" />
                   <span className="hidden sm:inline">{activeBallDef.shortName}</span>
                 </span>
+
+                {(state.suddenDeath || (state.config.timeLimitSec ?? 0) > 0) && (() => {
+                  const limit = state.config.timeLimitSec ?? 0;
+                  const rem = Math.max(0, Math.ceil(limit - (state.elapsedMatchSec ?? 0)));
+                  const mm = Math.floor(rem / 60);
+                  const ss = String(rem % 60).padStart(2, '0');
+                  return (
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.2 rounded font-mono font-bold ${
+                        state.suddenDeath
+                          ? 'bg-rose-500/25 border border-rose-400/50 text-rose-200 animate-pulse'
+                          : rem <= 30
+                            ? 'bg-amber-500/25 text-amber-200'
+                            : 'bg-white/10 text-slate-200'
+                      }`}
+                    >
+                      {state.suddenDeath ? 'MUERTE SÚBITA' : `${mm}:${ss}`}
+                    </span>
+                  );
+                })()}
 
                 {isOnline && (
                   <span className="inline-flex items-center gap-1 text-emerald-300 font-mono">

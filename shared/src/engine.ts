@@ -1,5 +1,5 @@
 import { getBallPhysics, resolveBallType } from './balls.js';
-import { getCombinedModifiers, resolveCharacterId } from './characters.js';
+import { getEffectiveModifiers, resolveCharacterId, resolvePlayTier } from './characters.js';
 import { resolveRacketId } from './rackets.js';
 import { computeBotInput } from './ai.js';
 import {
@@ -68,6 +68,7 @@ import {
   applyPasa,
   applyPoint,
   getServeLineZ,
+  pickServerForTeam,
   getSetTarget,
   otherTeam,
 } from './rules.js';
@@ -226,7 +227,11 @@ export class FrontenisMatchEngine {
 
     this.state = {
       tick: 0,
-      config: { ...config, ballType: resolveBallType(config.ballType) },
+      config: {
+        ...config,
+        playTier: resolvePlayTier(config.playTier),
+        ballType: resolveBallType(config.ballType),
+      },
       phase: 'serve_ready',
       scores: { A: 0, B: 0 },
       setsWon: { A: 0, B: 0 },
@@ -251,6 +256,8 @@ export class FrontenisMatchEngine {
       ball: createInitialBall(firstServer.x + 0.42, 0.92, firstServer.z - 0.5),
       predictedBounce: null,
       serveZoneWarning: 'ok',
+      elapsedMatchSec: 0,
+      suddenDeath: false,
     };
 
     this.resetForServe();
@@ -359,9 +366,10 @@ export class FrontenisMatchEngine {
     const p = this.state.players.find((pl) => pl.id === playerId);
     if (!p) return;
     p.isBot = true;
+    p.inactive = false;
     if (botLabel) p.nickname = botLabel;
     if (this.state.phase === 'intro') {
-      const remainingHumans = this.state.players.filter((pl) => !pl.isBot);
+      const remainingHumans = this.state.players.filter((pl) => !pl.isBot && !pl.inactive);
       if (
         remainingHumans.length === 0 ||
         remainingHumans.every((pl) => this.introSkippedBy.has(pl.id))
@@ -371,7 +379,7 @@ export class FrontenisMatchEngine {
       }
     }
     if (this.state.phase === 'replay' || this.state.phase === 'point_over') {
-      const remainingHumans = this.state.players.filter((pl) => !pl.isBot);
+      const remainingHumans = this.state.players.filter((pl) => !pl.isBot && !pl.inactive);
       if (
         remainingHumans.length === 0 ||
         remainingHumans.every((pl) => this.replaySkippedBy.has(pl.id))
@@ -380,6 +388,139 @@ export class FrontenisMatchEngine {
         this.resetForServe();
       }
     }
+  }
+
+  /** Devuelve el control de un jugador que estaba cubierto temporalmente por COM (reconexión). */
+  public restorePlayerFromBot(playerId: string, nickname?: string): boolean {
+    const p = this.state.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+    p.isBot = false;
+    p.inactive = false;
+    if (nickname) p.nickname = nickname;
+    this.inputs.delete(playerId);
+    this.shotBuffers.delete(playerId);
+    return true;
+  }
+
+  /**
+   * Marca a un jugador como inactivo (abandonó en competitivo y su compañero sigue jugando solo).
+   * No es un COM ni participa en física/colisiones ni en el orden de saque.
+   */
+  public markPlayerInactive(playerId: string, label?: string): boolean {
+    const p = this.state.players.find((pl) => pl.id === playerId);
+    if (!p) return false;
+    p.inactive = true;
+    p.isBot = false;
+    if (label) p.nickname = label;
+    p.x = -12;
+    p.y = 0;
+    p.z = 18;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.isJumping = false;
+    p.isDiving = false;
+    p.swingTimer = 0;
+    p.chargeActive = false;
+    p.chargeLevel = 0;
+    this.inputs.delete(playerId);
+    this.shotBuffers.delete(playerId);
+    this.jumpRequests.delete(playerId);
+    this.diveRequests.delete(playerId);
+    if (this.state.serverPlayerId === playerId) {
+      this.state.serverPlayerId = pickServerForTeam(this.state, p.team);
+    }
+    const remainingHumans = this.state.players.filter((pl) => !pl.isBot && !pl.inactive);
+    if (this.state.phase === 'intro') {
+      if (
+        remainingHumans.length === 0 ||
+        remainingHumans.every((pl) => this.introSkippedBy.has(pl.id))
+      ) {
+        this.introSkippedBy.clear();
+        this.resetForServe();
+      }
+    }
+    if (this.state.phase === 'replay' || this.state.phase === 'point_over') {
+      if (
+        remainingHumans.length === 0 ||
+        remainingHumans.every((pl) => this.replaySkippedBy.has(pl.id))
+      ) {
+        this.replaySkippedBy.clear();
+        this.resetForServe();
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Sustituye a un participante por otra persona (p. ej. alguien de la cola) a mitad de partida.
+   * El nuevo jugador hereda posición y marcador del equipo, pero con estadísticas propias.
+   */
+  public replaceParticipant(oldId: string, profile: PlayerProfile): boolean {
+    const p = this.state.players.find((pl) => pl.id === oldId);
+    if (!p) return false;
+    const s = this.state;
+    p.id = profile.id;
+    p.nickname = profile.nickname;
+    p.avatarId = profile.avatarId;
+    p.kitColor = profile.kitColor;
+    p.characterId = resolveCharacterId(profile.characterId);
+    p.racketId = resolveRacketId(profile.racketId);
+    p.isBot = false;
+    if (s.ball.lastHitterId === oldId) s.ball.lastHitterId = profile.id;
+    if (s.serverPlayerId === oldId) s.serverPlayerId = profile.id;
+    if (s.lastPointScorerId === oldId) s.lastPointScorerId = profile.id;
+    this.inputs.delete(oldId);
+    this.shotBuffers.delete(oldId);
+    this.jumpRequests.delete(oldId);
+    this.diveRequests.delete(oldId);
+    this.staminaRegenDelays.delete(oldId);
+    this.introSkippedBy.delete(oldId);
+    this.replaySkippedBy.delete(oldId);
+    // Las estadísticas del jugador saliente se conservan con una clave archivada
+    const oldStats = this.playerStats.get(oldId);
+    if (oldStats) {
+      this.playerStats.delete(oldId);
+      this.playerStats.set(`left:${oldId}`, oldStats);
+    }
+    this.playerStats.set(profile.id, createEmptyPlayerMatchStats(profile.id, p.team));
+    return true;
+  }
+
+  /** Termina la partida por abandono (W.O.) o rendición: gana el equipo indicado. */
+  public forfeitMatch(winner: Team, banner = 'VICTORIA POR ABANDONO'): void {
+    const s = this.state;
+    if (s.phase === 'match_over') return;
+    s.matchWinner = winner;
+    s.phase = 'match_over';
+    s.phaseTimer = 0;
+    s.statusBanner = banner;
+    this.callbacks.onSfx?.({ kind: 'match_over' });
+    this.callbacks.onMatchOver?.(winner, { ...s.setsWon });
+  }
+
+  /** Evalúa el límite de tiempo configurado. Si hay empate total, activa muerte súbita. */
+  private resolveTimeLimit(): boolean {
+    const s = this.state;
+    const limit = s.config.timeLimitSec ?? 0;
+    if (limit <= 0 || s.elapsedMatchSec < limit || s.phase === 'match_over') return false;
+    let leader: Team | null = null;
+    if (s.setsWon.A !== s.setsWon.B) leader = s.setsWon.A > s.setsWon.B ? 'A' : 'B';
+    else if (s.scores.A !== s.scores.B) leader = s.scores.A > s.scores.B ? 'A' : 'B';
+    if (leader) {
+      s.matchWinner = leader;
+      s.phase = 'match_over';
+      s.phaseTimer = 0;
+      s.statusBanner = 'TIEMPO AGOTADO';
+      this.callbacks.onSfx?.({ kind: 'match_over' });
+      this.callbacks.onMatchOver?.(leader, { ...s.setsWon });
+      return true;
+    }
+    if (!s.suddenDeath) {
+      s.suddenDeath = true;
+      s.statusBanner = 'MUERTE SÚBITA · PRÓXIMO PUNTO GANA';
+    }
+    return false;
   }
 
   public setIntroEnabled(enabled: boolean): void {
@@ -404,7 +545,7 @@ export class FrontenisMatchEngine {
       return true;
     }
     this.introSkippedBy.add(playerId);
-    const humans = this.state.players.filter((p) => !p.isBot);
+    const humans = this.state.players.filter((p) => !p.isBot && !p.inactive);
     if (humans.length === 0 || humans.every((p) => this.introSkippedBy.has(p.id))) {
       this.introSkippedBy.clear();
       this.resetForServe();
@@ -541,6 +682,7 @@ export class FrontenisMatchEngine {
   public getPlayerMatchStats(): Record<string, PlayerMatchStats> {
     const out: Record<string, PlayerMatchStats> = {};
     for (const [id, st] of this.playerStats.entries()) {
+      if (id.startsWith('left:')) continue;
       out[id] = { ...st };
     }
     return out;
@@ -573,7 +715,7 @@ export class FrontenisMatchEngine {
       return true;
     }
     this.replaySkippedBy.add(playerId);
-    const humans = this.state.players.filter((p) => !p.isBot);
+    const humans = this.state.players.filter((p) => !p.isBot && !p.inactive);
     if (humans.length === 0 || humans.every((p) => this.replaySkippedBy.has(p.id))) {
       this.replaySkippedBy.clear();
       this.resetForServe();
@@ -618,6 +760,11 @@ export class FrontenisMatchEngine {
       p.expectedSide = null;
       p.hitCooldown = 0;
       this.staminaRegenDelays.set(p.id, 0);
+      if (p.inactive) {
+        p.x = -12;
+        p.z = 18;
+        continue;
+      }
       if (p.id === state.serverPlayerId) {
         p.x = p.team === 'A' ? 3.8 : 6.2;
         p.z = serveLineZ + 0.55;
@@ -638,7 +785,14 @@ export class FrontenisMatchEngine {
       }
     }
 
-    const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
+    const currentServer = state.players.find((p) => p.id === state.serverPlayerId && !p.inactive);
+    if (!currentServer) {
+      state.serverPlayerId = pickServerForTeam(state, state.servingTeam);
+    }
+    const server =
+      state.players.find((p) => p.id === state.serverPlayerId && !p.inactive) ??
+      state.players.find((p) => !p.inactive) ??
+      state.players[0];
     state.ball = createInitialBall(server.x + 0.42, 0.92, server.z - 0.5);
     state.ball.isServeBall = true;
     state.ball.hitFrontis = false;
@@ -650,7 +804,9 @@ export class FrontenisMatchEngine {
     state.replayDuration = 0;
     state.predictedBounce = null;
     state.serveZoneWarning = 'ok';
-    state.statusBanner = `Saque de ${server.nickname}`;
+    state.statusBanner = state.suddenDeath
+      ? 'MUERTE SÚBITA · PRÓXIMO PUNTO GANA'
+      : `Saque de ${server.nickname}`;
     this.serveElapsed = 0;
     this.rallyElapsed = 0;
     this.pointFollowThrough = 0;
@@ -716,12 +872,23 @@ export class FrontenisMatchEngine {
 
     if (state.phase === 'serve_ready') {
       this.serveElapsed += dt;
+      if (!this.practiceMode) {
+        state.elapsedMatchSec += dt;
+        if (this.resolveTimeLimit()) return;
+      }
     } else if (state.phase === 'rally') {
       this.rallyElapsed += dt;
+      if (!this.practiceMode) {
+        state.elapsedMatchSec += dt;
+        if (!state.suddenDeath && (state.config.timeLimitSec ?? 0) > 0 && state.elapsedMatchSec >= (state.config.timeLimitSec ?? 0)) {
+          // Si ya se alcanzó el tiempo límite durante un rally, el punto en juego se deja terminar
+        }
+      }
     }
 
     // 1. Obtener inputs (humanos + bots) y mover jugadores
     for (const player of state.players) {
+      if (player.inactive) continue;
       if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
       if (player.hitCooldown > 0) player.hitCooldown = Math.max(0, player.hitCooldown - dt);
       if (player.landingRecoveryTimer > 0) {
@@ -978,8 +1145,8 @@ export class FrontenisMatchEngine {
       const mx = len > 1 ? input.moveX / len : input.moveX;
       const mz = len > 1 ? input.moveZ / len : input.moveZ;
 
-      // Modificadores de estadísticas del personaje (Velocidad, Estamina)
-      const mods = getCombinedModifiers(player.characterId, player.racketId);
+      // Modificadores de estadísticas del personaje/raqueta (neutrales 1.0× en modo competitivo)
+      const mods = getEffectiveModifiers(player.characterId, player.racketId, state.config.playTier);
       // Mecánica de Sprint + Estamina (bloqueada en el aire, al lanzarse, cargar golpe y durante recuperación)
       const wantsSprint =
         Boolean(input.sprintHeld) &&
@@ -1120,7 +1287,14 @@ export class FrontenisMatchEngine {
       }
     }
 
-    const server = state.players.find((p) => p.id === state.serverPlayerId) ?? state.players[0];
+    const currentServer = state.players.find((p) => p.id === state.serverPlayerId && !p.inactive);
+    if (!currentServer) {
+      state.serverPlayerId = pickServerForTeam(state, state.servingTeam);
+    }
+    const server =
+      state.players.find((p) => p.id === state.serverPlayerId && !p.inactive) ??
+      state.players.find((p) => !p.inactive) ??
+      state.players[0];
       // Animación suave de bote frente al sacador (escala jugador 1.65 m)
       const bouncePhase = Math.abs(Math.sin(this.serveElapsed * 4.2));
       const serveSideOffset =
@@ -1144,6 +1318,7 @@ export class FrontenisMatchEngine {
       // Procesar intentos de golpe y salvadas en plancha de jugadores del equipo activo
       const ballPhys = getBallPhysics(state.config.ballType);
       for (const player of state.players) {
+        if (player.inactive) continue;
         // Salvada automática con la hitbox inferior ampliada mientras el jugador se lanza al suelo
         if (
           player.isDiving &&
@@ -1298,6 +1473,15 @@ export class FrontenisMatchEngine {
           this.callbacks.onPoint?.(pasaRes.winner, 'doble_pasa', { ...state.scores });
           if (state.matchWinner) {
             this.callbacks.onMatchOver?.(state.matchWinner, { ...state.setsWon });
+          } else if (state.suddenDeath) {
+            state.matchWinner = pasaRes.winner;
+            state.phase = 'match_over';
+            state.phaseTimer = 0;
+            state.statusBanner = 'MUERTE SÚBITA';
+            this.callbacks.onSfx?.({ kind: 'match_over' });
+            this.callbacks.onMatchOver?.(pasaRes.winner, { ...state.setsWon });
+          } else {
+            this.resolveTimeLimit();
           }
         } else {
           state.phaseTimer = PASA_BANNER_SECONDS;
@@ -1367,6 +1551,15 @@ export class FrontenisMatchEngine {
         if (outcome.matchEnded) {
           this.callbacks.onSfx?.({ kind: 'match_over' });
           this.callbacks.onMatchOver?.(winner, { ...state.setsWon });
+        } else if (state.suddenDeath) {
+          state.matchWinner = winner;
+          state.phase = 'match_over';
+          state.phaseTimer = 0;
+          state.statusBanner = 'MUERTE SÚBITA';
+          this.callbacks.onSfx?.({ kind: 'match_over' });
+          this.callbacks.onMatchOver?.(winner, { ...state.setsWon });
+        } else {
+          this.resolveTimeLimit();
         }
         return;
       }
@@ -1450,7 +1643,7 @@ export class FrontenisMatchEngine {
     isDiveSave = false,
   ): void {
     const state = this.state;
-    const mods = getCombinedModifiers(player.characterId, player.racketId);
+    const mods = getEffectiveModifiers(player.characterId, player.racketId, state.config.playTier);
     const speedScale = (player.isBot
       ? state.config.botDifficulty === 'facil'
         ? 0.88
@@ -1659,6 +1852,8 @@ export class FrontenisMatchEngine {
     return {
       ...s,
       phaseTimer: r2(s.phaseTimer),
+      elapsedMatchSec: r2(s.elapsedMatchSec),
+      suddenDeath: Boolean(s.suddenDeath),
       maxSpeedKmh: r2(s.maxSpeedKmh),
       lastShotSpeedKmh: r2(s.lastShotSpeedKmh),
       config: { ...s.config },

@@ -6,6 +6,7 @@ import {
   getLoadoutSynergy,
   getRacketDef,
   type CharacterId,
+  type PlayTier,
   type RacketId,
 } from '@frontenis/shared';
 import {
@@ -26,6 +27,7 @@ import {
   Sunset,
   Swords,
   Trees,
+  Trophy,
   User,
   Zap,
 } from 'lucide-react';
@@ -33,6 +35,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COURT_THEME_INFO, getCourtThemeInfo } from '../lib/courtThemes';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
+import { PlayTierPicker } from './PlayTierPicker';
 import { RacketIcon } from './RacketIcon';
 
 export type LoadoutTab = 'character' | 'racket' | 'court';
@@ -50,11 +53,14 @@ interface LoadoutScreenProps {
   racketId: RacketId;
   courtTheme: CourtTheme;
   lightingPreset: LightingPreset;
+  playTier: PlayTier;
   initialTab?: LoadoutTab;
   onChangeCharacter: (id: CharacterId) => void;
   onChangeRacket: (id: RacketId) => void;
   onChangeCourtTheme: (theme: CourtTheme) => void;
   onChangeLighting: (preset: LightingPreset) => void;
+  onChangePlayTier: (tier: PlayTier) => void;
+  onOpenTierInfo: () => void;
   onPreviewChange: (preview: LoadoutPreviewState) => void;
   onBack: (saved?: boolean) => void;
 }
@@ -91,14 +97,18 @@ export function LoadoutScreen({
   racketId,
   courtTheme,
   lightingPreset,
+  playTier,
   initialTab = 'character',
   onChangeCharacter,
   onChangeRacket,
   onChangeCourtTheme,
   onChangeLighting,
+  onChangePlayTier,
+  onOpenTierInfo,
   onPreviewChange,
   onBack,
 }: LoadoutScreenProps) {
+  const isCompetitive = playTier === 'competitive';
   const [tab, setTab] = useState<LoadoutTab>(initialTab);
   const [hoveredChar, setHoveredChar] = useState<CharacterId | null>(null);
   const [hoveredRacket, setHoveredRacket] = useState<RacketId | null>(null);
@@ -252,24 +262,34 @@ export function LoadoutScreen({
           })}
         </div>
 
-        {/* Iluminación rápida */}
-        <button
-          type="button"
-          onClick={cycleLighting}
-          className="h-10 px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center gap-1.5 transition"
-          title="Cambiar momento del día"
-        >
-          <LightingIcon
-            className={`w-4 h-4 ${
-              lightingPreset === 'morning'
-                ? 'text-sky-300'
-                : lightingPreset === 'night'
-                  ? 'text-indigo-300'
-                  : 'text-amber-300'
-            }`}
-          />
-          <span className="hidden sm:inline">{lightingLabel}</span>
-        </button>
+        {/* Modo Casual/Competitivo + Iluminación rápida */}
+        <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center h-10 px-2 rounded-xl hud-glass">
+            <PlayTierPicker
+              value={playTier}
+              onChange={onChangePlayTier}
+              onOpenInfo={onOpenTierInfo}
+              compact
+            />
+          </div>
+          <button
+            type="button"
+            onClick={cycleLighting}
+            className="h-10 px-3 rounded-xl hud-glass hover:border-white/40 text-xs font-bold text-white flex items-center gap-1.5 transition"
+            title="Cambiar momento del día"
+          >
+            <LightingIcon
+              className={`w-4 h-4 ${
+                lightingPreset === 'morning'
+                  ? 'text-sky-300'
+                  : lightingPreset === 'night'
+                    ? 'text-indigo-300'
+                    : 'text-amber-300'
+              }`}
+            />
+            <span className="hidden sm:inline">{lightingLabel}</span>
+          </button>
+        </div>
       </div>
 
       {/* ZONA CENTRAL: Panel Izquierdo (Disponibles) | Escenario 3D Libre | Panel Derecho (Stats) */}
@@ -385,7 +405,7 @@ export function LoadoutScreen({
                       </div>
 
                       {/* Mini huella visual de 4 stats */}
-                      <div className="grid grid-cols-4 gap-1.5 mt-2">
+                      <div className={`grid grid-cols-4 gap-1.5 mt-2 ${isCompetitive ? 'opacity-35 grayscale' : ''}`}>
                         {STAT_META.map((s) => {
                           const v = char.stats[s.key];
                           return (
@@ -448,28 +468,36 @@ export function LoadoutScreen({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                        {STAT_META.map((s) => {
-                          const d = racket.deltas[s.key];
-                          if (d === 0 && racket.id !== 'clasica') return null;
-                          const tone =
-                            d > 0
-                              ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
-                              : d < 0
-                                ? 'text-rose-300 bg-rose-500/15 border-rose-400/35'
-                                : 'text-slate-400 bg-white/5 border-white/10';
-                          return (
-                            <span
-                              key={s.key}
-                              className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold leading-none ${tone}`}
-                            >
-                              {s.short} {formatDelta(d)}
-                            </span>
-                          );
-                        })}
-                        {racket.id === 'clasica' && (
-                          <span className="px-1.5 py-0.5 rounded border border-white/15 bg-white/5 text-[9px] font-bold text-slate-300 leading-none">
-                            Balanceada
+                        {isCompetitive ? (
+                          <span className="px-1.5 py-0.5 rounded border border-amber-300/40 bg-amber-400/15 text-[9px] font-bold uppercase text-amber-200 leading-none">
+                            Solo cosmético
                           </span>
+                        ) : (
+                          <>
+                            {STAT_META.map((s) => {
+                              const d = racket.deltas[s.key];
+                              if (d === 0 && racket.id !== 'clasica') return null;
+                              const tone =
+                                d > 0
+                                  ? 'text-emerald-300 bg-emerald-500/15 border-emerald-400/35'
+                                  : d < 0
+                                    ? 'text-rose-300 bg-rose-500/15 border-rose-400/35'
+                                    : 'text-slate-400 bg-white/5 border-white/10';
+                              return (
+                                <span
+                                  key={s.key}
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold leading-none ${tone}`}
+                                >
+                                  {s.short} {formatDelta(d)}
+                                </span>
+                              );
+                            })}
+                            {racket.id === 'clasica' && (
+                              <span className="px-1.5 py-0.5 rounded border border-white/15 bg-white/5 text-[9px] font-bold text-slate-300 leading-none">
+                                Balanceada
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -665,12 +693,53 @@ export function LoadoutScreen({
                 </div>
               </div>
 
+              {/* Selector móvil de modo Casual/Competitivo */}
+              <div className="sm:hidden">
+                <PlayTierPicker
+                  value={playTier}
+                  onChange={onChangePlayTier}
+                  onOpenInfo={onOpenTierInfo}
+                />
+              </div>
+
+              {/* Aviso de solo cosmético en Competitivo */}
+              {isCompetitive && (
+                <div className="rounded-xl bg-amber-400/12 border border-amber-300/45 p-3 flex items-start gap-2.5">
+                  <Trophy className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-amber-200 uppercase tracking-wide">
+                      Solo cosmético en Competitivo
+                    </div>
+                    <p className="text-[11px] text-slate-200 mt-0.5 leading-snug">
+                      Puedes elegir cualquier personaje y raqueta, pero sus estadísticas se igualan
+                      a <strong>0% (1.0×)</strong> y las ayudas visuales quedan desactivadas.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        onOpenTierInfo();
+                      }}
+                      className="mt-1.5 text-[10px] font-bold text-amber-300 hover:text-amber-200 underline"
+                    >
+                      ¿Cómo funciona?
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Barras de Stats combinados (Personaje + Raqueta) */}
-              <div className="rounded-xl bg-slate-900/75 border border-white/10 p-3.5 space-y-3">
+              <div
+                className={`rounded-xl border p-3.5 space-y-3 ${
+                  isCompetitive
+                    ? 'bg-slate-900/55 border-amber-300/25'
+                    : 'bg-slate-900/75 border-white/10'
+                }`}
+              >
                 <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  <span>Stats combinados</span>
+                  <span>{isCompetitive ? 'Stats normalizadas' : 'Stats combinados'}</span>
                   <span className="font-mono text-slate-200">
-                    {shownChar.name} + {shownRacket.name}
+                    {isCompetitive ? 'Competitivo · 1.0×' : `${shownChar.name} + ${shownRacket.name}`}
                   </span>
                 </div>
 
@@ -679,26 +748,27 @@ export function LoadoutScreen({
                     const Icon = row.icon;
                     const baseVal = shownChar.stats[row.key];
                     const delta = shownRacket.deltas[row.key];
-                    const pct =
-                      row.key === 'speed'
+                    const pct = isCompetitive
+                      ? '0%'
+                      : row.key === 'speed'
                         ? formatPct(combined.speedMult)
                         : row.key === 'power'
                           ? formatPct(combined.powerMult)
                           : row.key === 'stamina'
                             ? formatPct(combined.staminaDrainMult, true)
                             : formatPct(combined.spinMult);
-                    const capped = combined.cappedStats[row.key];
+                    const capped = !isCompetitive && combined.cappedStats[row.key];
                     const effectivePips = Math.max(1, Math.min(6, baseVal + delta));
 
                     return (
                       <div key={row.key}>
                         <div className="flex items-center justify-between text-xs mb-1">
                           <span className="flex items-center gap-1.5 font-bold text-slate-100">
-                            <Icon className="w-3.5 h-3.5" style={{ color: row.color }} />
+                            <Icon className="w-3.5 h-3.5" style={{ color: isCompetitive ? '#94a3b8' : row.color }} />
                             {row.label}
                           </span>
                           <div className="flex items-center gap-1.5 font-mono">
-                            {delta !== 0 && (
+                            {!isCompetitive && delta !== 0 && (
                               <span
                                 className={`px-1 py-0.5 rounded text-[9px] font-extrabold leading-none ${
                                   delta > 0
@@ -709,7 +779,11 @@ export function LoadoutScreen({
                                 {formatDelta(delta)}
                               </span>
                             )}
-                            <span className="text-xs font-extrabold text-white tabular-nums">
+                            <span
+                              className={`text-xs font-extrabold tabular-nums ${
+                                isCompetitive ? 'text-amber-200' : 'text-white'
+                              }`}
+                            >
                               {pct}
                             </span>
                             {capped && (
@@ -720,11 +794,13 @@ export function LoadoutScreen({
                           </div>
                         </div>
 
-                        {/* Barra de 6 segmentos: base + delta positivo/negativo */}
+                        {/* Barra de 6 segmentos: base + delta positivo/negativo (fija en 3 en Competitivo) */}
                         <div className="grid grid-cols-6 gap-1">
                           {[1, 2, 3, 4, 5, 6].map((seg) => {
                             let bg = 'rgba(255,255,255,0.08)';
-                            if (delta > 0) {
+                            if (isCompetitive) {
+                              if (seg <= 3) bg = 'rgba(251,191,36,0.55)';
+                            } else if (delta > 0) {
                               if (seg <= baseVal) bg = row.color;
                               else if (seg <= effectivePips) bg = '#34d399';
                             } else if (delta < 0) {
@@ -759,27 +835,41 @@ export function LoadoutScreen({
               {synergy && (
                 <div
                   className={`rounded-xl border p-3 ${
-                    synergy.kind === 'compensate'
-                      ? 'bg-emerald-500/12 border-emerald-400/40'
-                      : 'bg-amber-500/12 border-amber-400/40'
+                    isCompetitive
+                      ? 'bg-white/5 border-white/15 opacity-70'
+                      : synergy.kind === 'compensate'
+                        ? 'bg-emerald-500/12 border-emerald-400/40'
+                        : 'bg-amber-500/12 border-amber-400/40'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide">
                     <Sparkles
                       className={`w-3.5 h-3.5 ${
-                        synergy.kind === 'compensate' ? 'text-emerald-300' : 'text-amber-300'
+                        isCompetitive
+                          ? 'text-slate-400'
+                          : synergy.kind === 'compensate'
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
                       }`}
                     />
                     <span
                       className={
-                        synergy.kind === 'compensate' ? 'text-emerald-200' : 'text-amber-200'
+                        isCompetitive
+                          ? 'text-slate-300'
+                          : synergy.kind === 'compensate'
+                            ? 'text-emerald-200'
+                            : 'text-amber-200'
                       }
                     >
-                      Sinergia · {synergy.label}
+                      {isCompetitive
+                        ? `Sinergia inactiva · ${synergy.label}`
+                        : `Sinergia · ${synergy.label}`}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-200 mt-1 leading-snug">
-                    {synergy.description}
+                    {isCompetitive
+                      ? 'Desactivada en Competitivo. Cambia a Casual para activar este efecto.'
+                      : synergy.description}
                   </p>
                 </div>
               )}

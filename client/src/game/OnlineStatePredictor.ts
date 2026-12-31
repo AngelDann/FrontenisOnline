@@ -11,7 +11,7 @@ import {
   PLAYER_SPRINT_SPEED,
   clamp,
   getBallPhysics,
-  getCombinedModifiers,
+  getEffectiveModifiers,
   predictNextBounce,
   type BouncePrediction,
   type MatchPhase,
@@ -281,7 +281,7 @@ export class OnlineStatePredictor {
 
       if (sp.id === localPlayerId && activePlay && this.localPredInitialized) {
         if (!sp.isDiving) {
-          const speedMult = getCombinedModifiers(sp.characterId, sp.racketId).speedMult;
+          const speedMult = getEffectiveModifiers(sp.characterId, sp.racketId, src.config.playTier).speedMult;
           let maxSpeed =
             localInput.sprintHeld && !sp.staminaExhausted && sp.stamina > 2 && !sp.chargeActive
               ? PLAYER_SPRINT_SPEED * speedMult

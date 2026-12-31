@@ -57,7 +57,20 @@ const roomManager = new RoomManager(io, (result) => {
   if (teamsWithHumans.size < 2) {
     return updates;
   }
+  // Abandono (W.O.): el compañero que se queda en el equipo que pierde no recibe penalización
+  const abandoned = new Set(result.abandonedIds ?? []);
+  const abandonerTeams = new Set(
+    result.humanParticipants.filter((hp) => abandoned.has(hp.profile.id)).map((hp) => hp.team),
+  );
   for (const hp of result.humanParticipants) {
+    if (
+      result.forfeit &&
+      !abandoned.has(hp.profile.id) &&
+      abandonerTeams.has(hp.team) &&
+      hp.team !== result.winner
+    ) {
+      continue;
+    }
     const pStats = result.playerStats[hp.profile.id];
     if (!pStats) continue;
     const isRegistered = hp.profile.isGuest === false || hp.profile.id.startsWith('usr_');
@@ -162,7 +175,7 @@ app.put('/api/auth/profile', async (req, res) => {
 });
 
 app.get('/api/leaderboard', (req, res) => {
-  const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : 'points';
+  const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : 'performance';
   const filterRaw = typeof req.query.filter === 'string' ? req.query.filter : 'all';
   const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 50;
   const authUser = userStore.verifyToken(extractBearerToken(req));
@@ -170,7 +183,9 @@ app.get('/api/leaderboard', (req, res) => {
   const playerId = authUser?.id ?? queryPlayerId;
 
   const sort: LeaderboardSort =
-    sortRaw === 'efficiency' || sortRaw === 'records' ? sortRaw : 'points';
+    sortRaw === 'points' || sortRaw === 'efficiency' || sortRaw === 'records'
+      ? sortRaw
+      : 'performance';
   const filter: LeaderboardFilter = filterRaw === 'online' ? 'online' : 'all';
 
   res.json(
@@ -192,7 +207,7 @@ app.get('/api/leaderboard/me', (req, res) => {
     return;
   }
   const board = leaderboardStore.getLeaderboard({
-    sort: 'points',
+    sort: 'performance',
     filter: 'all',
     limit: 1,
     playerId,
@@ -277,11 +292,14 @@ io.on('connection', (socket) => {
     io.to(res.room.code).emit('room:updated', state);
     cb({ ok: true, room: state });
 
-    res.room.pushSystemMessage(
-      res.asSpectator
-        ? `${profile.nickname} entró a las gradas.`
-        : `${profile.nickname} se unió a la sala.`,
-    );
+    // Las reconexiones ya anuncian su propio mensaje desde la sala
+    if (!res.reconnected) {
+      res.room.pushSystemMessage(
+        res.asSpectator
+          ? `${profile.nickname} entró a las gradas.`
+          : `${profile.nickname} se unió a la sala.`,
+      );
+    }
 
     // Si la partida ya está en curso o recién terminó, enviar snapshot inmediato al espectador
     if (res.room.status === 'playing' || res.room.status === 'finished') {
@@ -411,8 +429,21 @@ io.on('connection', (socket) => {
     entry.room.handleSkipReplay(entry.playerId);
   });
 
+  socket.on('match:surrender_vote', ({ accept }) => {
+    const entry = roomManager.getRoomForSocket(socket.id);
+    if (!entry) return;
+    entry.room.handleSurrenderVote(entry.playerId, Boolean(accept));
+  });
+
+  socket.on('room:find_active', ({ playerId }, cb) => {
+    if (typeof cb !== 'function') return;
+    const found = typeof playerId === 'string' ? roomManager.findActiveRoom(playerId) : null;
+    cb(found ? { ok: true, ...found } : { ok: false });
+  });
+
   socket.on('disconnect', () => {
-    roomManager.leaveCurrentRoom(socket.id);
+    // Pérdida de conexión: se reserva el lugar (casual: COM temporal / competitivo: pausa)
+    roomManager.leaveCurrentRoom(socket.id, 'disconnect');
   });
 });
 

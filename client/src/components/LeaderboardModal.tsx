@@ -1,5 +1,6 @@
 import {
   getCharacterDef,
+  getPerformanceScore,
   getRankProgress,
   getShotAccuracyPct,
   RANK_TIERS,
@@ -9,6 +10,7 @@ import {
   type PlayerProfile,
 } from '@frontenis/shared';
 import {
+  Activity,
   BarChart3,
   Flame,
   Gauge,
@@ -40,7 +42,7 @@ export function LeaderboardModal({
   onOpenProfile,
   onClose,
 }: LeaderboardModalProps) {
-  const [sort, setSort] = useState<LeaderboardSort>('points');
+  const [sort, setSort] = useState<LeaderboardSort>('performance');
   const [filter, setFilter] = useState<LeaderboardFilter>('all');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [myEntry, setMyEntry] = useState<LeaderboardEntry | null>(null);
@@ -77,6 +79,9 @@ export function LeaderboardModal({
     ? getShotAccuracyPct(myEntry.shotsGood, myEntry.shotsTotal)
     : 0;
   const myBalance = myEntry ? myEntry.winners - myEntry.unforcedErrors : 0;
+  const myPerformance = myEntry
+    ? (myEntry.performanceScore ?? getPerformanceScore(myEntry))
+    : 0;
 
   return (
     <div
@@ -101,6 +106,7 @@ export function LeaderboardModal({
                 <span>
                   {totalPlayers}{' '}
                   {totalPlayers === 1 ? 'jugador clasificado' : 'jugadores clasificados'}
+                  {sort === 'performance' ? ' · De mejor a peor desempeño' : ''}
                 </span>
                 {offline && (
                   <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-semibold text-[10px]">
@@ -223,7 +229,15 @@ export function LeaderboardModal({
               </div>
 
               {/* Mini KPIs personales */}
-              <div className="grid grid-cols-4 gap-1.5 sm:gap-3 text-center">
+              <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 text-center">
+                <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-limefront/10 border border-limefront/30">
+                  <div className="text-[9px] sm:text-[10px] uppercase text-limefront font-bold">
+                    Desemp.
+                  </div>
+                  <div className="font-mono text-xs sm:text-sm font-extrabold text-limefront tabular-nums">
+                    {myPerformance.toFixed(1)}
+                  </div>
+                </div>
                 <div className="px-1.5 sm:px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10">
                   <div className="text-[9px] sm:text-[10px] uppercase text-slate-400 font-bold">
                     V–D
@@ -279,10 +293,11 @@ export function LeaderboardModal({
 
           {/* Controles de pestañas y filtro (apilables en móvil) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="grid grid-cols-3 sm:inline-flex p-1 rounded-xl bg-white/5 border border-white/10 gap-1">
+            <div className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl bg-white/5 border border-white/10 gap-1">
               {(
                 [
-                  { id: 'points', label: 'Ranking', icon: Trophy },
+                  { id: 'performance', label: 'Desempeño', icon: Activity },
+                  { id: 'points', label: 'Puntos', icon: Trophy },
                   { id: 'efficiency', label: 'Eficiencia', icon: BarChart3 },
                   { id: 'records', label: 'Récords', icon: Sparkles },
                 ] as const
@@ -369,6 +384,7 @@ export function LeaderboardModal({
                     e.matchesPlayed > 0 ? Math.round((e.wins / e.matchesPlayed) * 100) : 0;
                   const accPct = getShotAccuracyPct(e.shotsGood, e.shotsTotal);
                   const bal = e.winners - e.unforcedErrors;
+                  const perf = e.performanceScore ?? getPerformanceScore(e);
                   const charDef = getCharacterDef(e.characterId);
 
                   return (
@@ -422,6 +438,14 @@ export function LeaderboardModal({
 
                         {/* Métrica destacada derecha */}
                         <div className="text-right shrink-0">
+                          {sort === 'performance' && (
+                            <>
+                              <div className="font-mono text-sm font-extrabold text-limefront tabular-nums">
+                                {perf.toFixed(1)}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-400">desemp.</div>
+                            </>
+                          )}
                           {sort === 'points' && (
                             <>
                               <div className="font-mono text-sm font-extrabold text-white tabular-nums">
@@ -456,6 +480,18 @@ export function LeaderboardModal({
                       {/* Fila inferior: rango + métricas secundarias */}
                       <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
                         <RankBadge rankId={e.rankId} size="xs" />
+
+                        {sort === 'performance' && (
+                          <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums">
+                            <span className="font-bold text-limefront">{winPct}% W</span>
+                            <span className="text-cyan-300">{accPct}% prec.</span>
+                            <span
+                              className={bal >= 0 ? 'text-emerald-300 font-bold' : 'text-rose-300 font-bold'}
+                            >
+                              {bal >= 0 ? `+${bal}` : bal}
+                            </span>
+                          </div>
+                        )}
 
                         {sort === 'points' && (
                           <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums">
@@ -506,6 +542,15 @@ export function LeaderboardModal({
                       <th className="py-2.5 px-3 w-10">#</th>
                       <th className="py-2.5 px-3">Jugador</th>
                       <th className="py-2.5 px-3">Rango</th>
+                      {sort === 'performance' && (
+                        <>
+                          <th className="py-2.5 px-3 text-right">Desempeño</th>
+                          <th className="py-2.5 px-3 text-right">Win %</th>
+                          <th className="py-2.5 px-3 text-right">Precisión</th>
+                          <th className="py-2.5 px-3 text-right">W − E</th>
+                          <th className="py-2.5 px-3 text-right hidden md:table-cell">Puntos</th>
+                        </>
+                      )}
                       {sort === 'points' && (
                         <>
                           <th className="py-2.5 px-3 text-right">Puntos</th>
@@ -540,6 +585,7 @@ export function LeaderboardModal({
                         e.matchesPlayed > 0 ? Math.round((e.wins / e.matchesPlayed) * 100) : 0;
                       const accPct = getShotAccuracyPct(e.shotsGood, e.shotsTotal);
                       const bal = e.winners - e.unforcedErrors;
+                      const perf = e.performanceScore ?? getPerformanceScore(e);
                       const charDef = getCharacterDef(e.characterId);
 
                       return (
@@ -596,6 +642,38 @@ export function LeaderboardModal({
                           <td className="py-2.5 px-3">
                             <RankBadge rankId={e.rankId} size="xs" />
                           </td>
+
+                          {sort === 'performance' && (
+                            <>
+                              <td className="py-2.5 px-3 text-right font-mono font-extrabold text-limefront tabular-nums">
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <div className="w-12 h-1.5 rounded-full bg-slate-800 overflow-hidden hidden md:block">
+                                    <div
+                                      className="h-full rounded-full bg-limefront"
+                                      style={{ width: `${Math.min(100, perf)}%` }}
+                                    />
+                                  </div>
+                                  <span>{perf.toFixed(1)}</span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-white tabular-nums">
+                                {winPct}%
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono text-cyan-300 tabular-nums">
+                                {accPct}%
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums ${
+                                  bal >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                                }`}
+                              >
+                                {bal >= 0 ? `+${bal}` : bal}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono text-slate-300 hidden md:table-cell tabular-nums">
+                                {e.points.toLocaleString()}
+                              </td>
+                            </>
+                          )}
 
                           {sort === 'points' && (
                             <>

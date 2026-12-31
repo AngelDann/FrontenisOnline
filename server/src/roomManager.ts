@@ -1,4 +1,11 @@
-import type { GameMode, MatchConfig, PlayerProfile, RoomSummary } from '@frontenis/shared';
+import { resolvePlayTier } from '@frontenis/shared';
+import type {
+  GameMode,
+  MatchConfig,
+  PlayTier,
+  PlayerProfile,
+  RoomSummary,
+} from '@frontenis/shared';
 import { GameRoom, type OnOnlineMatchFinished, type TypedIO } from './gameRoom.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -67,24 +74,78 @@ export class RoomManager {
       allowQueue,
       maxOccupancy,
     );
-    this.rooms.set(code, room);
+    this.registerRoom(room);
     this.socketToRoom.set(socketId, code);
     this.socketToPlayerId.set(socketId, profile.id);
     return room;
+  }
+
+  private registerRoom(room: GameRoom): void {
+    this.rooms.set(room.code, room);
+    room.onEmpty = () => {
+      room.destroy();
+      if (this.rooms.get(room.code) === room) this.rooms.delete(room.code);
+    };
+  }
+
+  /**
+   * Si el mismo jugador ya tenía otro socket (conexión zombi tras una caída), lo desvincula
+   * sin tratarlo como salida: el lugar pasa al socket nuevo.
+   */
+  private evictStaleSockets(playerId: string, keepSocketId: string): void {
+    for (const [sid, pid] of Array.from(this.socketToPlayerId.entries())) {
+      if (pid !== playerId || sid === keepSocketId) continue;
+      const code = this.socketToRoom.get(sid);
+      if (code) this.io.sockets.sockets.get(sid)?.leave(code);
+      this.socketToRoom.delete(sid);
+      this.socketToPlayerId.delete(sid);
+    }
+  }
+
+  /** Sala a la que el jugador puede volver (lugar reservado o aún sentado tras caída de socket). */
+  public findActiveRoom(
+    playerId: string,
+  ): { code: string; status: GameRoom['status']; reserved: boolean; playTier: PlayTier } | null {
+    for (const room of this.rooms.values()) {
+      const reserved = room.canReconnect(playerId);
+      if (reserved || room.hasPlayer(playerId)) {
+        return {
+          code: room.code,
+          status: room.status,
+          reserved,
+          playTier: resolvePlayTier(room.config.playTier),
+        };
+      }
+    }
+    return null;
   }
 
   public joinRoom(
     socketId: string,
     codeRaw: string,
     profile: PlayerProfile,
-  ): { ok: boolean; room?: GameRoom; asSpectator?: boolean; error?: string } {
+  ): {
+    ok: boolean;
+    room?: GameRoom;
+    asSpectator?: boolean;
+    reconnected?: boolean;
+    error?: string;
+  } {
     const code = codeRaw.trim().toUpperCase();
     const room = this.rooms.get(code);
     if (!room) return { ok: false, error: `No existe la sala "${code}".` };
-    if (room.status !== 'lobby' && !room.allowQueue) {
+
+    // Doble join desde el mismo socket: no es una salida, devolver el estado actual
+    if (this.socketToRoom.get(socketId) === code && room.hasPlayer(profile.id)) {
+      return { ok: true, room, asSpectator: !room.isActivePlayer(profile.id), reconnected: true };
+    }
+
+    const returning = room.canReconnect(profile.id) || room.hasPlayer(profile.id);
+    if (!returning && room.status !== 'lobby' && !room.allowQueue) {
       return { ok: false, error: 'Esa partida ya comenzó.' };
     }
 
+    this.evictStaleSockets(profile.id, socketId);
     this.leaveCurrentRoom(socketId);
     const added = room.addPlayer(profile);
     if (!added.ok) {
@@ -93,7 +154,7 @@ export class RoomManager {
 
     this.socketToRoom.set(socketId, code);
     this.socketToPlayerId.set(socketId, profile.id);
-    return { ok: true, room, asSpectator: added.asSpectator };
+    return { ok: true, room, asSpectator: added.asSpectator, reconnected: added.reconnected };
   }
 
   public quickMatch(socketId: string, mode: GameMode, profile: PlayerProfile): GameRoom {
@@ -113,6 +174,7 @@ export class RoomManager {
       profile,
       {
         mode,
+        playTier: 'casual',
         ruleSet: 'olimpico',
         format: mode === '2v2' ? 'set15' : 'quick7',
         botDifficulty: 'medio',
@@ -131,18 +193,27 @@ export class RoomManager {
     return { room, playerId };
   }
 
-  public leaveCurrentRoom(socketId: string): GameRoom | null {
+  /**
+   * reason 'leave': salida voluntaria (no se reserva lugar).
+   * reason 'disconnect': pérdida de conexión (se reserva el lugar según casual/competitivo).
+   */
+  public leaveCurrentRoom(
+    socketId: string,
+    reason: 'leave' | 'disconnect' = 'leave',
+  ): GameRoom | null {
     const code = this.socketToRoom.get(socketId);
     const playerId = this.socketToPlayerId.get(socketId);
     this.socketToRoom.delete(socketId);
+    if (reason === 'disconnect') this.socketToPlayerId.delete(socketId);
     if (!code || !playerId) return null;
 
     const room = this.rooms.get(code);
     if (!room) return null;
 
-    room.removePlayer(playerId);
+    if (reason === 'disconnect') room.handleDisconnect(playerId);
+    else room.removePlayer(playerId);
 
-    if (room.totalHumans === 0) {
+    if (room.totalHumans === 0 && !room.hasPendingReconnects()) {
       room.destroy();
       this.rooms.delete(code);
       return null;

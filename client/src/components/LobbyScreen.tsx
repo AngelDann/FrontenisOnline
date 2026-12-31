@@ -1,15 +1,18 @@
 import {
   BALL_ROSTER,
+  MATCH_TIME_LIMIT_OPTIONS,
   getBallDef,
   getCharacterDef,
   getRacketDef,
   resolveBallType,
   resolveCharacterId,
+  resolvePlayTier,
   type BallType,
   type CharacterId,
   type GameMode,
   type MatchConfig,
   type MatchFormat,
+  type PlayTier,
   type PlayerProfile,
   type RoomChatMessage,
   type RoomState,
@@ -33,6 +36,7 @@ import {
   Shield,
   Sparkles,
   Swords,
+  Trophy,
   User,
   Users,
   X,
@@ -48,10 +52,14 @@ import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
 import { RoomChat } from './RoomChat';
 import { NoAssistsToggle } from './NoAssistsToggle';
+import { PlayTierPicker } from './PlayTierPicker';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
   courtTheme: CourtTheme;
+  playTier: PlayTier;
+  onChangePlayTier: (tier: PlayTier) => void;
+  onOpenTierInfo: () => void;
   noAssists: boolean;
   onChangeNoAssists: (value: boolean) => void;
   room: RoomState | null;
@@ -84,6 +92,9 @@ interface LobbyScreenProps {
 export function LobbyScreen({
   profile,
   courtTheme,
+  playTier,
+  onChangePlayTier,
+  onOpenTierInfo,
   noAssists,
   onChangeNoAssists,
   room,
@@ -115,6 +126,7 @@ export function LobbyScreen({
   const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
   const [ballType, setBallType] = useState<BallType>('olimpica');
   const [format, setFormat] = useState<MatchFormat>('quick7');
+  const [timeLimitSec, setTimeLimitSec] = useState<number>(0);
   const [isPublic, setIsPublic] = useState(true);
   const [allowQueue, setAllowQueue] = useState(true);
   const [maxOccupancy, setMaxOccupancy] = useState(8);
@@ -136,6 +148,8 @@ export function LobbyScreen({
 
   if (room) {
     const isHost = room.hostId === profile.id;
+    const roomPlayTier = resolvePlayTier(room.config.playTier);
+    const isRoomCompetitive = roomPlayTier === 'competitive';
     const teamASlots = room.slots.filter((s) => s.team === 'A');
     const teamBSlots = room.slots.filter((s) => s.team === 'B');
 
@@ -211,6 +225,15 @@ export function LobbyScreen({
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               {isHost ? (
                 <>
+                  <PlayTierPicker
+                    value={roomPlayTier}
+                    onChange={(tier) => {
+                      onChangePlayTier(tier);
+                      onUpdateConfig({ playTier: tier });
+                    }}
+                    onOpenInfo={onOpenTierInfo}
+                    compact
+                  />
                   {(['1v1', '2v2'] as const).map((m) => (
                     <button
                       key={m}
@@ -260,6 +283,24 @@ export function LobbyScreen({
                       {f.label}
                     </button>
                   ))}
+                  {MATCH_TIME_LIMIT_OPTIONS.map((opt) => {
+                    const active = (room.config.timeLimitSec ?? 0) === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onUpdateConfig({ timeLimitSec: opt.value })}
+                        className={`px-2 py-1 rounded-lg font-bold transition ${
+                          active
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                        }`}
+                        title={`Tiempo límite: ${opt.label}`}
+                      >
+                        {opt.value === 0 ? '∞' : opt.label}
+                      </button>
+                    );
+                  })}
                   {BALL_ROSTER.map((b) => {
                     const active = resolveBallType(room.config.ballType) === b.id;
                     return (
@@ -284,7 +325,14 @@ export function LobbyScreen({
                   })}
                 </>
               ) : (
-                <div className="flex items-center gap-1.5 font-mono font-bold text-slate-200">
+                <div className="flex items-center gap-1.5 font-mono font-bold text-slate-200 flex-wrap">
+                  <PlayTierPicker
+                    value={roomPlayTier}
+                    onChange={() => {}}
+                    onOpenInfo={onOpenTierInfo}
+                    compact
+                    readOnly
+                  />
                   <span className="px-2 py-0.5 rounded bg-white/10 uppercase">{room.config.mode}</span>
                   <span className="px-2 py-0.5 rounded bg-cyan-400/20 text-cyan-200">
                     {room.config.ruleSet === 'olimpico' ? 'C5' : 'C3'}
@@ -296,6 +344,11 @@ export function LobbyScreen({
                         ? '15'
                         : '7'}
                   </span>
+                  {(room.config.timeLimitSec ?? 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-400/20 text-emerald-200">
+                      {Math.round((room.config.timeLimitSec ?? 0) / 60)}m
+                    </span>
+                  )}
                   <span className="px-2 py-0.5 rounded bg-white/10 text-white inline-flex items-center gap-1 font-sans">
                     <BallIcon ballType={resolveBallType(room.config.ballType)} size="xs" />
                     <span>{getBallDef(room.config.ballType).shortName}</span>
@@ -304,6 +357,27 @@ export function LobbyScreen({
               )}
             </div>
           </div>
+
+          {isRoomCompetitive && (
+            <div className="mb-3 px-3 py-2 rounded-xl bg-amber-400/12 border border-amber-300/40 text-amber-100 text-xs flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 min-w-0">
+                <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="leading-snug">
+                  <strong>Modo Competitivo:</strong> personajes y raquetas son solo cosméticos · ayudas visuales desactivadas.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onOpenTierInfo();
+                }}
+                className="text-[11px] font-bold text-amber-300 hover:text-amber-200 underline shrink-0"
+              >
+                Info
+              </button>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="mb-3 px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs">
@@ -438,7 +512,7 @@ export function LobbyScreen({
                               <Repeat2 className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {isHost && (!slot.player || slot.isBot) && (
+                          {isHost && !isRoomCompetitive && (!slot.player || slot.isBot) && (
                             <button
                               type="button"
                               onClick={() => onToggleBot(slot.slotIndex)}
@@ -610,7 +684,12 @@ export function LobbyScreen({
             onSend={onSendChat}
           />
 
-          <NoAssistsToggle value={noAssists} onChange={onChangeNoAssists} />
+          <NoAssistsToggle
+            value={noAssists}
+            onChange={onChangeNoAssists}
+            lockedByCompetitive={isRoomCompetitive}
+            onOpenTierInfo={onOpenTierInfo}
+          />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
@@ -634,6 +713,11 @@ export function LobbyScreen({
                 style={{ backgroundColor: myRacket.visual.accentCss }}
               />
               <span>{myRacket.name}</span>
+              {isRoomCompetitive && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-extrabold uppercase shrink-0">
+                  Cosmético
+                </span>
+              )}
               <span className="text-slate-500 hidden sm:inline">·</span>
               <span className="text-slate-300 hidden sm:inline">{myCourt.label}</span>
             </button>
@@ -743,6 +827,12 @@ export function LobbyScreen({
               Nueva sala
             </div>
 
+            <PlayTierPicker
+              value={playTier}
+              onChange={onChangePlayTier}
+              onOpenInfo={onOpenTierInfo}
+            />
+
             <div className="grid grid-cols-2 gap-2">
               {(['1v1', '2v2'] as const).map((m) => (
                 <button
@@ -800,6 +890,23 @@ export function LobbyScreen({
                   }`}
                 >
                   {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5">
+              {MATCH_TIME_LIMIT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setTimeLimitSec(opt.value)}
+                  className={`py-1.5 rounded-lg border font-bold text-[11px] transition ${
+                    timeLimitSec === opt.value
+                      ? 'border-emerald-400 bg-emerald-400/20 text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300'
+                  }`}
+                >
+                  {opt.value === 0 ? '∞' : opt.label}
                 </button>
               ))}
             </div>
@@ -872,7 +979,7 @@ export function LobbyScreen({
               disabled={!serverOnline}
               onClick={() =>
                 onCreateRoom(
-                  { mode, ruleSet, ballType, format, botDifficulty: 'medio' },
+                  { mode, playTier, ruleSet, ballType, format, botDifficulty: 'medio', timeLimitSec },
                   isPublic,
                   allowQueue,
                   allowQueue ? Math.max(maxOccupancy, mode === '2v2' ? 4 : 2) : mode === '2v2' ? 4 : 2,
@@ -971,6 +1078,22 @@ export function LobbyScreen({
                           )}
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 font-mono flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-sans text-[9px] font-extrabold uppercase ${
+                              resolvePlayTier(r.playTier) === 'competitive'
+                                ? 'bg-amber-400/20 text-amber-200 border border-amber-300/40'
+                                : 'bg-limefront/15 text-limefront border border-limefront/30'
+                            }`}
+                          >
+                            {resolvePlayTier(r.playTier) === 'competitive' ? (
+                              <>
+                                <Trophy className="w-2.5 h-2.5" />
+                                Comp
+                              </>
+                            ) : (
+                              'Casual'
+                            )}
+                          </span>
                           <span className="uppercase">{r.mode}</span>
                           <span>{r.ruleSet === 'olimpico' ? 'C5' : 'C3'}</span>
                           <span className="inline-flex items-center gap-1 font-sans text-slate-300">

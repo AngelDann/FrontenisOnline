@@ -8,6 +8,7 @@ import {
   getRequiredSwingSide,
   resolveBallType,
   resolveCharacterId,
+  resolvePlayTier,
   resolveRacketId,
   type AuthUser,
   type BallType,
@@ -17,8 +18,10 @@ import {
   type LeaderboardEntry,
   type MatchConfig,
   type MatchState,
+  type PlayTier,
   type PlayerMatchStats,
   type PlayerProfile,
+  SURRENDER_UNLOCK_SECONDS,
   type PlayerRankingUpdate,
   type ReplayCameraAngle,
   type RoomChatMessage,
@@ -42,6 +45,7 @@ import { MATCH_INTRO_DURATION, MatchIntroOverlay } from './components/MatchIntro
 import { MatchOverModal } from './components/MatchOverModal';
 import { MatchScoreboard } from './components/MatchScoreboard';
 import { PauseModal } from './components/PauseModal';
+import { PlayTierInfoModal } from './components/PlayTierInfoModal';
 import {
   PracticeOverlay,
   type PracticeDrill,
@@ -84,6 +88,7 @@ import {
   updateAccountProfile,
 } from './lib/auth';
 import { getSocket, type TypedSocket } from './lib/network';
+import { ConnectionBanners, type RejoinOffer } from './components/ConnectionBanners';
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
 import { getBinding } from './lib/controls';
 import { getCourtThemeInfo } from './lib/courtThemes';
@@ -225,10 +230,15 @@ export default function App() {
   flashRevealRef.current = flashRevealTransition;
   const isTouchDevice = useIsTouchDevice();
   const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
-  // Modo experto: sin ayudas visuales (el tutorial siempre las conserva)
-  const assistsEnabled = !settings.noAssists || screen === 'playing_tutorial';
-  const assistsEnabledRef = useRef(assistsEnabled);
-  assistsEnabledRef.current = assistsEnabled;
+  const [showPlayTierInfo, setShowPlayTierInfo] = useState(false);
+  const handleChangePlayTier = useCallback((tier: PlayTier) => {
+    setSettings((s) => {
+      if (tier === 'competitive' && s.playTier !== 'competitive' && !s.hideCompetitiveInfo) {
+        setShowPlayTierInfo(true);
+      }
+      return { ...s, playTier: tier };
+    });
+  }, []);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
@@ -271,6 +281,12 @@ export default function App() {
   const [pingMs, setPingMs] = useState<number | null>(null);
   const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({ connected: false, name: null });
   const [room, setRoom] = useState<RoomState | null>(null);
+  const roomRef = useRef<RoomState | null>(null);
+  const [rejoinOffer, setRejoinOffer] = useState<RejoinOffer | null>(null);
+  useEffect(() => {
+    roomRef.current = room;
+    if (room) setRejoinOffer(null);
+  }, [room]);
   const [publicRooms, setPublicRooms] = useState<RoomSummary[]>([]);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
@@ -285,6 +301,19 @@ export default function App() {
   spectatorCameraModeRef.current = spectatorCameraMode;
 
   const [matchState, setMatchState] = useState<MatchState | null>(null);
+  // Categoría efectiva: en partida o sala manda la config del partido/sala; en menús, la preferencia local.
+  const activePlayTier: PlayTier =
+    (screen === 'playing_local' || screen === 'playing_online') && matchState
+      ? resolvePlayTier(matchState.config.playTier)
+      : screen === 'lobby' && room
+        ? resolvePlayTier(room.config.playTier)
+        : settings.playTier;
+  const isCompetitiveMode = activePlayTier === 'competitive';
+  // Ayudas visuales: siempre activas en tutorial; siempre desactivadas en Competitivo; opcionales en Casual.
+  const assistsEnabled =
+    screen === 'playing_tutorial' || (!isCompetitiveMode && !settings.noAssists);
+  const assistsEnabledRef = useRef(assistsEnabled);
+  assistsEnabledRef.current = assistsEnabled;
   const [effectActiveUI, setEffectActiveUI] = useState(false);
   const [localAimXUI, setLocalAimXUI] = useState(0);
   const [localAimWallUI, setLocalAimWallUI] = useState<'frontis' | 'left_wall'>('frontis');
@@ -980,6 +1009,32 @@ export default function App() {
     const onConnect = () => {
       setServerOnline(true);
       socket.emit('profile:set', profileRef.current);
+      const current = roomRef.current;
+      if (current) {
+        // Reconexión tras una caída: reclamar el lugar reservado (o volver a las gradas/cola)
+        socket.emit('room:join', { code: current.code, profile: profileRef.current }, (res) => {
+          if (res.ok && res.room) {
+            setRoom(res.room);
+          } else {
+            setRoom(null);
+            setMatchState(null);
+            setScreen('menu');
+            setLobbyError(res.error ?? 'Ya no puedes volver a esa sala.');
+          }
+        });
+      } else {
+        // Recarga de página / reinicio de app: ¿hay un lugar reservado esperándome?
+        socket.emit('room:find_active', { playerId: profileRef.current.id }, (res) => {
+          if (res.ok && res.code && res.status) {
+            setRejoinOffer({
+              code: res.code,
+              status: res.status,
+              reserved: Boolean(res.reserved),
+              playTier: res.playTier,
+            });
+          }
+        });
+      }
     };
     const onDisconnect = () => {
       setServerOnline(false);
@@ -2467,6 +2522,9 @@ export default function App() {
           authUser={authUser}
           myRanking={myRanking}
           courtTheme={settings.courtTheme}
+          playTier={settings.playTier}
+          onChangePlayTier={handleChangePlayTier}
+          onOpenTierInfo={() => setShowPlayTierInfo(true)}
           serverOnline={serverOnline}
           pingMs={pingMs}
           lightingPreset={settings.lightingPreset}
@@ -2523,6 +2581,7 @@ export default function App() {
           courtTheme={settings.courtTheme}
           lightingPreset={settings.lightingPreset}
           initialTab={lockerInitialTab}
+          playTier={settings.playTier}
           onChangeCharacter={(characterId) =>
             handleSaveProfile({ ...profileRef.current, characterId })
           }
@@ -2531,6 +2590,8 @@ export default function App() {
           }
           onChangeCourtTheme={(courtTheme) => setSettings((s) => ({ ...s, courtTheme }))}
           onChangeLighting={(lightingPreset) => setSettings((s) => ({ ...s, lightingPreset }))}
+          onChangePlayTier={handleChangePlayTier}
+          onOpenTierInfo={() => setShowPlayTierInfo(true)}
           onPreviewChange={handleLoadoutPreviewChange}
           onBack={handleCloseLoadout}
         />
@@ -2540,6 +2601,9 @@ export default function App() {
         <LobbyScreen
           profile={profile}
           courtTheme={settings.courtTheme}
+          playTier={settings.playTier}
+          onChangePlayTier={handleChangePlayTier}
+          onOpenTierInfo={() => setShowPlayTierInfo(true)}
           noAssists={settings.noAssists}
           onChangeNoAssists={(noAssists) => setSettings((s) => ({ ...s, noAssists }))}
           room={room}
@@ -2565,6 +2629,21 @@ export default function App() {
         />
       )}
 
+      {rejoinOffer !== undefined && (
+        <ConnectionBanners
+          room={room}
+          inOnlineMatch={screen === 'playing_online'}
+          rejoinOffer={rejoinOffer}
+          localPlayerId={profile.id}
+          localTeam={localTeam}
+          onSurrenderVote={(accept) => socketRef.current?.emit('match:surrender_vote', { accept })}
+          onRejoin={(code) => {
+            setRejoinOffer(null);
+            handleJoinRoom(code);
+          }}
+          onDismissRejoin={() => setRejoinOffer(null)}
+        />
+      )}
       {screen === 'playing_online' && room && (
         <RoomChat
           messages={chatMessages}
@@ -2760,6 +2839,8 @@ export default function App() {
             cameraMode={settings.cameraMode}
             controlScheme={settings.controlScheme}
             controlBindings={settings.controlBindings}
+            playTier={activePlayTier}
+            onOpenTierInfo={() => setShowPlayTierInfo(true)}
             musicEnabled={settings.musicEnabled}
             muted={settings.muted}
             currentTrackTitle={playbackUI.usingFallback ? currentTrackName : playbackUI.track.title}
@@ -2801,6 +2882,22 @@ export default function App() {
               setShowPauseModal(false);
               handleExitToMenu();
             }}
+            onSurrender={
+              screen === 'playing_online' &&
+              room?.status === 'playing' &&
+              Boolean(room.slots.some((s) => !s.isBot && s.player?.id === profile.id))
+                ? () => socketRef.current?.emit('match:surrender_vote', { accept: true })
+                : undefined
+            }
+            surrenderCooldownSec={Math.max(
+              0,
+              Math.ceil(SURRENDER_UNLOCK_SECONDS - (matchState?.elapsedMatchSec ?? 0)),
+            )}
+            surrenderPending={Boolean(
+              room?.surrenderVote &&
+                room.surrenderVote.team === localTeam &&
+                room.surrenderVote.yesIds.includes(profile.id),
+            )}
           />
         )}
 
@@ -2994,6 +3091,9 @@ export default function App() {
           onChangeLighting={(lightingPreset) => setSettings((s) => ({ ...s, lightingPreset }))}
           courtTheme={settings.courtTheme}
           onChangeCourtTheme={(courtTheme) => setSettings((s) => ({ ...s, courtTheme }))}
+          playTier={settings.playTier}
+          onChangePlayTier={handleChangePlayTier}
+          onOpenTierInfo={() => setShowPlayTierInfo(true)}
           noAssists={settings.noAssists}
           onChangeNoAssists={(noAssists) => setSettings((s) => ({ ...s, noAssists }))}
           onOpenLoadout={handleOpenLoadout}
@@ -3015,6 +3115,8 @@ export default function App() {
             screen === 'playing_online'
           }
           onChange={setSettings}
+          onChangePlayTier={handleChangePlayTier}
+          onOpenTierInfo={() => setShowPlayTierInfo(true)}
           onOpenTouchEditor={() => {
             setShowSettingsModal(false);
             setShowTouchEditor(true);
@@ -3109,6 +3211,28 @@ export default function App() {
             setSettings((s) => ({ ...s, muted: !s.muted }));
           }}
           onClose={() => setShowSoundtrackModal(false)}
+        />
+      )}
+
+      {showPlayTierInfo && (
+        <PlayTierInfoModal
+          currentTier={activePlayTier}
+          hideAutoPopup={settings.hideCompetitiveInfo}
+          onToggleHideAutoPopup={(hideCompetitiveInfo) =>
+            setSettings((s) => ({ ...s, hideCompetitiveInfo }))
+          }
+          canChangeTier={
+            screen !== 'playing_local' &&
+            screen !== 'playing_online' &&
+            !(screen === 'lobby' && room && room.hostId !== profile.id)
+          }
+          onSelectTier={(tier) => {
+            handleChangePlayTier(tier);
+            if (screen === 'lobby' && room && room.hostId === profile.id) {
+              socketRef.current?.emit('room:update_config', { config: { playTier: tier } });
+            }
+          }}
+          onClose={() => setShowPlayTierInfo(false)}
         />
       )}
 

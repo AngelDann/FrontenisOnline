@@ -1,4 +1,4 @@
-import type { CameraMode, ControlScheme } from '@frontenis/shared';
+import type { CameraMode, ControlScheme, PlayTier } from '@frontenis/shared';
 import {
   BookOpen,
   Eye,
@@ -8,6 +8,8 @@ import {
   Music,
   Play,
   Settings,
+  Sparkles,
+  Trophy,
   Video,
   Volume2,
   VolumeX,
@@ -20,6 +22,8 @@ interface PauseModalProps {
   cameraMode: CameraMode;
   controlScheme: ControlScheme;
   controlBindings?: ControlBindings;
+  playTier?: PlayTier;
+  onOpenTierInfo?: () => void;
   musicEnabled: boolean;
   muted: boolean;
   currentTrackTitle: string;
@@ -33,12 +37,20 @@ interface PauseModalProps {
   onOpenSoundtrack: () => void;
   onOpenRules: () => void;
   onExit: () => void;
+  /** Solo en partida online activa: botón para rendirse como equipo. */
+  onSurrender?: () => void;
+  /** Segundos restantes antes de poder rendirse (0 si ya está desbloqueado). */
+  surrenderCooldownSec?: number;
+  /** true si el jugador ya votó rendirse y espera al compañero. */
+  surrenderPending?: boolean;
 }
 
 export function PauseModal({
   cameraMode,
   controlScheme,
   controlBindings,
+  playTier = 'casual',
+  onOpenTierInfo,
   musicEnabled,
   muted,
   currentTrackTitle,
@@ -52,6 +64,9 @@ export function PauseModal({
   onOpenSoundtrack,
   onOpenRules,
   onExit,
+  onSurrender,
+  surrenderCooldownSec = 0,
+  surrenderPending = false,
 }: PauseModalProps) {
   const act = (fn: () => void) => () => {
     soundEngine.playUiClick();
@@ -68,9 +83,36 @@ export function PauseModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-display text-lg font-bold tracking-tight text-white uppercase">
-            Pausa
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-lg font-bold tracking-tight text-white uppercase">
+              Pausa
+            </h2>
+            {playTier === 'competitive' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenTierInfo) act(onOpenTierInfo)();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/45 text-[9px] font-extrabold uppercase text-amber-200 hover:bg-amber-400/30 transition"
+                title="Modo Competitivo: solo cosmético y sin ayudas visuales"
+              >
+                <Trophy className="w-2.5 h-2.5" />
+                Comp
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenTierInfo) act(onOpenTierInfo)();
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-limefront/15 border border-limefront/35 text-[9px] font-extrabold uppercase text-limefront hover:bg-limefront/25 transition"
+                title="Modo Casual: stats activos y ayudas opcionales"
+              >
+                <Sparkles className="w-2.5 h-2.5" />
+                Casual
+              </button>
+            )}
+          </div>
           <ActionGlyph action="pause" scheme={controlScheme} bindings={controlBindings} size="xs" />
         </div>
 
@@ -175,6 +217,28 @@ export function PauseModal({
               </div>
             </div>
           </button>
+
+          {onSurrender && (
+            <button
+              type="button"
+              disabled={surrenderCooldownSec > 0 || surrenderPending}
+              onClick={act(() => {
+                onSurrender();
+                onResume();
+              })}
+              className={`w-full py-2.5 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 transition ${
+                surrenderCooldownSec > 0 || surrenderPending
+                  ? 'bg-white/5 border-white/10 text-slate-400 cursor-not-allowed'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/35 text-amber-200'
+              }`}
+            >
+              {surrenderPending
+                ? 'Votación de rendición enviada…'
+                : surrenderCooldownSec > 0
+                  ? `Rendirse (${surrenderCooldownSec} s)`
+                  : 'Rendirse'}
+            </button>
+          )}
 
           <button
             type="button"

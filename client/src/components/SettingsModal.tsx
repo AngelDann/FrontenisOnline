@@ -27,6 +27,7 @@ import {
   Sparkles,
   Sun,
   Sunset,
+  Trophy,
   Vibrate,
   Video,
   Volume2,
@@ -53,6 +54,7 @@ import {
 } from '../lib/touchLayout';
 import { CourtThemePicker } from './CourtThemePicker';
 import { ActionGlyph, BindingGlyph, ToggleSwitch } from './InputGlyph';
+import { PlayTierPicker } from './PlayTierPicker';
 import { useTouchViewport } from './TouchControls';
 
 interface SettingsModalProps {
@@ -60,6 +62,8 @@ interface SettingsModalProps {
   gamepadInfo: GamepadInfo;
   matchActive?: boolean;
   onChange: (next: GameSettings) => void;
+  onChangePlayTier?: (tier: GameSettings['playTier']) => void;
+  onOpenTierInfo?: () => void;
   onOpenTouchEditor?: () => void;
   onOpenSoundtrack?: () => void;
   onClose: () => void;
@@ -116,6 +120,8 @@ export function SettingsModal({
   gamepadInfo,
   matchActive = false,
   onChange,
+  onChangePlayTier,
+  onOpenTierInfo,
   onOpenTouchEditor,
   onOpenSoundtrack,
   onClose,
@@ -345,6 +351,43 @@ export function SettingsModal({
         <div className="overflow-y-auto scroll-thin space-y-4 pr-0.5">
           {tab === 'controls' && (
             <>
+              {/* Modo Casual vs Competitivo */}
+              <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                    Modo de juego
+                  </span>
+                  {settings.playTier === 'competitive' && (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 text-[9px] font-extrabold uppercase">
+                      Solo cosmético
+                    </span>
+                  )}
+                </div>
+                <PlayTierPicker
+                  value={settings.playTier}
+                  onChange={(tier) => {
+                    if (onChangePlayTier) onChangePlayTier(tier);
+                    else update({ playTier: tier });
+                  }}
+                  onOpenInfo={onOpenTierInfo}
+                  readOnly={matchActive}
+                />
+                {matchActive && (
+                  <p className="text-[10px] text-slate-400 leading-snug">
+                    No puedes cambiar entre Casual y Competitivo durante una partida en curso.
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/10 text-[11px] text-slate-300">
+                  <span>Mostrar aviso al activar Competitivo</span>
+                  <ToggleSwitch
+                    checked={!settings.hideCompetitiveInfo}
+                    onChange={(show) => update({ hideCompetitiveInfo: !show })}
+                    ariaLabel="Mostrar aviso al activar modo Competitivo"
+                  />
+                </div>
+              </div>
+
               {/* Controles táctiles para móvil y tablet */}
               <div className="p-3 rounded-xl bg-slate-900/70 border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

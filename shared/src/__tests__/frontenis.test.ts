@@ -39,8 +39,12 @@ import {
   getBallPhysics,
   getCharacterModifiers,
   getCombinedModifiers,
+  getEffectiveModifiers,
   getLoadoutSynergy,
   getRacketModifiers,
+  NEUTRAL_MODIFIERS,
+  resolvePlayTier,
+  getPerformanceScore,
   getRankForPoints,
   getRankProgress,
   getSetTarget,
@@ -1708,4 +1712,126 @@ test('FrontenisMatchEngine registra estadísticas por jugador durante el partido
   const maxSpeed = Math.max(...Object.values(stats).map((s) => s.maxSpeedKmh));
   assert.ok(totalShots >= 2, `Debería registrar al menos 2 tiros en 10s (fue ${totalShots})`);
   assert.ok(maxSpeed > 20, `Debería registrar velocidad máxima > 20 km/h (fue ${maxSpeed})`);
+});
+
+test('Modo Casual vs Competitivo: personajes y raquetas solo cosméticos en Competitivo', () => {
+  assert.equal(resolvePlayTier(undefined), 'casual');
+  assert.equal(resolvePlayTier('casual'), 'casual');
+  assert.equal(resolvePlayTier('competitive'), 'competitive');
+
+  // Casual conserva modificadores reales de personaje + raqueta
+  const casualAlba = getEffectiveModifiers('alba', 'canon', 'casual');
+  const rawAlba = getCombinedModifiers('alba', 'canon');
+  assert.deepEqual(casualAlba, rawAlba);
+  assert.ok(casualAlba.powerMult > 1.1);
+
+  // Competitivo neutraliza todos los modificadores a 1.0x sin topes activos
+  const compAlba = getEffectiveModifiers('alba', 'canon', 'competitive');
+  const compKai = getEffectiveModifiers('kai', 'pluma', 'competitive');
+  assert.deepEqual(compAlba, NEUTRAL_MODIFIERS);
+  assert.deepEqual(compKai, NEUTRAL_MODIFIERS);
+  assert.equal(compAlba.speedMult, 1);
+  assert.equal(compAlba.accelMult, 1);
+  assert.equal(compAlba.powerMult, 1);
+  assert.equal(compAlba.staminaDrainMult, 1);
+  assert.equal(compAlba.staminaRegenMult, 1);
+  assert.equal(compAlba.spinMult, 1);
+  assert.deepEqual(compAlba.cappedStats, {
+    speed: false,
+    power: false,
+    stamina: false,
+    control: false,
+  });
+
+  // En el motor, dos jugadores con combos opuestos tienen exactamente la misma velocidad de movimiento y golpe en Competitivo
+  const makeCompEngine = (characterId: 'alba' | 'kai', racketId: 'canon' | 'pluma') =>
+    new FrontenisMatchEngine(
+      {
+        mode: '1v1',
+        playTier: 'competitive',
+        ruleSet: 'olimpico',
+        format: 'quick7',
+        botDifficulty: 'medio',
+      },
+      [
+        {
+          profile: { id: 'p1', nickname: 'A', avatarId: 0, kitColor: 'dark', characterId, racketId },
+          team: 'A',
+          role: 'solo',
+          isBot: false,
+        },
+        {
+          profile: { id: 'p2', nickname: 'B', avatarId: 1, kitColor: 'white', characterId: 'pelotari', racketId: 'clasica' },
+          team: 'B',
+          role: 'solo',
+          isBot: true,
+        },
+      ],
+    );
+
+  const engAlba = makeCompEngine('alba', 'canon');
+  const engKai = makeCompEngine('kai', 'pluma');
+  assert.equal(engAlba.state.config.playTier, 'competitive');
+  assert.equal(engKai.state.config.playTier, 'competitive');
+
+  for (let i = 0; i < 30; i++) {
+    const move = { moveX: 1, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null, sprintHeld: true };
+    engAlba.setPlayerInput('p1', move);
+    engKai.setPlayerInput('p1', move);
+    engAlba.step(FIXED_DT);
+    engKai.step(FIXED_DT);
+  }
+  const pAlba = engAlba.state.players.find((p) => p.id === 'p1')!;
+  const pKai = engKai.state.players.find((p) => p.id === 'p1')!;
+  assert.equal(pAlba.x, pKai.x, 'En Competitivo ambos combos deben recorrer la misma distancia');
+  assert.equal(pAlba.stamina, pKai.stamina, 'En Competitivo ambos combos deben consumir la misma estamina');
+
+  engAlba.executeShot(pAlba, 'rasante', true, 'forehand', 0.8);
+  engKai.executeShot(pKai, 'rasante', true, 'forehand', 0.8);
+  assert.equal(
+    engAlba.state.ball.speedKmh,
+    engKai.state.ball.speedKmh,
+    'En Competitivo ambos combos deben imprimir la misma velocidad de pelota',
+  );
+});
+
+test('getPerformanceScore ordena de mejor desempeño a peor desempeño', () => {
+  const best = getPerformanceScore({
+    matchesPlayed: 10,
+    wins: 9,
+    shotsTotal: 100,
+    shotsGood: 88,
+    shotsPerfect: 30,
+    shotsSmash: 15,
+    winners: 42,
+    unforcedErrors: 6,
+    jumpSmashes: 12,
+    diveSaves: 8,
+  });
+  const mid = getPerformanceScore({
+    matchesPlayed: 10,
+    wins: 5,
+    shotsTotal: 100,
+    shotsGood: 60,
+    shotsPerfect: 12,
+    shotsSmash: 4,
+    winners: 20,
+    unforcedErrors: 20,
+    jumpSmashes: 3,
+    diveSaves: 2,
+  });
+  const worst = getPerformanceScore({
+    matchesPlayed: 10,
+    wins: 1,
+    shotsTotal: 100,
+    shotsGood: 30,
+    shotsPerfect: 2,
+    shotsSmash: 0,
+    winners: 5,
+    unforcedErrors: 35,
+    jumpSmashes: 0,
+    diveSaves: 0,
+  });
+  assert.ok(best > mid && mid > worst, `Esperado best(${best}) > mid(${mid}) > worst(${worst})`);
+  assert.ok(best <= 100 && worst >= 0, 'El índice de desempeño debe permanecer entre 0 y 100');
 });

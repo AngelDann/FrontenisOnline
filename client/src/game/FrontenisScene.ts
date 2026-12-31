@@ -805,6 +805,11 @@ export class FrontenisScene {
       const isLocal = p.id === localPlayerId;
       const mesh = this.playerMeshes.get(p.id);
       if (!mesh) continue;
+      if (p.inactive) {
+        mesh.root.visible = false;
+        continue;
+      }
+      mesh.root.visible = true;
       mesh.setFirstPersonHidden(isFP && isLocal);
       const playerReadySide =
         state.phase === 'rally' &&
@@ -1140,6 +1145,11 @@ export class FrontenisScene {
     for (const p of state.players) {
       const mesh = this.playerMeshes.get(p.id);
       if (!mesh) continue;
+      if (p.inactive) {
+        mesh.root.visible = false;
+        continue;
+      }
+      mesh.root.visible = true;
       mesh.setFirstPersonHidden(false);
       mesh.sync(p, dt, 'either', state.ball);
 
@@ -1367,6 +1377,11 @@ export class FrontenisScene {
     for (const p of state.players) {
       const mesh = this.playerMeshes.get(p.id);
       if (!mesh) continue;
+      if (p.inactive) {
+        mesh.root.visible = false;
+        continue;
+      }
+      mesh.root.visible = true;
       mesh.setFirstPersonHidden(false);
       mesh.sync(p, dt, 'either', state.ball);
 

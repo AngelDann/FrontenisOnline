@@ -1,4 +1,10 @@
-import { FrontenisMatchEngine, FIXED_DT, resolveBallType } from '@frontenis/shared';
+import {
+  FrontenisMatchEngine,
+  FIXED_DT,
+  SURRENDER_UNLOCK_SECONDS,
+  resolveBallType,
+  resolvePlayTier,
+} from '@frontenis/shared';
 import type {
   ChatSenderRole,
   EngineParticipant,
@@ -27,6 +33,36 @@ export interface OnlineMatchResult {
   teamPoints: Record<Team, number>;
   humanParticipants: Array<{ profile: PlayerProfile; team: Team }>;
   playerStats: Record<string, PlayerMatchStats>;
+  /** Partida terminada por abandono (W.O.). */
+  forfeit?: boolean;
+  /** Jugadores que abandonaron/desconectaron sin volver (reciben la derrota). */
+  abandonedIds?: string[];
+}
+
+/** Casual: tiempo que se le reserva el lugar a quien perdió conexión antes de cederlo a la cola. */
+export const CASUAL_RESERVE_MS = 30_000;
+/** Competitivo: ventana máxima de reconexión (la partida se congela mientras tanto). */
+export const COMPETITIVE_RECONNECT_MS = 60_000;
+/** Competitivo: pausa total acumulada permitida por jugador y partida. */
+export const COMPETITIVE_PAUSE_BUDGET_MS = 120_000;
+/** Quien está en la cola/gradas conserva su turno este tiempo si pierde conexión. */
+export const QUEUE_RECONNECT_MS = 30_000;
+/** Duración de la votación de rendición en equipo antes de cancelarse sola. */
+export const SURRENDER_VOTE_MS = 20_000;
+
+interface SurrenderVoteState {
+  team: Team;
+  yesIds: Set<string>;
+  startedAt: number;
+  expiresAt: number;
+  timer: NodeJS.Timeout;
+}
+
+interface ReconnectTicket {
+  kind: 'slot' | 'queue';
+  startedAt: number;
+  until: number;
+  timer: NodeJS.Timeout;
 }
 
 export type OnOnlineMatchFinished = (
@@ -78,6 +114,15 @@ export class GameRoom {
   private tickCounter = 0;
   private chatSeq = 0;
   private lastChatAt = new Map<string, number>();
+  private reconnects = new Map<string, ReconnectTicket>();
+  private pauseUsed = new Map<string, number>();
+  /** Slots cubiertos temporalmente por COM tras salida/desconexión, candidatos a ceder a la cola. */
+  private comCover = new Set<number>();
+  private abandonedIds = new Set<string>();
+  private forfeitInProgress = false;
+  private surrenderVote: SurrenderVoteState | null = null;
+  /** Lo asigna el RoomManager: se invoca cuando la sala queda sin nadie. */
+  public onEmpty?: () => void;
 
   constructor(
     io: TypedIO,
@@ -93,7 +138,11 @@ export class GameRoom {
     this.onMatchFinished = onMatchFinished;
     this.code = code;
     this.hostId = hostProfile.id;
-    this.config = { ...config, ballType: resolveBallType(config.ballType) };
+    this.config = {
+      ...config,
+      playTier: resolvePlayTier(config.playTier),
+      ballType: resolveBallType(config.ballType),
+    };
     this.isPublic = isPublic;
     this.allowQueue = Boolean(allowQueue);
     const minCap = this.maxPlayers;
@@ -121,6 +170,33 @@ export class GameRoom {
 
   public get totalHumans(): number {
     return this.humanCount + this.queue.length;
+  }
+
+  public get isCompetitive(): boolean {
+    return resolvePlayTier(this.config.playTier) === 'competitive';
+  }
+
+  public hasPendingReconnects(): boolean {
+    return this.reconnects.size > 0;
+  }
+
+  /** En competitivo la partida se congela mientras alguien con lugar en cancha se reconecta. */
+  public get isPaused(): boolean {
+    if (!this.isCompetitive || this.status !== 'playing') return false;
+    for (const t of this.reconnects.values()) if (t.kind === 'slot') return true;
+    return false;
+  }
+
+  /** ¿Este jugador tiene un lugar (en cancha o cola) esperándolo tras perder conexión? */
+  public canReconnect(playerId: string): boolean {
+    return (
+      this.reconnects.has(playerId) ||
+      this.slots.some((s) => s.reservedFor === playerId)
+    );
+  }
+
+  private nextQueueIdx(): number {
+    return this.queue.findIndex((q) => q.inQueue && !q.disconnectedUntil);
   }
 
   public hasPlayer(playerId: string): boolean {
@@ -175,7 +251,7 @@ export class GameRoom {
     this.slots = defs.map((def, idx) => {
       let human = existingHumans[idx] ?? null;
       if (!human && this.allowQueue) {
-        const nextIdx = this.queue.findIndex((q) => q.inQueue);
+        const nextIdx = this.nextQueueIdx();
         if (nextIdx >= 0) {
           human = this.queue.splice(nextIdx, 1)[0].player;
         }
@@ -197,12 +273,20 @@ export class GameRoom {
     }
   }
 
-  public addPlayer(profile: PlayerProfile): { ok: boolean; asSpectator: boolean; error?: string } {
+  public addPlayer(
+    profile: PlayerProfile,
+  ): { ok: boolean; asSpectator: boolean; error?: string; reconnected?: boolean } {
+    if (this.canReconnect(profile.id)) {
+      return this.reconnectPlayer(profile);
+    }
     if (this.isActivePlayer(profile.id)) {
-      return { ok: true, asSpectator: false };
+      return { ok: true, asSpectator: false, reconnected: true };
     }
     if (this.queue.some((q) => q.player.id === profile.id)) {
-      return { ok: true, asSpectator: true };
+      return { ok: true, asSpectator: true, reconnected: true };
+    }
+    if (this.isCompetitive && this.status !== 'lobby' && !this.allowQueue) {
+      return { ok: false, asSpectator: false, error: 'Esa partida ya comenzó.' };
     }
 
     if (!this.allowQueue) {
@@ -256,7 +340,358 @@ export class GameRoom {
       joinedAt: Date.now(),
       inQueue: true,
     });
-    return { ok: true, asSpectator: true };
+    // Casual: si hay un COM cubriendo a alguien que ya no vuelve, este jugador toma ese lugar
+    this.fillAbandonedSlots();
+    return { ok: true, asSpectator: !this.isActivePlayer(profile.id) };
+  }
+
+  // ───────────── Desconexión / reconexión ─────────────
+
+  private clearTicket(playerId: string): ReconnectTicket | null {
+    const t = this.reconnects.get(playerId);
+    if (!t) return null;
+    clearTimeout(t.timer);
+    this.reconnects.delete(playerId);
+    return t;
+  }
+
+  private clearAllTickets(): void {
+    for (const t of this.reconnects.values()) clearTimeout(t.timer);
+    this.reconnects.clear();
+  }
+
+  private broadcast(): void {
+    this.io.to(this.code).emit('room:updated', this.toState());
+  }
+
+  /**
+   * Pérdida de conexión (no es una salida voluntaria). Reserva el lugar un tiempo:
+   * - Casual en partida: un COM juega mientras tanto; si no vuelve a tiempo y hay cola, entra la cola.
+   * - Competitivo en partida: la partida se congela hasta que vuelva; si no, pierde por abandono.
+   * - Lobby / entre partidas: el lugar se libera en el acto (la cola entra).
+   * - Cola/gradas: conserva su turno unos segundos.
+   */
+  public handleDisconnect(playerId: string): void {
+    if (this.reconnects.has(playerId)) return;
+    const now = Date.now();
+
+    const qEntry = this.queue.find((q) => q.player.id === playerId);
+    if (qEntry) {
+      const until = now + QUEUE_RECONNECT_MS;
+      qEntry.disconnectedUntil = until;
+      this.registerTicket(playerId, 'queue', now, until, () => this.expireQueueTicket(playerId));
+      return;
+    }
+
+    const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
+    if (!slot || !slot.player) return;
+
+    if (this.status !== 'playing' || !this.engine) {
+      this.removePlayer(playerId);
+      return;
+    }
+
+    const name = slot.player.nickname;
+    if (this.isCompetitive) {
+      const remaining = COMPETITIVE_PAUSE_BUDGET_MS - (this.pauseUsed.get(playerId) ?? 0);
+      if (remaining <= 0) {
+        this.handleCompetitiveAbandon(playerId, `${name} agotó su tiempo de reconexión.`);
+        return;
+      }
+      const until = now + Math.min(COMPETITIVE_RECONNECT_MS, remaining);
+      slot.disconnectedUntil = until;
+      this.registerTicket(playerId, 'slot', now, until, () => this.expireCompetitiveTicket(playerId));
+      this.pushSystemMessage(
+        `${name} perdió la conexión. Partida en pausa hasta ${Math.round((until - now) / 1000)} s.`,
+      );
+      this.broadcast();
+      return;
+    }
+
+    // Casual: COM provisional + lugar reservado
+    const until = now + CASUAL_RESERVE_MS;
+    slot.isBot = true;
+    slot.reservedFor = playerId;
+    slot.disconnectedUntil = until;
+    this.comCover.add(slot.slotIndex);
+    this.engine.convertPlayerToBot(playerId, `${name} (COM)`);
+    this.registerTicket(playerId, 'slot', now, until, () => this.expireCasualTicket(playerId));
+    this.pushSystemMessage(
+      `${name} perdió la conexión. Un COM lo cubre; su lugar se reserva ${CASUAL_RESERVE_MS / 1000} s.`,
+    );
+    this.broadcast();
+  }
+
+  private registerTicket(
+    playerId: string,
+    kind: 'slot' | 'queue',
+    startedAt: number,
+    until: number,
+    onExpire: () => void,
+  ): void {
+    const timer = setTimeout(() => {
+      this.reconnects.delete(playerId);
+      onExpire();
+    }, Math.max(0, until - startedAt));
+    this.reconnects.set(playerId, { kind, startedAt, until, timer });
+  }
+
+  private expireQueueTicket(playerId: string): void {
+    const idx = this.queue.findIndex((q) => q.player.id === playerId);
+    if (idx >= 0) this.queue.splice(idx, 1);
+    if (this.hostId === playerId) this.transferHost();
+    this.afterTicketChange();
+  }
+
+  private expireCompetitiveTicket(playerId: string): void {
+    const slot = this.slots.find((s) => s.player?.id === playerId);
+    const name = slot?.player?.nickname ?? 'Jugador';
+    this.handleCompetitiveAbandon(playerId, `${name} no volvió a tiempo.`);
+  }
+
+  /**
+   * Abandono en competitivo:
+   * - Si aún queda otro jugador humano en su equipo (2v2), ese jugador sigue jugando solo (1v2).
+   * - Si el equipo se queda sin jugadores humanos (1v1 o se fueron los dos), pierde por abandono.
+   */
+  private handleCompetitiveAbandon(playerId: string, reasonText: string): void {
+    const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
+    if (!slot || !this.engine || this.status !== 'playing') return;
+    const team = slot.team;
+    const name = slot.player?.nickname ?? 'Jugador';
+    this.abandonedIds.add(playerId);
+
+    const remainingMate = this.slots.find(
+      (s) =>
+        s.team === team &&
+        !s.isBot &&
+        s.player !== null &&
+        s.player.id !== playerId &&
+        !this.abandonedIds.has(s.player.id),
+    );
+
+    if (remainingMate?.player) {
+      // Sigue jugando solo (1v2) sin COM
+      slot.player = null;
+      slot.isBot = false;
+      slot.ready = false;
+      slot.reservedFor = null;
+      slot.disconnectedUntil = null;
+      this.turnReadyIds.delete(playerId);
+      if (this.hostId === playerId) this.transferHostExcluding(playerId);
+      this.engine.markPlayerInactive(playerId, `${name} (fuera)`);
+      this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+      if (this.surrenderVote && this.surrenderVote.team === team) {
+        this.surrenderVote.yesIds.delete(playerId);
+        if (this.surrenderVote.yesIds.has(remainingMate.player.id)) {
+          this.clearSurrenderVote();
+          this.forfeitTeam(team, 'RENDICIÓN', []);
+          return;
+        }
+        this.clearSurrenderVote();
+      }
+      this.pushSystemMessage(`${reasonText} ${remainingMate.player.nickname} sigue jugando solo.`);
+      this.afterTicketChange();
+      return;
+    }
+
+    // Ya no queda nadie en ese equipo: derrota por abandono
+    this.pushSystemMessage(`${reasonText} Pierde por abandono.`);
+    this.clearSurrenderVote();
+    if (this.hostId === playerId) this.transferHostExcluding(playerId);
+    this.forfeitTeam(team, 'VICTORIA POR ABANDONO', Array.from(this.abandonedIds));
+  }
+
+  private expireCasualTicket(playerId: string): void {
+    const slot = this.slots.find((s) => s.reservedFor === playerId);
+    if (slot) {
+      slot.disconnectedUntil = null;
+      // Si hay alguien esperando, cede el lugar; si no, el COM sigue y el lugar queda reservado hasta el final
+      this.fillAbandonedSlots();
+    }
+    this.afterTicketChange();
+  }
+
+  private afterTicketChange(): void {
+    if (this.humanCount === 0 && this.queue.length === 0 && this.reconnects.size === 0) {
+      this.onEmpty?.();
+      return;
+    }
+    this.broadcast();
+  }
+
+  /** Casual: cede los lugares cubiertos por COM (sin ventana de reconexión activa) a la cola. */
+  private fillAbandonedSlots(): void {
+    if (this.status !== 'playing' || !this.engine || this.isCompetitive) return;
+    for (const idx of Array.from(this.comCover)) {
+      const slot = this.slots[idx];
+      if (!slot || !slot.isBot) {
+        this.comCover.delete(idx);
+        continue;
+      }
+      const holder = slot.reservedFor ?? null;
+      if (holder && this.reconnects.has(holder)) continue; // aún dentro de la ventana de reserva
+      const nextIdx = this.nextQueueIdx();
+      if (nextIdx < 0) return;
+      const [next] = this.queue.splice(nextIdx, 1);
+      const oldId = slot.player?.id;
+      if (!oldId || !this.engine.replaceParticipant(oldId, next.player)) {
+        this.queue.splice(nextIdx, 0, next);
+        continue;
+      }
+      slot.isBot = false;
+      slot.player = next.player;
+      slot.ready = true;
+      slot.reservedFor = null;
+      slot.disconnectedUntil = null;
+      this.comCover.delete(idx);
+      this.pushSystemMessage(`${next.player.nickname} entra a la cancha desde la cola.`);
+    }
+  }
+
+  private reconnectPlayer(
+    profile: PlayerProfile,
+  ): { ok: boolean; asSpectator: boolean; error?: string; reconnected?: boolean } {
+    const id = profile.id;
+    const ticket = this.clearTicket(id);
+    const now = Date.now();
+
+    const qEntry = this.queue.find((q) => q.player.id === id);
+    if (qEntry) {
+      qEntry.disconnectedUntil = null;
+      this.pushSystemMessage(`${qEntry.player.nickname} volvió a las gradas.`);
+      return { ok: true, asSpectator: true, reconnected: true };
+    }
+
+    const slot = this.slots.find((s) => s.reservedFor === id || (!s.isBot && s.player?.id === id));
+    if (!slot || !slot.player) {
+      return { ok: false, asSpectator: false, error: 'Tu lugar ya no está disponible.' };
+    }
+
+    if (ticket && this.isCompetitive) {
+      this.pauseUsed.set(id, (this.pauseUsed.get(id) ?? 0) + (now - ticket.startedAt));
+    }
+    const name = slot.player.nickname;
+    if (slot.isBot && slot.reservedFor === id && this.engine) {
+      slot.isBot = false;
+      this.engine.restorePlayerFromBot(id, name);
+      this.comCover.delete(slot.slotIndex);
+    }
+    slot.reservedFor = null;
+    slot.disconnectedUntil = null;
+    this.pushSystemMessage(`${name} se reconectó.`);
+    return { ok: true, asSpectator: false, reconnected: true };
+  }
+
+  /** Termina la partida a favor del rival del equipo indicado. */
+  private forfeitTeam(
+    loser: Team,
+    banner = 'VICTORIA POR ABANDONO',
+    abandonerIds: string[] = [],
+  ): void {
+    if (!this.engine || this.status !== 'playing') return;
+    const winner: Team = loser === 'A' ? 'B' : 'A';
+    this.abandonedIds = new Set(abandonerIds);
+    this.forfeitInProgress = true;
+    this.engine.forfeitMatch(winner, banner);
+    this.forfeitInProgress = false;
+  }
+
+  private clearSurrenderVote(): void {
+    if (!this.surrenderVote) return;
+    clearTimeout(this.surrenderVote.timer);
+    this.surrenderVote = null;
+  }
+
+  /** Votación de rendición del equipo (solo tras SURRENDER_UNLOCK_SECONDS de juego). */
+  public handleSurrenderVote(playerId: string, accept: boolean): void {
+    if (this.status !== 'playing' || !this.engine) return;
+    const slot = this.slots.find(
+      (s) => !s.isBot && s.player?.id === playerId && !this.abandonedIds.has(playerId),
+    );
+    if (!slot || !slot.player) return;
+    if (this.engine.state.elapsedMatchSec < SURRENDER_UNLOCK_SECONDS) return;
+
+    const team = slot.team;
+    const name = slot.player.nickname;
+    const activeTeamHumans = this.slots.filter(
+      (s) =>
+        s.team === team &&
+        !s.isBot &&
+        s.player !== null &&
+        !this.abandonedIds.has(s.player.id),
+    );
+    if (activeTeamHumans.length === 0) return;
+
+    if (!accept) {
+      if (this.surrenderVote && this.surrenderVote.team === team) {
+        this.clearSurrenderVote();
+        this.pushSystemMessage(`${name} rechazó rendirse.`);
+        this.broadcast();
+      }
+      return;
+    }
+
+    // Si solo queda 1 humano en el equipo (1v1 o jugando solo en 2v2), se rinde de inmediato
+    if (activeTeamHumans.length === 1) {
+      this.clearSurrenderVote();
+      this.pushSystemMessage(`${name} se rindió.`);
+      this.forfeitTeam(team, 'RENDICIÓN', []);
+      return;
+    }
+
+    // Hay 2 humanos activos en el equipo: requiere ambos votos
+    if (!this.surrenderVote || this.surrenderVote.team !== team) {
+      const now = Date.now();
+      const expiresAt = now + SURRENDER_VOTE_MS;
+      const timer = setTimeout(() => {
+        if (!this.surrenderVote || this.surrenderVote.team !== team) return;
+        this.clearSurrenderVote();
+        this.pushSystemMessage('La votación de rendición expiró.');
+        this.broadcast();
+      }, SURRENDER_VOTE_MS);
+      this.surrenderVote = {
+        team,
+        yesIds: new Set([playerId]),
+        startedAt: now,
+        expiresAt,
+        timer,
+      };
+      this.pushSystemMessage(`${name} propuso rendirse.`);
+      this.broadcast();
+      return;
+    }
+
+    this.surrenderVote.yesIds.add(playerId);
+    if (activeTeamHumans.every((s) => s.player && this.surrenderVote!.yesIds.has(s.player.id))) {
+      this.clearSurrenderVote();
+      this.pushSystemMessage(`El equipo ${team === 'A' ? 'Azul' : 'Rojo'} se rindió.`);
+      this.forfeitTeam(team, 'RENDICIÓN', []);
+      return;
+    }
+    this.broadcast();
+  }
+
+  /** Al terminar la partida: libera reservas, COM de relevo y personas que abandonaron. */
+  private releaseAfterMatch(): void {
+    this.clearAllTickets();
+    this.clearSurrenderVote();
+    this.comCover.clear();
+    for (const slot of this.slots) {
+      const abandoned = slot.player && this.abandonedIds.has(slot.player.id);
+      if (slot.reservedFor || abandoned) {
+        slot.player = null;
+        slot.isBot = false;
+        slot.ready = false;
+      }
+      slot.reservedFor = null;
+      slot.disconnectedUntil = null;
+    }
+    for (const id of this.abandonedIds) {
+      this.turnReadyIds.delete(id);
+      if (this.hostId === id) this.transferHost();
+    }
+    this.pauseUsed.clear();
   }
 
   public updatePlayerProfile(profile: PlayerProfile): boolean {
@@ -276,7 +711,7 @@ export class GameRoom {
 
   private promoteNextFromQueueIntoSlot(slot: RoomSlot): boolean {
     if (!this.allowQueue) return false;
-    const nextIdx = this.queue.findIndex((q) => q.inQueue);
+    const nextIdx = this.nextQueueIdx();
     if (nextIdx < 0) return false;
     const [next] = this.queue.splice(nextIdx, 1);
     slot.isBot = false;
@@ -285,8 +720,10 @@ export class GameRoom {
     return true;
   }
 
+  /** Salida voluntaria (o expulsión definitiva). No reserva el lugar. */
   public removePlayer(playerId: string): boolean {
     this.turnReadyIds.delete(playerId);
+    this.clearTicket(playerId);
 
     const qIdx = this.queue.findIndex((q) => q.player.id === playerId);
     if (qIdx >= 0) {
@@ -297,14 +734,33 @@ export class GameRoom {
       return true;
     }
 
+    // Lugar reservado en casual (ya cubierto por COM): se libera definitivamente
+    const reserved = this.slots.find((s) => s.reservedFor === playerId);
+    if (reserved) {
+      reserved.reservedFor = null;
+      reserved.disconnectedUntil = null;
+      this.comCover.add(reserved.slotIndex);
+      this.fillAbandonedSlots();
+      if (this.hostId === playerId) this.transferHost();
+      return true;
+    }
+
     const slot = this.slots.find((s) => !s.isBot && s.player?.id === playerId);
     if (!slot) return false;
 
     if (this.status === 'playing' && this.engine) {
-      // En partida, no congelar: el bot toma su lugar
       const prevName = slot.player?.nickname ?? 'Jugador';
+      if (this.isCompetitive) {
+        this.handleCompetitiveAbandon(playerId, `${prevName} abandonó la partida.`);
+        return true;
+      }
+      // Casual: COM cubre el lugar y, si hay cola, entra la siguiente persona
       slot.isBot = true;
+      slot.reservedFor = null;
+      this.comCover.add(slot.slotIndex);
       this.engine.convertPlayerToBot(playerId, `${prevName} (COM)`);
+      this.pushSystemMessage(`${prevName} salió de la partida.`);
+      this.fillAbandonedSlots();
     } else {
       slot.player = null;
       slot.isBot = false;
@@ -317,6 +773,18 @@ export class GameRoom {
     }
 
     return true;
+  }
+
+  private transferHostExcluding(excludeId: string): void {
+    const nextHuman = this.slots.find(
+      (s) => !s.isBot && s.player !== null && s.player.id !== excludeId,
+    );
+    if (nextHuman?.player) {
+      this.hostId = nextHuman.player.id;
+      return;
+    }
+    const q = this.queue.find((e) => e.player.id !== excludeId);
+    if (q) this.hostId = q.player.id;
   }
 
   private transferHost(): void {
@@ -434,6 +902,7 @@ export class GameRoom {
 
   public toggleBot(slotIndex: number, requesterId: string): void {
     if (this.status !== 'lobby' || requesterId !== this.hostId) return;
+    if (this.isCompetitive) return; // En competitivo no hay COM
     const slot = this.slots[slotIndex];
     if (!slot) return;
     if (!slot.isBot && slot.player !== null) return; // Hay humano
@@ -453,8 +922,18 @@ export class GameRoom {
     if (this.status !== 'lobby' || requesterId !== this.hostId) return;
     const modeChanged = partial.mode && partial.mode !== this.config.mode;
     const nextConfig = { ...this.config, ...partial };
+    nextConfig.playTier = resolvePlayTier(nextConfig.playTier);
     nextConfig.ballType = resolveBallType(nextConfig.ballType);
     this.config = nextConfig;
+    if (this.isCompetitive) {
+      for (const slot of this.slots) {
+        if (slot.isBot) {
+          slot.isBot = false;
+          slot.player = null;
+          slot.ready = false;
+        }
+      }
+    }
     if (modeChanged) {
       this.rebuildSlots();
     }
@@ -466,6 +945,21 @@ export class GameRoom {
     }
     this.stopTurnTimer();
     this.turnReadyIds.clear();
+    this.abandonedIds.clear();
+    this.clearAllTickets();
+    this.comCover.clear();
+    this.pauseUsed.clear();
+
+    // Competitivo: sin COM. Se limpian bots heredados de otra configuración
+    if (this.isCompetitive) {
+      for (const slot of this.slots) {
+        if (slot.isBot) {
+          slot.isBot = false;
+          slot.player = null;
+          slot.ready = false;
+        }
+      }
+    }
 
     // Si hay cola activa, intentar llenar huecos vacíos o bots con personas en cola
     if (this.allowQueue) {
@@ -474,6 +968,13 @@ export class GameRoom {
           this.promoteNextFromQueueIntoSlot(slot);
         }
       }
+    }
+
+    if (this.isCompetitive && this.slots.some((s) => !s.player)) {
+      return {
+        ok: false,
+        error: 'En competitivo no hay COM: faltan jugadores para iniciar.',
+      };
     }
 
     // Rellenar cualquier espacio libre automáticamente con COM para poder iniciar
@@ -492,10 +993,6 @@ export class GameRoom {
       isBot: slot.isBot,
     }));
 
-    const humanParticipants = participants
-      .filter((p) => !p.isBot)
-      .map((p) => ({ profile: { ...p.profile }, team: p.team }));
-
     this.engine = new FrontenisMatchEngine(this.config, participants, {
       onSfx: (event) => {
         this.io.to(this.code).emit('match:sfx', event);
@@ -506,6 +1003,15 @@ export class GameRoom {
       onMatchOver: (winner, setsWon) => {
         this.status = 'finished';
         this.stopLoop();
+        // Humanos que terminan con control de su personaje (incluye relevos desde la cola)
+        const humanParticipants = this.slots
+          .filter((s) => !s.isBot && s.player)
+          .map((s) => ({ profile: { ...s.player! }, team: s.team }));
+        const abandonedIds = Array.from(this.abandonedIds);
+        const forfeit = this.forfeitInProgress;
+        if (forfeit && this.engine) {
+          this.io.to(this.code).emit('match:state', this.engine.getNetworkSnapshot());
+        }
         const playerStats = this.engine?.getPlayerMatchStats() ?? {};
         const teamPoints: Record<Team, number> = {
           A: this.engine?.getTeamTotalPoints('A') ?? 0,
@@ -518,7 +1024,10 @@ export class GameRoom {
           teamPoints,
           humanParticipants,
           playerStats,
+          forfeit,
+          abandonedIds,
         });
+        this.releaseAfterMatch();
         this.io.to(this.code).emit('match:over', {
           winner,
           setsWon,
@@ -554,6 +1063,12 @@ export class GameRoom {
     this.interval = setInterval(() => {
       if (!this.engine) return;
       const nowMs = performance.now();
+      if (this.isPaused) {
+        // Congelado: esperando reconexión (competitivo)
+        lastTimeMs = nowMs;
+        accumulatorSec = 0;
+        return;
+      }
       const elapsedSec = Math.min(0.05, Math.max(0, (nowMs - lastTimeMs) / 1000));
       lastTimeMs = nowMs;
       accumulatorSec += elapsedSec;
@@ -673,7 +1188,7 @@ export class GameRoom {
       this.turnCountdownSec -= 1;
       if (this.turnCountdownSec <= 0) {
         this.stopTurnTimer();
-        this.startMatch();
+        this.autoStartNext();
         return;
       }
       this.io.to(this.code).emit('room:updated', this.toState());
@@ -694,10 +1209,21 @@ export class GameRoom {
     const activeHumans = this.slots.filter((s) => !s.isBot && s.player !== null);
     if (activeHumans.length > 0 && activeHumans.every((s) => this.turnReadyIds.has(s.player!.id))) {
       this.stopTurnTimer();
-      this.startMatch();
+      this.autoStartNext();
       return;
     }
     this.io.to(this.code).emit('room:updated', this.toState());
+  }
+
+  /** Inicio automático del siguiente turno; si faltan jugadores (competitivo) vuelve al lobby a esperar. */
+  private autoStartNext(): void {
+    const res = this.startMatch();
+    if (!res.ok) {
+      this.status = 'lobby';
+      this.turnReadyIds.clear();
+      this.pushSystemMessage(res.error ?? 'No se pudo iniciar la partida.');
+      this.io.to(this.code).emit('room:updated', this.toState());
+    }
   }
 
   public passTurn(playerId: string): void {
@@ -824,9 +1350,21 @@ export class GameRoom {
   }
 
   public destroy(): void {
+    this.clearAllTickets();
+    this.clearSurrenderVote();
     this.stopTurnTimer();
     this.stopLoop();
     this.engine = null;
+  }
+
+  private pausedInfo(): RoomState['paused'] {
+    if (!this.isPaused) return null;
+    for (const [id, t] of this.reconnects.entries()) {
+      if (t.kind !== 'slot') continue;
+      const nickname = this.slots.find((s) => s.player?.id === id)?.player?.nickname ?? 'Jugador';
+      return { playerId: id, nickname, until: t.until };
+    }
+    return null;
   }
 
   public toState(): RoomState {
@@ -846,9 +1384,19 @@ export class GameRoom {
         player: { ...q.player },
         joinedAt: q.joinedAt,
         inQueue: q.inQueue,
+        disconnectedUntil: q.disconnectedUntil ?? null,
       })),
       turnReadyIds: Array.from(this.turnReadyIds),
       turnCountdownSec: this.turnCountdownSec,
+      paused: this.pausedInfo(),
+      surrenderVote: this.surrenderVote
+        ? {
+            team: this.surrenderVote.team,
+            yesIds: Array.from(this.surrenderVote.yesIds),
+            startedAt: this.surrenderVote.startedAt,
+            expiresAt: this.surrenderVote.expiresAt,
+          }
+        : null,
       chatHistory: this.chatHistory.slice(-50),
       createdAt: this.createdAt,
     };
@@ -862,6 +1410,7 @@ export class GameRoom {
       code: this.code,
       hostName: host?.nickname ?? 'Anfitrión',
       mode: this.config.mode,
+      playTier: resolvePlayTier(this.config.playTier),
       ruleSet: this.config.ruleSet,
       format: this.config.format,
       ballType: resolveBallType(this.config.ballType),

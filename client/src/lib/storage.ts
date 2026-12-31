@@ -1,4 +1,4 @@
-import { resolveCharacterId, resolveRacketId, type CameraMode, type ControlScheme, type PlayerProfile } from '@frontenis/shared';
+import { resolveCharacterId, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type PlayTier, type PlayerProfile } from '@frontenis/shared';
 import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
 import {
   getTouchLayoutPreset,
@@ -57,6 +57,10 @@ export interface GameSettings {
   showControlsHint: boolean;
   /** Modo experto: oculta todas las ayudas visuales (mira, medidores, consejos). */
   noAssists: boolean;
+  /** Modo de juego preferido: casual (stats + ayudas opcionales) o competitivo (solo cosmético + sin ayudas). */
+  playTier: PlayTier;
+  /** Si el usuario marcó "No volver a mostrar" en el aviso automático de modo competitivo. */
+  hideCompetitiveInfo: boolean;
   screenTransitions: boolean;
   touchControlsMode: TouchControlsMode;
   touchControlsSize: TouchControlsSize;
@@ -173,6 +177,8 @@ export function loadSettings(): GameSettings {
             : 0.16,
         showControlsHint: parsed.showControlsHint !== false,
         noAssists: parsed.noAssists === true,
+        playTier: resolvePlayTier(parsed.playTier),
+        hideCompetitiveInfo: parsed.hideCompetitiveInfo === true,
         screenTransitions: parsed.screenTransitions !== false,
         touchControlsMode:
           parsed.touchControlsMode === 'on' || parsed.touchControlsMode === 'off'
@@ -212,6 +218,8 @@ export function loadSettings(): GameSettings {
     gamepadDeadzone: 0.16,
     showControlsHint: true,
     noAssists: false,
+    playTier: 'casual',
+    hideCompetitiveInfo: false,
     screenTransitions: true,
     touchControlsMode: 'auto',
     touchControlsSize: 'normal',

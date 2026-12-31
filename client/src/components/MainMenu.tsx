@@ -3,6 +3,7 @@ import {
   getRacketDef,
   type AuthUser,
   type LeaderboardEntry,
+  type PlayTier,
   type PlayerProfile,
 } from '@frontenis/shared';
 import {
@@ -35,6 +36,7 @@ import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
 import type { LoadoutTab } from './LoadoutScreen';
+import { PlayTierPicker } from './PlayTierPicker';
 import { RankBadge } from './RankBadge';
 import type { MusicPlaybackSnapshot } from './SoundtrackModal';
 
@@ -43,6 +45,9 @@ interface MainMenuProps {
   authUser: AuthUser | null;
   myRanking: LeaderboardEntry | null;
   courtTheme: CourtTheme;
+  playTier: PlayTier;
+  onChangePlayTier: (tier: PlayTier) => void;
+  onOpenTierInfo: () => void;
   serverOnline: boolean;
   pingMs: number | null;
   lightingPreset: LightingPreset;
@@ -74,6 +79,9 @@ export function MainMenu({
   authUser,
   myRanking,
   courtTheme,
+  playTier,
+  onChangePlayTier,
+  onOpenTierInfo,
   serverOnline,
   pingMs,
   lightingPreset,
@@ -268,6 +276,17 @@ export function MainMenu({
 
       {/* Centro-izquierda: Menú de juego limpio (la cancha 3D respira al fondo) */}
       <div className="w-full max-w-sm my-auto pointer-events-auto space-y-2.5 sm:space-y-3 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl hud-glass">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Modo
+          </span>
+          <PlayTierPicker
+            value={playTier}
+            onChange={onChangePlayTier}
+            onOpenInfo={onOpenTierInfo}
+            compact
+          />
+        </div>
         <button
           type="button"
           onClick={click(onSolo)}
@@ -335,8 +354,13 @@ export function MainMenu({
               <Sparkles className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="font-display font-extrabold text-base tracking-tight leading-none">
+              <div className="font-display font-extrabold text-base tracking-tight leading-none flex items-center gap-2">
                 EQUIPAMIENTO
+                {playTier === 'competitive' && (
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-extrabold uppercase tracking-wider">
+                    Cosmético
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-1.5 mt-1.5 text-[11px] font-semibold text-slate-300 truncate">
                 <span

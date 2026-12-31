@@ -1,6 +1,7 @@
 import {
   buildRankingUpdate,
   calculateMatchPoints,
+  getPerformanceScore,
   getRankForPoints,
   getShotAccuracyPct,
   resolveCharacterId,
@@ -238,7 +239,9 @@ export class LeaderboardStore {
     playerId?: string | null;
   }): LeaderboardResponse {
     const sort: LeaderboardSort =
-      opts.sort === 'efficiency' || opts.sort === 'records' ? opts.sort : 'points';
+      opts.sort === 'points' || opts.sort === 'efficiency' || opts.sort === 'records'
+        ? opts.sort
+        : 'performance';
     const filter: LeaderboardFilter = opts.filter === 'online' ? 'online' : 'all';
     const limit = clampInt(opts.limit ?? 50, 1, 100);
 
@@ -247,7 +250,22 @@ export class LeaderboardStore {
       list = list.filter((e) => e.onlineMatches > 0);
     }
 
+    const scoreMap = new Map<string, number>();
+    for (const e of list) {
+      scoreMap.set(e.playerId, getPerformanceScore(e));
+    }
+
     list.sort((a, b) => {
+      if (sort === 'performance') {
+        const perfA = scoreMap.get(a.playerId) ?? 0;
+        const perfB = scoreMap.get(b.playerId) ?? 0;
+        if (perfB !== perfA) return perfB - perfA;
+        if (b.points !== a.points) return b.points - a.points;
+        const balA = a.winners - a.unforcedErrors;
+        const balB = b.winners - b.unforcedErrors;
+        if (balB !== balA) return balB - balA;
+        return b.wins - a.wins;
+      }
       if (sort === 'efficiency') {
         const balA = a.winners - a.unforcedErrors;
         const balB = b.winners - b.unforcedErrors;
@@ -267,7 +285,11 @@ export class LeaderboardStore {
       return b.winners - a.winners;
     });
 
-    const ranked = list.map((e, idx) => ({ ...e, position: idx + 1 }));
+    const ranked = list.map((e, idx) => ({
+      ...e,
+      position: idx + 1,
+      performanceScore: scoreMap.get(e.playerId) ?? getPerformanceScore(e),
+    }));
     const myEntry = opts.playerId
       ? ranked.find((e) => e.playerId === opts.playerId) ?? null
       : null;

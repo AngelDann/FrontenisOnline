@@ -147,6 +147,53 @@ export function getShotAccuracyPct(shotsGood: number, shotsTotal: number): numbe
   return Math.round((Math.min(shotsGood, shotsTotal) / shotsTotal) * 100);
 }
 
+/**
+ * Índice global de desempeño (0 a 100) para ordenar el leaderboard de mejor a peor rendimiento.
+ * Combina tasa de victorias (suavizada), precisión de golpeo, balance Winners/Errores y jugadas destacadas.
+ */
+export function getPerformanceScore(
+  entry: Pick<
+    LeaderboardEntry,
+    | 'matchesPlayed'
+    | 'wins'
+    | 'shotsTotal'
+    | 'shotsGood'
+    | 'shotsPerfect'
+    | 'shotsSmash'
+    | 'winners'
+    | 'unforcedErrors'
+    | 'jumpSmashes'
+    | 'diveSaves'
+  >,
+): number {
+  if (entry.matchesPlayed <= 0) return 0;
+
+  // 1. Tasa de victorias suavizada (hasta 40 pts)
+  const smoothedWinRate = (entry.wins + 0.5) / (entry.matchesPlayed + 1);
+  const winScore = smoothedWinRate * 40;
+
+  // 2. Precisión de golpes buenos (hasta 25 pts)
+  const accRatio =
+    entry.shotsTotal > 0 ? Math.min(1, Math.max(0, entry.shotsGood / entry.shotsTotal)) : 0;
+  const accScore = accRatio * 25;
+
+  // 3. Balance Winners vs Errores no forzados (hasta 20 pts)
+  const decisive = entry.winners + entry.unforcedErrors;
+  const balanceRatio = decisive > 0 ? entry.winners / decisive : 0.5;
+  const balanceScore = balanceRatio * 20;
+
+  // 4. Calidad técnica y jugadas destacadas (hasta 15 pts)
+  const qualityRatio =
+    entry.shotsTotal > 0
+      ? Math.min(1, (entry.shotsPerfect + entry.shotsSmash * 1.5) / entry.shotsTotal)
+      : 0;
+  const highlightsPerMatch = (entry.jumpSmashes + entry.diveSaves) / entry.matchesPlayed;
+  const qualityScore = qualityRatio * 10 + Math.min(5, highlightsPerMatch * 2.5);
+
+  const total = winScore + accScore + balanceScore + qualityScore;
+  return Math.round(Math.min(100, Math.max(0, total)) * 10) / 10;
+}
+
 export interface MatchPointsInput {
   won: boolean;
   isOnline: boolean;
@@ -312,9 +359,10 @@ export interface LeaderboardEntry {
   longestRally: number;
   updatedAt: number;
   position?: number;
+  performanceScore?: number;
 }
 
-export type LeaderboardSort = 'points' | 'efficiency' | 'records';
+export type LeaderboardSort = 'performance' | 'points' | 'efficiency' | 'records';
 export type LeaderboardFilter = 'all' | 'online';
 
 export interface LeaderboardResponse {

@@ -258,6 +258,20 @@ export function SpectatorHUD({
               <BallIcon ballType={activeBallType} size="xs" />
               {activeBallDef.shortName}
             </span>
+            {(state.suddenDeath || (state.config.timeLimitSec ?? 0) > 0) && (() => {
+              const limit = state.config.timeLimitSec ?? 0;
+              const rem = Math.max(0, Math.ceil(limit - (state.elapsedMatchSec ?? 0)));
+              const mm = Math.floor(rem / 60);
+              const ss = String(rem % 60).padStart(2, '0');
+              return (
+                <>
+                  <span>·</span>
+                  <span className={state.suddenDeath ? 'text-rose-300 font-bold animate-pulse' : rem <= 30 ? 'text-amber-300 font-bold' : 'text-slate-200'}>
+                    {state.suddenDeath ? 'MUERTE SÚBITA' : `${mm}:${ss}`}
+                  </span>
+                </>
+              );
+            })()}
             {state.rallyCount > 0 && (
               <>
                 <span>·</span>

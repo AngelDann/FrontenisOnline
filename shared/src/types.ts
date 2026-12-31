@@ -6,6 +6,7 @@ import type { PlayerMatchStats, PlayerRankingUpdate } from './ranking.js';
 export type Team = 'A' | 'B';
 export type PlayerRole = 'solo' | 'delantero' | 'zaguero';
 export type GameMode = '1v1' | '2v2';
+export type PlayTier = 'casual' | 'competitive';
 export type RuleSet = 'olimpico' | 'preolimpico';
 export type MatchFormat = 'quick7' | 'set15' | 'official_bo3';
 export type ShotType = 'rasante' | 'alta';
@@ -128,11 +129,25 @@ export interface CheckUsernameResponse {
 
 export interface MatchConfig {
   mode: GameMode;
+  playTier?: PlayTier;
   ruleSet: RuleSet;
   format: MatchFormat;
   botDifficulty: BotDifficulty;
   ballType?: BallType;
+  /** Límite de tiempo de juego en segundos (0 o undefined = sin límite). */
+  timeLimitSec?: number;
 }
+
+export const MATCH_TIME_LIMIT_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: 'Sin límite' },
+  { value: 180, label: '3 min' },
+  { value: 300, label: '5 min' },
+  { value: 600, label: '10 min' },
+  { value: 900, label: '15 min' },
+];
+
+/** Segundos de juego activo necesarios antes de habilitar la rendición. */
+export const SURRENDER_UNLOCK_SECONDS = 60;
 
 export interface PlayerInput {
   moveX: number; // -1 izquierda (pared), +1 derecha (contracancha)
@@ -164,6 +179,8 @@ export interface PlayerState {
   team: Team;
   role: PlayerRole;
   isBot: boolean;
+  /** Jugador que abandonó en competitivo y no fue reemplazado (sigue su compañero solo). */
+  inactive?: boolean;
   x: number;
   y: number; // altura sobre el suelo (0 en piso, > 0 durante salto)
   z: number;
@@ -264,6 +281,10 @@ export interface MatchState {
   ball: BallState;
   predictedBounce: BouncePrediction | null;
   serveZoneWarning: 'ok' | 'falta' | 'pasa';
+  /** Segundos de juego activo acumulados (serve_ready + rally). */
+  elapsedMatchSec: number;
+  /** true cuando se agotó el tiempo en empate: el próximo punto gana el partido. */
+  suddenDeath?: boolean;
   playerStats?: Record<string, PlayerMatchStats>;
 }
 
@@ -317,6 +338,10 @@ export interface RoomSlot {
   isBot: boolean;
   player: PlayerProfile | null;
   ready: boolean;
+  /** Id del jugador desconectado al que se le reserva este lugar (reconexión). */
+  reservedFor?: string | null;
+  /** Marca de tiempo (ms) en que vence la reserva/ventana de reconexión; null si no aplica. */
+  disconnectedUntil?: number | null;
 }
 
 export interface RoomQueueEntry {
@@ -324,6 +349,8 @@ export interface RoomQueueEntry {
   joinedAt: number;
   /** true = esperando turno en la cola; false = solo espectador en gradas */
   inQueue: boolean;
+  /** Si la persona perdió conexión, ms epoch en que pierde su lugar en la cola. */
+  disconnectedUntil?: number | null;
 }
 
 export type ChatSenderRole = 'A' | 'B' | 'spectator' | 'system';
@@ -359,6 +386,10 @@ export interface RoomState {
   turnReadyIds: string[];
   /** Segundos restantes para iniciar automáticamente el siguiente turno (null si no aplica) */
   turnCountdownSec: number | null;
+  /** Partida congelada (competitivo) esperando que vuelva un jugador desconectado. */
+  paused?: { playerId: string; nickname: string; until: number } | null;
+  /** Votación de rendición activa de un equipo. */
+  surrenderVote?: { team: Team; yesIds: string[]; startedAt: number; expiresAt: number } | null;
   chatHistory: RoomChatMessage[];
   createdAt: number;
 }
@@ -367,6 +398,7 @@ export interface RoomSummary {
   code: string;
   hostName: string;
   mode: GameMode;
+  playTier?: PlayTier;
   ruleSet: RuleSet;
   format: MatchFormat;
   ballType?: BallType;
@@ -401,6 +433,11 @@ export interface ClientToServerEvents {
     cb: (res: { ok: boolean; room?: RoomState; error?: string }) => void,
   ) => void;
   'room:leave': () => void;
+  /** Consulta si el jugador tiene una sala/lugar reservado al que puede volver. */
+  'room:find_active': (
+    payload: { playerId: string },
+    cb: (res: { ok: boolean; code?: string; status?: 'lobby' | 'playing' | 'finished'; reserved?: boolean; playTier?: PlayTier }) => void,
+  ) => void;
   'room:switch_team': (payload: { targetSlot?: number }) => void;
   'room:toggle_bot': (payload: { slotIndex: number }) => void;
   'room:update_config': (payload: { config: Partial<MatchConfig> }) => void;
@@ -415,6 +452,7 @@ export interface ClientToServerEvents {
   'match:input': (input: PlayerInput) => void;
   'match:skip_intro': () => void;
   'match:skip_replay': () => void;
+  'match:surrender_vote': (payload: { accept: boolean }) => void;
   'net:ping': (clientTime: number, cb: (clientTime: number, serverTime: number) => void) => void;
 }
 

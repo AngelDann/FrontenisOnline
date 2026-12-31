@@ -1,4 +1,5 @@
 import {
+  MATCH_TIME_LIMIT_OPTIONS,
   getCharacterDef,
   getRacketDef,
   type BallType,
@@ -6,6 +7,7 @@ import {
   type GameMode,
   type MatchConfig,
   type MatchFormat,
+  type PlayTier,
   type PlayerProfile,
   type RuleSet,
 } from '@frontenis/shared';
@@ -16,6 +18,7 @@ import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { BallTypePicker } from './BallTypePicker';
 import { CourtThemePicker } from './CourtThemePicker';
 import { NoAssistsToggle } from './NoAssistsToggle';
+import { PlayTierPicker } from './PlayTierPicker';
 import type { LoadoutTab } from './LoadoutScreen';
 
 interface SoloSetupModalProps {
@@ -24,6 +27,9 @@ interface SoloSetupModalProps {
   onChangeLighting: (preset: LightingPreset) => void;
   courtTheme: CourtTheme;
   onChangeCourtTheme: (theme: CourtTheme) => void;
+  playTier: PlayTier;
+  onChangePlayTier: (tier: PlayTier) => void;
+  onOpenTierInfo: () => void;
   noAssists: boolean;
   onChangeNoAssists: (value: boolean) => void;
   onOpenLoadout: (tab?: LoadoutTab) => void;
@@ -37,6 +43,9 @@ export function SoloSetupModal({
   onChangeLighting,
   courtTheme,
   onChangeCourtTheme,
+  playTier,
+  onChangePlayTier,
+  onOpenTierInfo,
   noAssists,
   onChangeNoAssists,
   onOpenLoadout,
@@ -45,11 +54,13 @@ export function SoloSetupModal({
 }: SoloSetupModalProps) {
   const activeChar = getCharacterDef(profile.characterId);
   const activeRacket = getRacketDef(profile.racketId);
+  const isCompetitive = playTier === 'competitive';
   const [mode, setMode] = useState<GameMode>('1v1');
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('medio');
   const [ruleSet, setRuleSet] = useState<RuleSet>('olimpico');
   const [ballType, setBallType] = useState<BallType>('olimpica');
   const [format, setFormat] = useState<MatchFormat>('quick7');
+  const [timeLimitSec, setTimeLimitSec] = useState<number>(0);
 
   const pick = <T,>(setter: (v: T) => void, val: T) => () => {
     soundEngine.playUiClick();
@@ -58,7 +69,7 @@ export function SoloSetupModal({
 
   const handleStart = () => {
     soundEngine.playUiClick();
-    onStart({ mode, botDifficulty, ruleSet, ballType, format });
+    onStart({ mode, playTier, botDifficulty, ruleSet, ballType, format, timeLimitSec });
   };
 
   return (
@@ -90,6 +101,13 @@ export function SoloSetupModal({
         </div>
 
         <div className="space-y-4">
+          {/* Categoría: Casual vs Competitivo */}
+          <PlayTierPicker
+            value={playTier}
+            onChange={onChangePlayTier}
+            onOpenInfo={onOpenTierInfo}
+          />
+
           {/* Resumen rápido de Personaje + Raqueta con acceso directo a Equipamiento */}
           <button
             type="button"
@@ -112,6 +130,11 @@ export function SoloSetupModal({
                 style={{ backgroundColor: activeRacket.visual.accentCss }}
               />
               <span className="truncate">{activeRacket.name}</span>
+              {isCompetitive && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-amber-200 text-[9px] font-extrabold uppercase shrink-0">
+                  Cosmético
+                </span>
+              )}
             </div>
             <span className="text-[10px] font-bold uppercase text-limefront flex items-center gap-0.5 shrink-0">
               Cambiar
@@ -347,9 +370,38 @@ export function SoloSetupModal({
               ))}
             </div>
           </div>
+
+          {/* Tiempo límite */}
+          <div className="col-span-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Tiempo límite
+            </span>
+            <div className="grid grid-cols-5 gap-1.5 mt-1.5">
+              {MATCH_TIME_LIMIT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={pick(setTimeLimitSec, opt.value)}
+                  className={`py-2 rounded-xl border text-center text-xs font-bold transition ${
+                    timeLimitSec === opt.value
+                      ? 'border-emerald-300 bg-emerald-400/15 text-white'
+                      : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        <NoAssistsToggle value={noAssists} onChange={onChangeNoAssists} className="mt-4" />
+        <NoAssistsToggle
+          value={noAssists}
+          onChange={onChangeNoAssists}
+          lockedByCompetitive={isCompetitive}
+          onOpenTierInfo={onOpenTierInfo}
+          className="mt-4"
+        />
 
         <button
           type="button"
