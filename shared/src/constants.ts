@@ -97,7 +97,7 @@ export const PASA_BANNER_SECONDS = 1.65;
 
 // Valores por defecto de cuenta temporal
 export const AVATAR_OPTIONS = [
-  { id: 0, name: 'Veracruz', color: '#f59e0b', bg: '#1e293b', initials: 'VZ' },
+  { id: 0, name: 'Fénix', color: '#f59e0b', bg: '#1e293b', initials: 'FX' },
   { id: 1, name: 'Relámpago', color: '#38bdf8', bg: '#0f172a', initials: 'RL' },
   { id: 2, name: 'Víbora', color: '#d9ff3f', bg: '#14261c', initials: 'VB' },
   { id: 3, name: 'Titan', color: '#fb7185', bg: '#2c1019', initials: 'TT' },

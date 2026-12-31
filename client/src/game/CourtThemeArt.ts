@@ -955,7 +955,7 @@ function brunoFrontisPaint(ctx: Ctx): void {
   starPath(ctx, frontX(5), frontY(6.3), 105, 42);
   ctx.fill();
   ctx.restore();
-  stencil(ctx, 'COM VERACRUZ', frontX(5), frontY(4.1), 84, '#d6c57a');
+  stencil(ctx, 'SECTOR 04', frontX(5), frontY(4.1), 84, '#d6c57a');
   stencil(ctx, 'TACTICAL FRONTIS 04', frontX(5), frontY(3.1), 52, '#d6c57a');
   hazard(ctx, frontX(9.55), 0, frontX(10.25) - frontX(9.55), FRONTIS_H, 34);
 }
@@ -964,7 +964,7 @@ function brunoLeftPaint(ctx: Ctx): void {
   const rand = rng(5151);
   paintCamo(ctx, LEFT_W, LEFT_H, rand, 140);
   panelSeams(ctx, LEFT_W, LEFT_H, 228, 230);
-  stencil(ctx, 'COM VERACRUZ - TACTICAL FRONTIS 04', leftX(21.5), leftY(3.3), 118, '#e2cf72');
+  stencil(ctx, 'SECTOR 04 - TACTICAL FRONTIS', leftX(21.5), leftY(3.3), 118, '#e2cf72');
   // Marcas de numeración de calle y flechas direccionales
   ctx.save();
   ctx.strokeStyle = '#d6c57a';

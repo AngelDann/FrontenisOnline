@@ -87,8 +87,8 @@ const MATCH_SONGS: MatchSongDef[] = [
   },
   // Nueva #1: Funk latino soleado
   {
-    id: 'veracruz_funk',
-    name: 'Veracruz Funk',
+    id: 'fronton_funk',
+    name: 'Frontón Funk',
     intensity: 'normal',
     bpm: 118,
     chords: [
