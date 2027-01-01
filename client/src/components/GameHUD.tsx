@@ -26,6 +26,7 @@ import {
   Eye,
   Flame,
   Gauge,
+  GraduationCap,
   HelpCircle,
   ListMusic,
   Lock,
@@ -81,6 +82,8 @@ interface GameHUDProps {
   serveChargeState: ServeChargeState;
   fpLook: FirstPersonLookState;
   touchControlsActive?: boolean;
+  isTutorialMode?: boolean;
+  tutorialBadgeLabel?: string;
   offscreenBallUpdaterRef?: MutableRefObject<OffscreenBallUpdater | null>;
   onToggleCamera: () => void;
   onTogglePointerLock: () => void;
@@ -127,6 +130,8 @@ export function GameHUD({
   serveChargeState,
   fpLook,
   touchControlsActive = false,
+  isTutorialMode = false,
+  tutorialBadgeLabel,
   offscreenBallUpdaterRef,
   onToggleCamera,
   onTogglePointerLock,
@@ -477,8 +482,20 @@ export function GameHUD({
       {useCompactHud ? (
         <div className="relative flex flex-col items-center gap-1 w-full">
           <div className="flex items-center justify-between gap-1.5 w-full min-w-0 opacity-85">
-            {/* Izquierda: Scorebug táctil ultra-compacto (tocar abre tabla del partido) + brújula de recentrado */}
+            {/* Izquierda: Scorebug táctil ultra-compacto (o pill de Entrenamiento en tutorial) + brújula */}
             <div className="flex items-center gap-1.5 min-w-0 pointer-events-auto">
+              {isTutorialMode ? (
+                <div
+                  className={`${
+                    isShortLandscape ? 'h-7 px-2' : 'h-8 px-2.5'
+                  } rounded-full hud-glass-subtle border border-limefront/40 flex items-center gap-1.5 shrink-0`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-limefront shrink-0" />
+                  <span className="font-display text-[11px] font-extrabold uppercase tracking-wide text-white truncate max-w-[140px]">
+                    {tutorialBadgeLabel ?? 'Tutorial'}
+                  </span>
+                </div>
+              ) : (
               <button
                 type="button"
                 onClick={onOpenLeaderboard}
@@ -542,6 +559,7 @@ export function GameHUD({
                   </span>
                 )}
               </button>
+              )}
 
               {cameraOffCenter && onRecenterCamera && (
                 <button
@@ -780,8 +798,24 @@ export function GameHUD({
           )}
         </div>
 
-        {/* Centro: Scorebug compacto estilo TV Broadcast */}
+        {/* Centro: Scorebug compacto estilo TV Broadcast (o pill de Entrenamiento en tutorial) */}
         <div className="flex flex-col items-center">
+          {isTutorialMode ? (
+            <div className="flex items-center gap-2 px-4 py-1.5 rounded-full hud-glass border border-limefront/40 shadow-hud">
+              <GraduationCap className="w-4 h-4 text-limefront shrink-0" />
+              <span className="font-display text-xs sm:text-sm font-extrabold uppercase tracking-wider text-white">
+                Entrenamiento
+              </span>
+              {tutorialBadgeLabel && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="font-mono text-xs font-bold text-cyan-300">
+                    {tutorialBadgeLabel}
+                  </span>
+                </>
+              )}
+            </div>
+          ) : (
           <div className="flex items-center gap-2 sm:gap-3 md:gap-4 px-2.5 sm:px-3.5 md:px-4 py-1 sm:py-1.5 rounded-full hud-glass shadow-hud">
             {/* Equipo A */}
             <div className="flex items-center gap-2">
@@ -914,6 +948,7 @@ export function GameHUD({
               />
             </div>
           </div>
+          )}
 
           {/* Telemetría mínima de rally (aparece solo en intercambio activo) */}
           {showSpeedChip && (
@@ -1044,8 +1079,8 @@ export function GameHUD({
       </div>
       )}
 
-      {/* BANNER CENTRAL BREVE DE PUNTO / PASA */}
-      {state.phase === 'point_over' && reasonMeta && (
+      {/* BANNER CENTRAL BREVE DE PUNTO / PASA (oculto en tutorial por fases) */}
+      {!isTutorialMode && state.phase === 'point_over' && reasonMeta && (
         <div
           className={`my-auto mx-auto rounded-2xl text-center shadow-hud animate-pop-in ${
             isCompactMobile ? 'px-4 py-2 hud-glass-subtle' : 'px-7 py-4 hud-glass'
@@ -1071,7 +1106,7 @@ export function GameHUD({
         </div>
       )}
 
-      {state.phase === 'pasa_notice' && (
+      {!isTutorialMode && state.phase === 'pasa_notice' && (
         <div
           className={`my-auto mx-auto rounded-2xl text-center shadow-hud animate-pop-in border border-amber-400/55 ${
             isCompactMobile ? 'px-4 py-2 hud-glass-subtle' : 'px-7 py-3.5 hud-glass'
@@ -1396,8 +1431,8 @@ export function GameHUD({
           </div>
         </div>
 
-        {/* Indicador de raqueta equipada y stats en partida (oculto cuando hay pad táctil) */}
-        {localPlayer && !touchControlsActive && (
+        {/* Indicador de raqueta equipada y stats en partida (oculto en táctil y tutorial) */}
+        {localPlayer && !touchControlsActive && !isTutorialMode && (
           <div className="hidden sm:flex items-center gap-2 fixed bottom-4 left-5 px-2.5 py-1.5 rounded-xl hud-glass border border-white/15 pointer-events-none">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"

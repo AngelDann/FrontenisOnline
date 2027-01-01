@@ -14,7 +14,7 @@ import {
   Timer,
   X,
 } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { ControlBindings } from '../lib/controls';
 import { soundEngine } from '../lib/soundEngine';
 import {
@@ -23,6 +23,7 @@ import {
   type TutorialStep,
 } from '../tutorial/tutorialSteps';
 import { ActionGlyph, type GlyphAction } from './InputGlyph';
+import { useTouchViewport } from './TouchControls';
 
 export interface TutorialLiveCue {
   label: string;
@@ -101,7 +102,14 @@ export function TutorialOverlay({
   onRestartAll,
   onFinish,
 }: TutorialOverlayProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const { formFactor: touchFormFactor } = useTouchViewport();
+  const isPhonePortrait = touchControlsActive && touchFormFactor === 'phone-portrait';
+  const isPhoneLandscape = touchControlsActive && touchFormFactor === 'phone-landscape';
+  const isTabletTouch = touchControlsActive && touchFormFactor === 'tablet';
+  const [collapsed, setCollapsed] = useState(() => isPhoneLandscape);
+  useEffect(() => {
+    setCollapsed(isPhoneLandscape);
+  }, [isPhoneLandscape]);
   const clampedIdx = Math.max(0, Math.min(stepIndex, TUTORIAL_STEPS.length - 1));
   const step = TUTORIAL_STEPS[clampedIdx];
   const inputMode = getTutorialInputMode(touchControlsActive, controlScheme);
@@ -160,20 +168,28 @@ export function TutorialOverlay({
   return (
     <>
       {/* TARJETA DE FASE (arriba izquierda, seleccionable por fases para practicar lo que quieras) */}
-      <div className="fixed top-12 sm:top-16 left-2 sm:left-4 z-30 w-60 sm:w-72 max-w-[calc(100vw-1rem)] rounded-2xl hud-glass-bright shadow-hud overflow-hidden pointer-events-auto animate-pop-in">
-        {/* Cabecera + puntos clicables de fase */}
-        <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-white/10">
+      <div
+        className={`fixed z-30 max-w-[calc(100vw-1rem)] rounded-2xl hud-glass-bright shadow-hud overflow-hidden pointer-events-auto animate-pop-in ${
+          isPhoneLandscape
+            ? 'top-10 left-2 w-60'
+            : isTabletTouch
+              ? 'top-14 left-3 w-64'
+              : 'top-12 sm:top-16 left-2 sm:left-4 w-60 sm:w-72'
+        }`}
+      >
+        {/* Cabecera + acciones rápidas cuando está colapsada en móvil horizontal */}
+        <div className="px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 border-b border-white/10">
           <button
             type="button"
             onClick={act(() => setCollapsed((v) => !v))}
             className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
             title={collapsed ? 'Expandir panel' : 'Minimizar panel'}
           >
-            <GraduationCap className="w-4 h-4 text-limefront shrink-0" />
+            <GraduationCap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-limefront shrink-0" />
             <span className="font-mono text-[10px] font-extrabold text-cyan-300 shrink-0">
               {clampedIdx + 1}/{TUTORIAL_STEPS.length}
             </span>
-            <span className="font-display text-xs font-extrabold text-white truncate">
+            <span className="font-display text-[11.5px] sm:text-xs font-extrabold text-white truncate">
               {step.title}
             </span>
             {collapsed ? (
@@ -182,6 +198,18 @@ export function TutorialOverlay({
               <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-auto" />
             )}
           </button>
+
+          {collapsed && (step.drillKind === 'feed' || step.drillKind === 'serve') && (
+            <button
+              type="button"
+              onClick={act(onRepeatDrill)}
+              className="w-6 h-6 rounded-md bg-amber-400/20 text-amber-200 hover:bg-amber-400/30 flex items-center justify-center transition shrink-0"
+              title="Otra bola"
+              aria-label="Lanzar otra bola"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -314,82 +342,89 @@ export function TutorialOverlay({
         )}
       </div>
 
-      {/* SEÑAL EN VIVO DEL MOMENTO EXACTO (centrada mediante contenedor flex sin translate-x) */}
-      {liveCue && (
+      {/* SEÑAL EN VIVO + POP-UP DE CONSEJO (posicionados sin solapar botones táctiles ni tarjeta de fase) */}
+      {(liveCue || coachPopup) && (
         <div
-          className={`fixed inset-x-0 z-30 flex justify-center px-3 pointer-events-none ${
-            touchControlsActive ? 'top-12 sm:top-16' : 'bottom-24 sm:bottom-28'
+          className={`fixed inset-x-0 z-30 flex flex-col items-center gap-1.5 sm:gap-2 px-3 pointer-events-none ${
+            isPhonePortrait
+              ? 'bottom-[38%]'
+              : isPhoneLandscape
+                ? 'bottom-2.5'
+                : isTabletTouch
+                  ? 'top-14'
+                  : 'bottom-4 sm:bottom-6'
           }`}
         >
-          <div
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border backdrop-blur-md animate-pop-in ${
-              CUE_TONE_STYLES[liveCue.tone]
-            } ${liveCue.urgent ? 'ring-2 ring-white/40 scale-105' : ''}`}
-          >
-            {liveCue.holdPrompt && <Timer className="w-3.5 h-3.5 shrink-0" />}
-            <span className="font-display text-xs sm:text-sm font-extrabold tracking-tight uppercase whitespace-nowrap">
-              {liveCue.label}
-            </span>
-            {liveCue.glyphs && liveCue.glyphs.length > 0 && (
-              <span className="inline-flex items-center gap-1">
-                {liveCue.glyphs.map((action, i) => (
-                  <Fragment key={`cue-${action}-${i}`}>
-                    {i > 0 && (
-                      <span className="text-[10px] font-bold opacity-80">
-                        {liveCue.combineWithPlus ? '+' : '/'}
-                      </span>
-                    )}
-                    <ActionGlyph
-                      action={action}
-                      scheme={controlScheme}
-                      bindings={controlBindings}
-                      size="xs"
-                      compact
-                      touchMode={touchControlsActive}
-                    />
-                  </Fragment>
-                ))}
+          {liveCue && (
+            <div
+              className={`inline-flex items-center gap-2 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full border backdrop-blur-md animate-pop-in ${
+                CUE_TONE_STYLES[liveCue.tone]
+              } ${liveCue.urgent ? 'ring-2 ring-white/40 scale-105' : ''}`}
+            >
+              {liveCue.holdPrompt && <Timer className="w-3.5 h-3.5 shrink-0" />}
+              <span className="font-display text-[11px] sm:text-sm font-extrabold tracking-tight uppercase whitespace-nowrap">
+                {liveCue.label}
               </span>
-            )}
-          </div>
-        </div>
-      )}
+              {liveCue.glyphs && liveCue.glyphs.length > 0 && (
+                <span className="inline-flex items-center gap-1">
+                  {liveCue.glyphs.map((action, i) => (
+                    <Fragment key={`cue-${action}-${i}`}>
+                      {i > 0 && (
+                        <span className="text-[10px] font-bold opacity-80">
+                          {liveCue.combineWithPlus ? '+' : '/'}
+                        </span>
+                      )}
+                      <ActionGlyph
+                        action={action}
+                        scheme={controlScheme}
+                        bindings={controlBindings}
+                        size="xs"
+                        compact
+                        touchMode={touchControlsActive}
+                      />
+                    </Fragment>
+                  ))}
+                </span>
+              )}
+            </div>
+          )}
 
-      {/* POP-UP CONTEXTUAL DE CONSEJO / REINTENTO / LOGRO */}
-      {coachPopup && (
-        <div
-          className={`fixed inset-x-0 z-30 flex justify-center px-3 pointer-events-none ${
-            touchControlsActive ? 'top-24 sm:top-28' : 'bottom-4 sm:bottom-6'
-          }`}
-        >
-          <div
-            key={coachPopup.id}
-            className={`max-w-md w-full sm:w-auto rounded-2xl border backdrop-blur-md shadow-hud px-3.5 py-2.5 flex items-start gap-2.5 animate-pop-in ${
-              POPUP_STYLES[coachPopup.kind].border
-            }`}
-          >
-            <span
-              className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                POPUP_STYLES[coachPopup.kind].iconTone
+          {coachPopup && (
+            <div
+              key={coachPopup.id}
+              className={`${
+                isPhoneLandscape
+                  ? 'max-w-[42vw]'
+                  : isTabletTouch
+                    ? 'max-w-[340px]'
+                    : 'max-w-md'
+              } w-full sm:w-auto rounded-2xl border backdrop-blur-md shadow-hud px-3 py-2 sm:px-3.5 sm:py-2.5 flex items-start gap-2 animate-pop-in ${
+                POPUP_STYLES[coachPopup.kind].border
               }`}
             >
-              {coachPopup.kind === 'success' ? (
-                <Sparkles className="w-4 h-4" />
-              ) : coachPopup.kind === 'retry' ? (
-                <AlertCircle className="w-4 h-4" />
-              ) : (
-                <Lightbulb className="w-4 h-4" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <div className="font-display text-xs font-extrabold text-white leading-tight">
-                {coachPopup.title}
+              <span
+                className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                  POPUP_STYLES[coachPopup.kind].iconTone
+                }`}
+              >
+                {coachPopup.kind === 'success' ? (
+                  <Sparkles className="w-4 h-4" />
+                ) : coachPopup.kind === 'retry' ? (
+                  <AlertCircle className="w-4 h-4" />
+                ) : (
+                  <Lightbulb className="w-4 h-4" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <div className="font-display text-xs font-extrabold text-white leading-tight">
+                  {coachPopup.title}
+                </div>
+                <p className="text-[11px] text-slate-200 mt-0.5 leading-snug">
+                  {coachPopup.message}
+                </p>
               </div>
-              <p className="text-[11px] text-slate-200 mt-0.5 leading-snug">
-                {coachPopup.message}
-              </p>
             </div>
-          </div>
+          )}
         </div>
       )}
     </>

@@ -583,11 +583,25 @@ export default function App() {
     completed: boolean;
     reachedMoveTargets: number;
     sprintTicks: number;
-    feedTimer: number;
+    drillState: 'idle' | 'prep' | 'active' | 'evaluating' | 'celebrating';
+    stateTimer: number;
+    pendingNextSubStage: boolean;
+    pendingShot: {
+      shotId: number;
+      shotType: 'rasante' | 'alta';
+      swingSide: 'forehand' | 'backhand';
+      power: number;
+      hadEffect: boolean;
+      aimedLeftWall: boolean;
+      wasAirborne: boolean;
+      wasDiveSave: boolean;
+    } | null;
     popupTimer: number;
     popupId: number;
-    ballLaunched: boolean;
-    prevBallOwner: string | null;
+    lastShotId: number;
+    lastCueKey: string;
+    wrongSideNotified: boolean;
+    jumpDeniedNotified: boolean;
     prevPhase: string;
   }>({
     stepIdx: 0,
@@ -596,11 +610,16 @@ export default function App() {
     completed: false,
     reachedMoveTargets: 0,
     sprintTicks: 0,
-    feedTimer: 0,
+    drillState: 'idle',
+    stateTimer: 0,
+    pendingNextSubStage: false,
+    pendingShot: null,
     popupTimer: 0,
     popupId: 0,
-    ballLaunched: false,
-    prevBallOwner: null,
+    lastShotId: 0,
+    lastCueKey: '',
+    wrongSideNotified: false,
+    jumpDeniedNotified: false,
     prevPhase: 'serve_ready',
   });
 
@@ -2096,10 +2115,72 @@ export default function App() {
             effectiveControlSchemeRef.current,
           );
 
-          const showCoach = (kind: TutorialCoachPopup['kind'], title: string, message: string, duration = 2.6) => {
+          const setCueIfChanged = (key: string, cue: TutorialLiveCue | null) => {
+            if (tc.lastCueKey === key) return;
+            tc.lastCueKey = key;
+            setTutLiveCue(cue);
+          };
+
+          const showCoach = (
+            kind: TutorialCoachPopup['kind'],
+            title: string,
+            message: string,
+            duration = 3.2,
+          ) => {
             tc.popupId += 1;
             tc.popupTimer = duration;
             setTutCoachPopup({ id: tc.popupId, kind, title, message });
+          };
+
+          const prepareCurrentDrill = (prepDelay = 0.72) => {
+            if (!currentStep) return;
+            const feed = currentStep.getFeed?.(tc.subStage);
+            const pos = feed?.playerPos ?? currentStep.startPos;
+            const lockShots =
+              currentStep.drillKind === 'movement' || currentStep.drillKind === 'sprint';
+            engine.setTutorialShotLock(lockShots);
+            engine.resetPracticeServe(pid);
+            engine.positionPlayer(pid, pos.x, pos.z);
+            scene.resetBallTrail();
+            tc.pendingShot = null;
+            tc.wrongSideNotified = false;
+            tc.jumpDeniedNotified = false;
+            tc.lastShotId = engine.state.ball.lastShotId;
+            if (currentStep.drillKind === 'feed') {
+              tc.drillState = 'prep';
+              tc.stateTimer = prepDelay;
+            } else if (currentStep.drillKind === 'serve') {
+              tc.drillState = 'active';
+              tc.stateTimer = 0;
+            } else {
+              tc.drillState = 'idle';
+              tc.stateTimer = 0;
+            }
+          };
+
+          const triggerRetry = (title: string, specificMsg: string) => {
+            if (!currentStep) return;
+            tc.attempts += 1;
+            setTutAttempts(tc.attempts);
+            const tipMsg =
+              tc.attempts >= 2
+                ? `${specificMsg} Consejo: ${currentStep.struggleHint[inputMode]}`
+                : specificMsg;
+            showCoach('retry', title, tipMsg, tc.attempts >= 2 ? 4.2 : 3.0);
+            prepareCurrentDrill(currentStep.drillKind === 'feed' ? 0.95 : 0);
+          };
+
+          const triggerSuccess = (nextSubStage: boolean, title: string, message: string) => {
+            soundEngine.play('point_win');
+            tc.pendingShot = null;
+            tc.pendingNextSubStage = nextSubStage;
+            tc.drillState = 'celebrating';
+            tc.stateTimer = 1.05;
+            setCueIfChanged('celebrating', {
+              label: title,
+              tone: 'lime',
+            });
+            showCoach('success', title, message, 3.0);
           };
 
           if (tc.popupTimer > 0) {
@@ -2107,221 +2188,436 @@ export default function App() {
             if (tc.popupTimer === 0) setTutCoachPopup(null);
           }
 
-          const advanceTutorial = (nextSubStage = false) => {
-            soundEngine.play('point_win');
-            if (!currentStep) return;
-            if (nextSubStage && tc.subStage + 1 < currentStep.targetCount) {
-              tc.subStage += 1;
-              tc.attempts = 0;
-              tc.ballLaunched = false;
-              tc.feedTimer = 0.65;
-              setTutSubStage(tc.subStage);
-              setTutAttempts(0);
-              showCoach('success', '¡Bien!', 'Siguiente objetivo de la fase.', 1.6);
-              return;
-            }
-            if (tc.stepIdx + 1 >= TUTORIAL_STEPS.length) {
-              tc.completed = true;
-              setTutCompleted(true);
-              setTutLiveCue(null);
-              scene.setTutorialTarget(null);
-            } else {
-              const prevTitle = currentStep.title;
-              tc.stepIdx += 1;
-              tc.subStage = 0;
-              tc.attempts = 0;
-              tc.sprintTicks = 0;
-              tc.ballLaunched = false;
-              tc.feedTimer = 0.7;
-              setTutStepIdx(tc.stepIdx);
-              setTutSubStage(0);
-              setTutAttempts(0);
-              showCoach('success', `¡${prevTitle} listo!`, TUTORIAL_STEPS[tc.stepIdx].whenToUse, 2.8);
-            }
-          };
-
-          // Preparar pelota para fases de saque / lanzamientos (feed)
-          if (currentStep?.drillKind === 'serve') {
-            if (!tc.ballLaunched) {
-              tc.ballLaunched = true;
-              engine.resetPracticeServe(pid);
-              setTutLiveCue({
-                label: 'Mantén y suelta (45%–85%)',
-                tone: 'lime',
-                glyphs: ['forehand'],
-                holdPrompt: true,
-              });
-            }
-          } else if (currentStep?.drillKind === 'feed' && currentStep.getFeed) {
-            if (tc.feedTimer > 0) {
-              tc.feedTimer = Math.max(0, tc.feedTimer - dt);
-              if (tc.feedTimer === 0 && !tc.ballLaunched) {
-                const feed = currentStep.getFeed(tc.subStage);
-                scene.resetBallTrail();
-                engine.launchPracticeBall({ ...feed, hitFrontis: true });
-                tc.ballLaunched = true;
-                setTutLiveCue({
-                  label: feed.label,
-                  tone:
-                    currentStep.id === 'jump_smash'
-                      ? 'amber'
-                      : currentStep.id === 'dive_save'
-                        ? 'rose'
-                        : currentStep.id === 'effect' || currentStep.id === 'left_wall'
-                          ? 'cyan'
-                          : 'lime',
-                  glyphs:
-                    currentStep.id === 'forehand_backhand'
-                      ? [tc.subStage === 0 ? 'forehand' : 'backhand']
-                      : currentStep.glyphs,
-                  combineWithPlus: currentStep.combineWithPlus,
-                  holdPrompt: currentStep.holdPrompt,
-                  urgent: currentStep.id === 'jump_smash' || currentStep.id === 'dive_save',
+          if (currentStep) {
+            // Fase de celebración breve para ver el golpe completarse antes de avanzar
+            if (tc.drillState === 'celebrating') {
+              tc.stateTimer = Math.max(0, tc.stateTimer - dt);
+              if (tc.stateTimer <= 0) {
+                if (tc.pendingNextSubStage && tc.subStage + 1 < currentStep.targetCount) {
+                  tc.subStage += 1;
+                  tc.attempts = 0;
+                  setTutSubStage(tc.subStage);
+                  setTutAttempts(0);
+                  prepareCurrentDrill(0.75);
+                } else if (tc.stepIdx + 1 >= TUTORIAL_STEPS.length) {
+                  tc.completed = true;
+                  setTutCompleted(true);
+                  setCueIfChanged('done', null);
+                  scene.setTutorialTarget(null);
+                  engine.setTutorialShotLock(true);
+                } else {
+                  tc.stepIdx += 1;
+                  tc.subStage = 0;
+                  tc.attempts = 0;
+                  tc.reachedMoveTargets = 0;
+                  tc.sprintTicks = 0;
+                  setTutStepIdx(tc.stepIdx);
+                  setTutSubStage(0);
+                  setTutAttempts(0);
+                  const nextStep = TUTORIAL_STEPS[tc.stepIdx];
+                  const nextFeed = nextStep.getFeed?.(0);
+                  const nextPos = nextFeed?.playerPos ?? nextStep.startPos;
+                  engine.setTutorialShotLock(
+                    nextStep.drillKind === 'movement' || nextStep.drillKind === 'sprint',
+                  );
+                  engine.resetPracticeServe(pid);
+                  engine.positionPlayer(pid, nextPos.x, nextPos.z);
+                  scene.resetBallTrail();
+                  tc.pendingShot = null;
+                  tc.lastShotId = engine.state.ball.lastShotId;
+                  tc.drillState =
+                    nextStep.drillKind === 'feed'
+                      ? 'prep'
+                      : nextStep.drillKind === 'serve'
+                        ? 'active'
+                        : 'idle';
+                  tc.stateTimer = nextStep.drillKind === 'feed' ? 0.85 : 0;
+                  showCoach(
+                    'tip',
+                    `Fase ${nextStep.index}: ${nextStep.title}`,
+                    nextStep.schemeHint[inputMode],
+                    3.4,
+                  );
+                }
+              }
+            } else if (currentStep.drillKind === 'movement') {
+              // Fase 1: Moverse (sin bola, disparos bloqueados)
+              engine.setTutorialShotLock(true);
+              if (localPlayer && tc.reachedMoveTargets < TUTORIAL_WAYPOINTS.length) {
+                const wp = TUTORIAL_WAYPOINTS[tc.reachedMoveTargets];
+                scene.setTutorialTarget(wp);
+                setCueIfChanged(`move-${tc.reachedMoveTargets}`, {
+                  label: `Toca el aro ${tc.reachedMoveTargets + 1}/2`,
+                  tone: 'lime',
+                  glyphs: ['move'],
                 });
+                if (Math.hypot(localPlayer.x - wp.x, localPlayer.z - wp.z) < 1.35) {
+                  tc.reachedMoveTargets += 1;
+                  tc.subStage = tc.reachedMoveTargets;
+                  setTutSubStage(tc.subStage);
+                  if (tc.reachedMoveTargets >= TUTORIAL_WAYPOINTS.length) {
+                    scene.setTutorialTarget(null);
+                    triggerSuccess(false, '¡Movimiento dominado!', currentStep.whenToUse);
+                  } else {
+                    soundEngine.play('point_win');
+                    showCoach('tip', '¡Aro 1 listo!', 'Ahora ve al segundo aro brillante.', 2.2);
+                  }
+                }
               }
-            } else if (!tc.ballLaunched) {
-              tc.feedTimer = 0.35;
+            } else if (currentStep.drillKind === 'sprint') {
+              // Fase 2: Sprint (sin bola, disparos bloqueados)
+              engine.setTutorialShotLock(true);
+              scene.setTutorialTarget(null);
+              setCueIfChanged('sprint', {
+                label: 'Mantén Sprint y muévete',
+                tone: 'cyan',
+                glyphs: ['sprint', 'move'],
+                combineWithPlus: true,
+              });
+              if (localPlayer?.sprinting) {
+                tc.sprintTicks += 1;
+                if (tc.sprintTicks >= 16) {
+                  triggerSuccess(false, '¡Sprint listo!', currentStep.whenToUse);
+                }
+              }
+            } else if (currentStep.drillKind === 'serve') {
+              // Fase 3: Saque legal (verifica que bote válido entre C3 y C5 sin falta ni pasa)
+              engine.setTutorialShotLock(false);
+              scene.setTutorialTarget(null);
+
+              if (tc.drillState === 'active') {
+                if (serveCharge.charging) {
+                  const pct = Math.round(serveCharge.power * 100);
+                  if (pct < 25) {
+                    setCueIfChanged('serve-low', {
+                      label: 'Carga un poco más...',
+                      tone: 'amber',
+                      holdPrompt: true,
+                    });
+                  } else if (pct <= 88) {
+                    setCueIfChanged('serve-sweet', {
+                      label: '¡Zona óptima! Suelta ahora',
+                      tone: 'lime',
+                      urgent: true,
+                    });
+                  } else {
+                    setCueIfChanged('serve-high', {
+                      label: '¡Muy fuerte! Pasará C5',
+                      tone: 'rose',
+                    });
+                  }
+                } else {
+                  setCueIfChanged('serve-idle', {
+                    label: 'Mantén y suelta (45%–85%)',
+                    tone: 'lime',
+                    glyphs: ['forehand'],
+                    holdPrompt: true,
+                  });
+                }
+
+                // Detectar lanzamiento del saque
+                if (
+                  snap.ball.lastHitterId === pid &&
+                  snap.ball.lastShotId !== tc.lastShotId &&
+                  snap.phase === 'rally'
+                ) {
+                  tc.lastShotId = snap.ball.lastShotId;
+                  tc.drillState = 'evaluating';
+                  tc.stateTimer = 3.2;
+                  setCueIfChanged('serve-eval', {
+                    label: 'Observa el bote entre C3 y C5...',
+                    tone: 'neutral',
+                  });
+                }
+              } else if (tc.drillState === 'evaluating') {
+                tc.stateTimer = Math.max(0, tc.stateTimer - dt);
+                if (snap.phase === 'pasa_notice') {
+                  triggerRetry(
+                    '¡Pasa! Demasiado fuerte',
+                    'Rebasó el Cuadro 5. Suelta antes del 88% para un saque legal.',
+                  );
+                } else if (snap.phase === 'point_over' || snap.phase === 'serve_ready') {
+                  const r = snap.lastPointReason;
+                  if (r === 'falta_saque') {
+                    triggerRetry(
+                      'Falta (muy corto)',
+                      'No llegó al Cuadro 3. Mantén pulsado un poco más (zona verde/cian).',
+                    );
+                  } else if (r === 'chapa') {
+                    triggerRetry(
+                      'Pegó en la chapa',
+                      'Apunta ligeramente más arriba de la línea de 1 m.',
+                    );
+                  } else {
+                    triggerRetry(
+                      'Saque fuera',
+                      'Apunta al centro del frontis y suelta entre 45% y 85%.',
+                    );
+                  }
+                } else if (snap.ball.hitFrontis && snap.ball.bouncesAfterFrontis >= 1) {
+                  triggerSuccess(false, '¡Saque legal perfecto!', currentStep.whenToUse);
+                } else if (tc.stateTimer <= 0) {
+                  prepareCurrentDrill(0);
+                }
+              }
+            } else if (currentStep.drillKind === 'feed' && currentStep.getFeed) {
+              // Fases 4–10: Lanzamientos guiados dedicados (sin partido COM)
+              engine.setTutorialShotLock(false);
+              const feed = currentStep.getFeed(tc.subStage);
+              scene.setTutorialTarget(feed.guidePos ?? null);
+
+              if (tc.drillState === 'prep') {
+                tc.stateTimer = Math.max(0, tc.stateTimer - dt);
+                setCueIfChanged(`prep-${currentStep.id}-${tc.subStage}`, {
+                  label: `Prepárate · ${feed.label}`,
+                  tone: 'neutral',
+                });
+                if (tc.stateTimer <= 0) {
+                  engine.positionPlayer(pid, feed.playerPos.x, feed.playerPos.z);
+                  scene.resetBallTrail();
+                  engine.launchPracticeBall({ ...feed, hitFrontis: true });
+                  soundEngine.play({ kind: 'wall_frontis', intensity: 0.55 });
+                  tc.lastShotId = engine.state.ball.lastShotId;
+                  tc.drillState = 'active';
+                  tc.stateTimer = 4.5;
+                }
+              } else if (tc.drillState === 'active') {
+                tc.stateTimer = Math.max(0, tc.stateTimer - dt);
+
+                // Avisos inmediatos si falló por lado incorrecto o falta de estamina
+                if (localPlayer && localPlayer.wrongSideTimer > 0 && !tc.wrongSideNotified) {
+                  tc.wrongSideNotified = true;
+                  const exp = localPlayer.expectedSide === 'backhand' ? 'Revés' : 'Derecha';
+                  showCoach(
+                    'retry',
+                    `¡Lado equivocado! Usa ${exp}`,
+                    'La pelota está del otro lado de tu cuerpo; usa el golpe de ese lado.',
+                    2.4,
+                  );
+                }
+                if (localPlayer && localPlayer.jumpDeniedTimer > 0 && !tc.jumpDeniedNotified) {
+                  tc.jumpDeniedNotified = true;
+                  showCoach(
+                    'retry',
+                    'Sin estamina suficiente',
+                    'Necesitas al menos 50% de estamina para saltar o lanzarte en plancha.',
+                    2.4,
+                  );
+                }
+
+                // Señales en vivo adaptadas al momento exacto de cada fase
+                if (currentStep.id === 'forehand_backhand') {
+                  const isFore = tc.subStage === 0;
+                  const urgent = snap.ball.bouncesAfterFrontis >= 1 || snap.ball.z >= 13.5;
+                  setCueIfChanged(`fb-${tc.subStage}-${urgent ? 'now' : 'wait'}`, {
+                    label: urgent
+                      ? isFore
+                        ? '¡DERECHA AHORA!'
+                        : '¡REVÉS AHORA!'
+                      : isFore
+                        ? 'Espera el bote · Derecha'
+                        : 'Espera el bote · Revés',
+                    tone: isFore ? 'lime' : 'cyan',
+                    glyphs: [isFore ? 'forehand' : 'backhand'],
+                    urgent,
+                  });
+                } else if (currentStep.id === 'power_charge') {
+                  const chargedEnough = serveCharge.charging && serveCharge.power >= 0.52;
+                  setCueIfChanged(`pwr-${chargedEnough ? 'ready' : 'hold'}`, {
+                    label: chargedEnough
+                      ? '¡Fuerza lista! Suelta al impactar'
+                      : '¡Mantén pulsado para cargar!',
+                    tone: chargedEnough ? 'lime' : 'amber',
+                    glyphs: ['forehand'],
+                    holdPrompt: !chargedEnough,
+                    urgent: chargedEnough,
+                  });
+                } else if (currentStep.id === 'lob') {
+                  const urgent = snap.ball.bouncesAfterFrontis >= 1 || snap.ball.z >= 13.5;
+                  setCueIfChanged(`lob-${urgent ? 'now' : 'wait'}`, {
+                    label: urgent ? '¡PULSA GLOBO AHORA!' : 'Espera el bote · Globo',
+                    tone: 'amber',
+                    glyphs: ['lob'],
+                    urgent,
+                  });
+                } else if (currentStep.id === 'effect') {
+                  const effOn = sampled.effectHeld || Boolean(localPlayer?.effectActive);
+                  setCueIfChanged(`eff-${effOn ? 'on' : 'off'}`, {
+                    label: effOn ? '¡Efecto listo! Golpea ahora' : 'Activa Efecto + primero',
+                    tone: 'cyan',
+                    glyphs: effOn ? ['forehand'] : ['effect', 'forehand'],
+                    combineWithPlus: !effOn,
+                    urgent: effOn && snap.ball.bouncesAfterFrontis >= 1,
+                  });
+                } else if (currentStep.id === 'left_wall') {
+                  const onWall = sampled.aimWall === 'left_wall';
+                  setCueIfChanged(`lw-${onWall ? 'wall' : 'aim'}`, {
+                    label: onWall
+                      ? '¡Mira en pared! Golpea de Revés'
+                      : 'Apunta a la pared izquierda',
+                    tone: onWall ? 'cyan' : 'amber',
+                    glyphs: onWall ? ['backhand'] : ['aim'],
+                    urgent: onWall && snap.ball.bouncesAfterFrontis >= 1,
+                  });
+                } else if (currentStep.id === 'jump_smash') {
+                  const inSmashWindow =
+                    snap.ball.bouncesAfterFrontis >= 1 && snap.ball.y >= 1.35;
+                  setCueIfChanged(`js-${inSmashWindow ? 'now' : 'wait'}`, {
+                    label: inSmashWindow
+                      ? '¡SALTA Y REMATA AHORA!'
+                      : 'Espera a que el globo bote y suba...',
+                    tone: 'amber',
+                    glyphs: ['jump', 'forehand'],
+                    combineWithPlus: true,
+                    urgent: inSmashWindow,
+                  });
+                } else if (currentStep.id === 'dive_save') {
+                  const inDiveWindow = snap.ball.bouncesAfterFrontis >= 1;
+                  setCueIfChanged(`ds-${inDiveWindow ? 'now' : 'wait'}`, {
+                    label: inDiveWindow
+                      ? '¡LÁNZATE A SALVAR!'
+                      : 'Espera el bote hacia tu derecha...',
+                    tone: 'rose',
+                    glyphs: ['dive'],
+                    urgent: inDiveWindow,
+                  });
+                }
+
+                // Detectar impacto del jugador local sobre la bola lanzada
+                if (snap.ball.lastHitterId === pid && snap.ball.lastShotId !== tc.lastShotId) {
+                  tc.lastShotId = snap.ball.lastShotId;
+                  const estPower =
+                    sampled.shotPower ??
+                    (snap.ball.speedKmh >= 130 ? 0.72 : snap.ball.speedKmh >= 105 ? 0.58 : 0.32);
+                  tc.pendingShot = {
+                    shotId: snap.ball.lastShotId,
+                    shotType: localPlayer?.swingType ?? 'rasante',
+                    swingSide: snap.ball.lastShotSide,
+                    power: estPower,
+                    hadEffect:
+                      snap.ball.spinY < -65 ||
+                      Boolean(localPlayer?.effectActive) ||
+                      sampled.effectHeld,
+                    aimedLeftWall:
+                      localPlayer?.aimWall === 'left_wall' || sampled.aimWall === 'left_wall',
+                    wasAirborne:
+                      Boolean(localPlayer?.isJumping) || snap.ball.lastShotQuality === 'remate',
+                    wasDiveSave:
+                      Boolean(localPlayer?.isDiving) ||
+                      snap.ball.lastShotLabel.toLowerCase().includes('salv'),
+                  };
+                  tc.drillState = 'evaluating';
+                  tc.stateTimer = 2.0;
+                  setCueIfChanged('eval-shot', {
+                    label: '¡Buen contacto!',
+                    tone: 'neutral',
+                  });
+                } else if (
+                  snap.phase === 'point_over' ||
+                  snap.phase === 'serve_ready' ||
+                  tc.stateTimer <= 0
+                ) {
+                  triggerRetry('Se escapó la bola', currentStep.schemeHint[inputMode]);
+                }
+              } else if (tc.drillState === 'evaluating' && tc.pendingShot) {
+                tc.stateTimer = Math.max(0, tc.stateTimer - dt);
+                const shot = tc.pendingShot;
+
+                if (snap.phase === 'point_over' || snap.phase === 'serve_ready') {
+                  const r = snap.lastPointReason;
+                  if (r === 'chapa') {
+                    triggerRetry(
+                      'Pegó en la chapa',
+                      'El tiro fue demasiado bajo (< 1 m). Apunta un poco más arriba en el frontis.',
+                    );
+                  } else if (r === 'fuera_frontis' || r === 'fuera_arriba') {
+                    triggerRetry(
+                      'Se fue fuera',
+                      'Apunta dentro de las líneas del frontis para que cuente.',
+                    );
+                  } else {
+                    triggerRetry('No llegó al frontis', currentStep.schemeHint[inputMode]);
+                  }
+                } else if (snap.ball.hitFrontis) {
+                  // ¡La pelota llegó limpia al frontis! Verificar si cumplió el objetivo específico
+                  if (currentStep.id === 'forehand_backhand') {
+                    const expected = tc.subStage === 0 ? 'forehand' : 'backhand';
+                    if (shot.swingSide === expected) {
+                      triggerSuccess(
+                        true,
+                        tc.subStage === 0 ? '¡Derecha limpia!' : '¡Revés perfecto!',
+                        tc.subStage === 0
+                          ? 'Ahora probemos el Revés hacia tu izquierda.'
+                          : currentStep.whenToUse,
+                      );
+                    } else {
+                      triggerRetry(
+                        tc.subStage === 0 ? 'Usa Derecha' : 'Usa Revés',
+                        currentStep.schemeHint[inputMode],
+                      );
+                    }
+                  } else if (currentStep.id === 'power_charge') {
+                    if (shot.power >= 0.52 || snap.lastShotSpeedKmh >= 115) {
+                      triggerSuccess(false, '¡Golpe cargado potente!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Faltó cargar potencia',
+                        'Mantén pulsado antes de que llegue la bola (≥55%) y suelta al impactar.',
+                      );
+                    }
+                  } else if (currentStep.id === 'lob') {
+                    if (shot.shotType === 'alta') {
+                      triggerSuccess(false, '¡Globo perfecto!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Eso fue golpe rasante',
+                        'Usa específicamente el botón de Globo para mandar la parábola alta.',
+                      );
+                    }
+                  } else if (currentStep.id === 'effect') {
+                    if (shot.hadEffect) {
+                      triggerSuccess(false, '¡Cortada con Efecto +!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Faltó Efecto +',
+                        'Activa o mantén Efecto + mientras ejecutas el golpe.',
+                      );
+                    }
+                  } else if (currentStep.id === 'left_wall') {
+                    if (shot.aimedLeftWall || snap.ball.touchedSideWall) {
+                      triggerSuccess(false, '¡Doble pared limpia!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Fue directo al frontis',
+                        'Apunta primero a la pared izquierda hasta que la mira cambie a cian.',
+                      );
+                    }
+                  } else if (currentStep.id === 'jump_smash') {
+                    if (shot.wasAirborne) {
+                      triggerSuccess(false, '¡REMATE AÉREO!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Golpeaste desde el suelo',
+                        'Espera a que el globo suba sobre tu cabeza, salta y golpea en el aire.',
+                      );
+                    }
+                  } else if (currentStep.id === 'dive_save') {
+                    if (shot.wasDiveSave) {
+                      triggerSuccess(false, '¡SALVADA EN PLANCHA!', currentStep.whenToUse);
+                    } else {
+                      triggerRetry(
+                        'Golpeaste de pie',
+                        'Espera a que la bola baje hacia el aro derecho y pulsa Salvar (Plancha).',
+                      );
+                    }
+                  }
+                } else if (tc.stateTimer <= 0) {
+                  prepareCurrentDrill(0.6);
+                }
+              }
             }
           }
 
-          // Aro guía 3D en cancha
-          if (currentStep?.id === 'move' && localPlayer && tc.reachedMoveTargets < TUTORIAL_WAYPOINTS.length) {
-            const wp = TUTORIAL_WAYPOINTS[tc.reachedMoveTargets];
-            scene.setTutorialTarget(wp);
-            setTutLiveCue({ label: `Aro ${tc.reachedMoveTargets + 1}/2`, tone: 'lime', glyphs: ['move'] });
-            if (Math.hypot(localPlayer.x - wp.x, localPlayer.z - wp.z) < 1.35) {
-              tc.reachedMoveTargets += 1;
-              tc.subStage = tc.reachedMoveTargets;
-              setTutSubStage(tc.subStage);
-              if (tc.reachedMoveTargets >= TUTORIAL_WAYPOINTS.length) {
-                advanceTutorial(false);
-              } else {
-                soundEngine.play('point_win');
-              }
-            }
-          } else if (currentStep?.drillKind === 'feed' && currentStep.getFeed) {
-            scene.setTutorialTarget(currentStep.getFeed(tc.subStage).guidePos ?? null);
-          } else {
-            scene.setTutorialTarget(null);
-          }
-
-          // Paso 2: Sprint
-          if (currentStep?.id === 'sprint') {
-            setTutLiveCue({
-              label: 'Sprint + Mover',
-              tone: 'cyan',
-              glyphs: ['sprint', 'move'],
-              combineWithPlus: true,
-            });
-            if (localPlayer?.sprinting) {
-              tc.sprintTicks += 1;
-              if (tc.sprintTicks >= 12) {
-                advanceTutorial(false);
-              }
-            }
-          }
-
-          // Detectar golpe ejecutado por el jugador local
-          const didLocalHit =
-            snap.ball.lastHitterId === pid &&
-            (tc.prevBallOwner !== pid || (tc.prevPhase === 'serve_ready' && snap.phase === 'rally'));
-
-          if (didLocalHit && currentStep) {
-            if (currentStep.id === 'serve' && tc.prevPhase === 'serve_ready') {
-              advanceTutorial(false);
-            } else if (currentStep.id === 'forehand_backhand') {
-              const expected = tc.subStage === 0 ? 'forehand' : 'backhand';
-              if (localPlayer?.swingSide === expected) {
-                advanceTutorial(true);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach(
-                  'retry',
-                  tc.subStage === 0 ? 'Usa Derecha' : 'Usa Revés',
-                  currentStep.struggleHint[inputMode],
-                );
-              }
-            } else if (currentStep.id === 'power_charge') {
-              if ((snap.ball.speedKmh ?? 0) >= 92 || (localPlayer?.chargeLevel ?? 0) >= 0.55) {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Carga un poco más', currentStep.struggleHint[inputMode]);
-              }
-            } else if (currentStep.id === 'lob') {
-              if (localPlayer?.swingType === 'alta') {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Faltó Globo', currentStep.struggleHint[inputMode]);
-              }
-            } else if (currentStep.id === 'effect') {
-              if (snap.ball.spinY < -60 || localPlayer?.effectActive) {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Sin Efecto +', currentStep.struggleHint[inputMode]);
-              }
-            } else if (currentStep.id === 'left_wall') {
-              if (localPlayer?.aimWall === 'left_wall') {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Apunta a la pared izq.', currentStep.struggleHint[inputMode]);
-              }
-            } else if (currentStep.id === 'jump_smash') {
-              if (localPlayer?.isJumping || snap.ball.lastShotQuality === 'remate') {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Salta antes de golpear', currentStep.struggleHint[inputMode]);
-              }
-            } else if (currentStep.id === 'dive_save') {
-              if (localPlayer?.isDiving || snap.ball.lastShotLabel?.toLowerCase().includes('salv')) {
-                advanceTutorial(false);
-              } else {
-                tc.attempts += 1;
-                setTutAttempts(tc.attempts);
-                tc.ballLaunched = false;
-                tc.feedTimer = 0.85;
-                showCoach('retry', 'Usa Salvar (Plancha)', currentStep.struggleHint[inputMode]);
-              }
-            }
-          }
-
-          // Reintento automático si una bola lanzada termina en punto perdido / serve_ready
-          if (
-            currentStep?.drillKind === 'feed' &&
-            tc.ballLaunched &&
-            tc.feedTimer <= 0 &&
-            (snap.phase === 'point_over' || snap.phase === 'serve_ready')
-          ) {
-            tc.attempts += 1;
-            setTutAttempts(tc.attempts);
-            tc.ballLaunched = false;
-            tc.feedTimer = 0.9;
-            showCoach('retry', '¡Otra vez!', currentStep.struggleHint[inputMode]);
-          }
-
-          tc.prevBallOwner = snap.ball.lastHitterId;
           tc.prevPhase = snap.phase;
         } else {
           scene.setTutorialTarget(null);
@@ -3089,7 +3385,11 @@ export default function App() {
       setLastMatchStats(null);
       setAllMatchStats(null);
       setLastRankingUpdate(null);
-      const participants = makeLocalParticipants(profileRef.current, config.mode);
+      const participants = makeLocalParticipants(
+        profileRef.current,
+        isTutorial ? '1v1' : config.mode,
+        isTutorial,
+      );
       const engine = new FrontenisMatchEngine(config, participants, {
         onSfx: (ev) => {
           soundEngine.play(ev);
@@ -3135,6 +3435,16 @@ export default function App() {
         },
       });
       engine.setReplayEnabled(!isTutorial);
+      if (isTutorial) {
+        engine.setPracticeMode(true, true);
+        engine.setTutorialShotLock(true);
+        engine.resetPracticeServe(profileRef.current.id);
+        engine.positionPlayer(
+          profileRef.current.id,
+          TUTORIAL_STEPS[0].startPos.x,
+          TUTORIAL_STEPS[0].startPos.z,
+        );
+      }
       replayRecorderRef.current.resetAll();
       replaySessionRef.current.active = false;
       replaySessionRef.current.clip = null;
@@ -3154,11 +3464,16 @@ export default function App() {
           completed: false,
           reachedMoveTargets: 0,
           sprintTicks: 0,
-          feedTimer: 0,
+          drillState: 'idle',
+          stateTimer: 0,
+          pendingNextSubStage: false,
+          pendingShot: null,
           popupTimer: 0,
           popupId: 0,
-          ballLaunched: false,
-          prevBallOwner: null,
+          lastShotId: engine.state.ball.lastShotId,
+          lastCueKey: '',
+          wrongSideNotified: false,
+          jumpDeniedNotified: false,
           prevPhase: 'serve_ready',
         };
         setTutStepIdx(0);
@@ -3474,7 +3789,25 @@ export default function App() {
     } else if (initial.screen === 'playing_tutorial' && !initial.tutorial.completed) {
       handleStartTutorial();
       if (initial.tutorial.stepIdx > 0 && initial.tutorial.stepIdx < TUTORIAL_STEPS.length) {
+        const restoredStep = TUTORIAL_STEPS[initial.tutorial.stepIdx];
+        const eng = localEngineRef.current;
+        if (eng) {
+          const feed = restoredStep.getFeed?.(0);
+          const pos = feed?.playerPos ?? restoredStep.startPos;
+          eng.setTutorialShotLock(
+            restoredStep.drillKind === 'movement' || restoredStep.drillKind === 'sprint',
+          );
+          eng.resetPracticeServe(profileRef.current.id);
+          eng.positionPlayer(profileRef.current.id, pos.x, pos.z);
+        }
         tutCtxRef.current.stepIdx = initial.tutorial.stepIdx;
+        tutCtxRef.current.drillState =
+          restoredStep.drillKind === 'feed'
+            ? 'prep'
+            : restoredStep.drillKind === 'serve'
+              ? 'active'
+              : 'idle';
+        tutCtxRef.current.stateTimer = restoredStep.drillKind === 'feed' ? 0.75 : 0;
         setTutStepIdx(initial.tutorial.stepIdx);
       }
     } else if (initial.screen === 'locker') {
@@ -3844,6 +4177,14 @@ export default function App() {
             serveChargeState={serveChargeUI}
             fpLook={fpLookUI}
             touchControlsActive={touchControlsActive}
+            isTutorialMode={screen === 'playing_tutorial'}
+            tutorialBadgeLabel={
+              screen === 'playing_tutorial'
+                ? `${Math.min(tutStepIdx + 1, TUTORIAL_STEPS.length)}/${TUTORIAL_STEPS.length} · ${
+                    TUTORIAL_STEPS[Math.min(tutStepIdx, TUTORIAL_STEPS.length - 1)]?.shortLabel ?? ''
+                  }`
+                : undefined
+            }
             offscreenBallUpdaterRef={offscreenBallUpdaterRef}
             onToggleCamera={() => {
               soundEngine.playUiClick();
@@ -3938,7 +4279,15 @@ export default function App() {
               chargingSide={serveChargeUI.side}
               highlightControls={
                 screen === 'playing_tutorial'
-                  ? TUTORIAL_STEPS[Math.min(tutStepIdx, TUTORIAL_STEPS.length - 1)]?.touchHighlight ?? []
+                  ? (() => {
+                      const step =
+                        TUTORIAL_STEPS[Math.min(tutStepIdx, TUTORIAL_STEPS.length - 1)];
+                      if (!step) return [];
+                      if (step.id === 'forehand_backhand') {
+                        return [tutSubStage === 0 ? 'forehand' : 'backhand'];
+                      }
+                      return step.touchHighlight;
+                    })()
                   : []
               }
             />
@@ -4134,16 +4483,39 @@ export default function App() {
               tutCtxRef.current.completed = true;
               setTutCompleted(true);
               setTutLiveCue(null);
+              localEngineRef.current?.setTutorialShotLock(true);
               return;
             }
             const clamped = Math.max(0, Math.min(idx, TUTORIAL_STEPS.length - 1));
+            const nextStep = TUTORIAL_STEPS[clamped];
+            const eng = localEngineRef.current;
+            if (eng) {
+              const feed = nextStep.getFeed?.(0);
+              const pos = feed?.playerPos ?? nextStep.startPos;
+              eng.setTutorialShotLock(
+                nextStep.drillKind === 'movement' || nextStep.drillKind === 'sprint',
+              );
+              eng.resetPracticeServe(profileRef.current.id);
+              eng.positionPlayer(profileRef.current.id, pos.x, pos.z);
+              sceneRef.current?.resetBallTrail();
+            }
             tutCtxRef.current.stepIdx = clamped;
             tutCtxRef.current.subStage = 0;
             tutCtxRef.current.attempts = 0;
             tutCtxRef.current.reachedMoveTargets = 0;
             tutCtxRef.current.sprintTicks = 0;
-            tutCtxRef.current.ballLaunched = false;
-            tutCtxRef.current.feedTimer = 0.2;
+            tutCtxRef.current.pendingShot = null;
+            tutCtxRef.current.lastShotId = eng?.state.ball.lastShotId ?? 0;
+            tutCtxRef.current.lastCueKey = '';
+            tutCtxRef.current.wrongSideNotified = false;
+            tutCtxRef.current.jumpDeniedNotified = false;
+            tutCtxRef.current.drillState =
+              nextStep.drillKind === 'feed'
+                ? 'prep'
+                : nextStep.drillKind === 'serve'
+                  ? 'active'
+                  : 'idle';
+            tutCtxRef.current.stateTimer = nextStep.drillKind === 'feed' ? 0.6 : 0;
             setTutStepIdx(clamped);
             setTutSubStage(0);
             setTutAttempts(0);
@@ -4151,10 +4523,41 @@ export default function App() {
             setTutCoachPopup(null);
           }}
           onRepeatDrill={() => {
-            tutCtxRef.current.ballLaunched = false;
-            tutCtxRef.current.feedTimer = 0.1;
+            const step =
+              TUTORIAL_STEPS[Math.min(tutCtxRef.current.stepIdx, TUTORIAL_STEPS.length - 1)];
+            const eng = localEngineRef.current;
+            if (step && eng) {
+              const feed = step.getFeed?.(tutCtxRef.current.subStage);
+              const pos = feed?.playerPos ?? step.startPos;
+              eng.setTutorialShotLock(
+                step.drillKind === 'movement' || step.drillKind === 'sprint',
+              );
+              eng.resetPracticeServe(profileRef.current.id);
+              eng.positionPlayer(profileRef.current.id, pos.x, pos.z);
+              sceneRef.current?.resetBallTrail();
+              tutCtxRef.current.lastShotId = eng.state.ball.lastShotId;
+            }
+            tutCtxRef.current.pendingShot = null;
+            tutCtxRef.current.lastCueKey = '';
+            tutCtxRef.current.wrongSideNotified = false;
+            tutCtxRef.current.jumpDeniedNotified = false;
+            tutCtxRef.current.drillState =
+              step?.drillKind === 'feed'
+                ? 'prep'
+                : step?.drillKind === 'serve'
+                  ? 'active'
+                  : 'idle';
+            tutCtxRef.current.stateTimer = step?.drillKind === 'feed' ? 0.45 : 0;
           }}
           onRestartAll={() => {
+            const firstStep = TUTORIAL_STEPS[0];
+            const eng = localEngineRef.current;
+            if (eng) {
+              eng.setTutorialShotLock(true);
+              eng.resetPracticeServe(profileRef.current.id);
+              eng.positionPlayer(profileRef.current.id, firstStep.startPos.x, firstStep.startPos.z);
+              sceneRef.current?.resetBallTrail();
+            }
             tutCtxRef.current = {
               stepIdx: 0,
               subStage: 0,
@@ -4162,11 +4565,16 @@ export default function App() {
               completed: false,
               reachedMoveTargets: 0,
               sprintTicks: 0,
-              feedTimer: 0,
+              drillState: 'idle',
+              stateTimer: 0,
+              pendingNextSubStage: false,
+              pendingShot: null,
               popupTimer: 0,
               popupId: 0,
-              ballLaunched: false,
-              prevBallOwner: null,
+              lastShotId: eng?.state.ball.lastShotId ?? 0,
+              lastCueKey: '',
+              wrongSideNotified: false,
+              jumpDeniedNotified: false,
               prevPhase: 'serve_ready',
             };
             setTutStepIdx(0);

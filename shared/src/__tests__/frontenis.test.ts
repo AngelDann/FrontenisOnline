@@ -2731,3 +2731,42 @@ test('Asistencia de posicionamiento en 2v2: respeta zona delantero vs zaguero', 
   assert.equal(delRes.active, false, 'Delantero no debe ser arrastrado al fondo cuando cubre el zaguero');
   assert.equal(zagRes.active, true, 'Zaguero sí debe ser asistido en pelota profunda');
 });
+
+test('Modo tutorial por fases: setTutorialShotLock impide sacar accidentalmente y positionPlayer reubica limpio', () => {
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', playTier: 'casual', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'facil' },
+    [
+      { profile: { id: 'p1', nickname: 'Alumno', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+    ],
+  );
+  engine.setPracticeMode(true, true);
+  engine.setTutorialShotLock(true);
+  engine.positionPlayer('p1', 5.0, 14.0);
+
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: -1,
+    aimX: 0,
+    aimY: 0,
+    effectHeld: false,
+    shotRequest: 'rasante',
+    swingSide: 'forehand',
+    shotPower: 0.7,
+    chargeActive: true,
+    chargeLevel: 0.7,
+  });
+  for (let i = 0; i < 15; i++) {
+    engine.step(FIXED_DT);
+  }
+
+  const p1 = engine.state.players[0];
+  assert.equal(engine.state.phase, 'serve_ready', 'No debe iniciar rally mientras tutorialShotLock está activo');
+  assert.ok(p1.z < 14.0, 'Debe permitir desplazarse libremente más allá de la línea de saque en ejercicios de movimiento');
+  assert.equal(p1.serveCharging, false, 'No debe cargar saque mientras está bloqueado');
+
+  engine.setTutorialShotLock(false);
+  engine.positionPlayer('p1', 4.5, 18.5);
+  assert.equal(p1.x, 4.5);
+  assert.equal(p1.z, 18.5);
+  assert.equal(p1.stamina, STAMINA_MAX);
+});
