@@ -14,6 +14,7 @@ import {
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { GpuTier } from '../lib/gpuInfo';
 import type { CourtTheme, GraphicsQuality, LightingPreset } from '../lib/storage';
 import { createDashTexture, createThemeArt, type ThemeArt } from './CourtThemeArt';
 import { createThemeDecor, type ThemeDecor } from './CourtThemeDecor';
@@ -29,6 +30,7 @@ import {
   createSoftGlowTexture,
   createStuccoPBR,
   createWoodSlatPBR,
+  getMaxTextureAnisotropy,
   type PBRTextureSet,
 } from './ProceduralTextures';
 import {
@@ -43,7 +45,7 @@ export interface CourtHandle {
   leftWall: THREE.Mesh;
   setReflectionsEnabled(enabled: boolean): void;
   setVolumetricsEnabled(enabled: boolean): void;
-  setQuality(quality: GraphicsQuality): void;
+  setQuality(quality: GraphicsQuality, gpuTier?: GpuTier): void;
   setLightingPreset(preset: LightingPreset, lightDir: THREE.Vector3): void;
   setRearWallCameraZ(cameraZ: number): void;
   triggerCrowdReaction(kind: CrowdReactionKind, intensity?: number, originZ?: number): void;
@@ -83,7 +85,7 @@ function makeWallSignMesh(): THREE.Mesh {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = getMaxTextureAnisotropy();
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(10.5, 5.2),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
@@ -146,7 +148,7 @@ function makeCuadroNumbersBatch(color = '#facc15'): { mesh: THREE.Mesh; texture:
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = getMaxTextureAnisotropy();
   const mat = new THREE.MeshBasicMaterial({
     map: texture,
     transparent: true,
@@ -180,7 +182,7 @@ function makeFenceTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 2);
-  tex.anisotropy = 4;
+  tex.anisotropy = getMaxTextureAnisotropy();
   return tex;
 }
 
@@ -430,6 +432,7 @@ export function buildFrontenisCourt(
   let volumetricsEnabled = true;
   let activeLightingPreset: LightingPreset = 'golden';
   let activeQuality: GraphicsQuality = 'high';
+  let activeGpuTier: GpuTier = 'unknown';
   let reflectorFrameParity = 0;
 
   // Cancha temática (Pelotari / Alba / Kai / Bruno): murales, piso, neón y decoración propia
@@ -604,8 +607,8 @@ export function buildFrontenisCourt(
   const hiddenForReflect: THREE.Object3D[] = [];
   reflector.onBeforeRender = function (renderer, sc, cam, geo, mat, grp) {
     if (sc.overrideMaterial !== null) return;
-    // En calidad 'high', refrescar el reflejo en frames alternos (30 Hz) ahorra 50% sin parpadeo
-    if (activeQuality === 'high') {
+    // En calidad 'high' con GPU integrada/desconocida, refrescar el reflejo en frames alternos (30 Hz)
+    if (activeQuality === 'high' && activeGpuTier !== 'dedicated') {
       reflectorFrameParity = (reflectorFrameParity + 1) & 1;
       if (reflectorFrameParity === 1) return;
     }
@@ -1526,16 +1529,39 @@ export function buildFrontenisCourt(
       volumetricsEnabled = enabled;
       syncVolumetricsVisibility();
     },
-    setQuality(quality: GraphicsQuality) {
+    setQuality(quality: GraphicsQuality, gpuTier: GpuTier = 'unknown') {
       activeQuality = quality;
+      activeGpuTier = gpuTier;
       const isPerf = quality === 'performance';
       reflector.visible = quality !== 'medium' && !isPerf;
+      if (reflector.visible) {
+        const targetRes = quality === 'ultra' && gpuTier === 'dedicated' ? 1024 : 512;
+        const rt = reflector.getRenderTarget?.();
+        if (rt && (rt.width !== targetRes || rt.height !== targetRes)) {
+          rt.setSize(targetRes, targetRes);
+        }
+      }
       volumetricsEnabled = quality !== 'medium' && !isPerf;
       for (const obj of perfHiddenExtras) {
         obj.visible = !isPerf;
       }
       decor?.setPerformanceMode(isPerf);
       crowd.setQuality(quality);
+      const targetAniso = getMaxTextureAnisotropy();
+      for (const t of ownedTextures) {
+        if (t.anisotropy !== targetAniso) {
+          t.anisotropy = targetAniso;
+          t.needsUpdate = true;
+        }
+      }
+      if (art) {
+        for (const t of art.textures) {
+          if (t.anisotropy !== targetAniso) {
+            t.anisotropy = targetAniso;
+            t.needsUpdate = true;
+          }
+        }
+      }
       syncVolumetricsVisibility();
       syncPerformanceMaterials();
     },

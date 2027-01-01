@@ -115,7 +115,7 @@ import { ConnectionBanners, type RejoinOffer } from './components/ConnectionBann
 import { UpdateBanner } from './components/UpdateBanner';
 import { fetchRemoteBuildId, isNewerBuild, reloadToLatestVersion } from './lib/appVersion';
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
-import { getBinding } from './lib/controls';
+import { getBinding, getBindingKeyCodes, type InputBinding } from './lib/controls';
 import { GamepadUINavigator, type GamepadNavState } from './lib/gamepadNav';
 import { getCourtThemeInfo } from './lib/courtThemes';
 import { getNextLightingPreset } from './lib/lightingPresets';
@@ -359,7 +359,12 @@ export default function App() {
   runTransitionRef.current = runTransition;
   const flashRevealRef = useRef(flashRevealTransition);
   flashRevealRef.current = flashRevealTransition;
-  const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({ connected: false, name: null });
+  const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({
+    connected: false,
+    name: null,
+    family: 'generic',
+    vibrationSupport: 'none',
+  });
   const [gamepadManualOverride, setGamepadManualOverride] = useState(false);
   const [gamepadToast, setGamepadToast] = useState<{
     kind: 'connected' | 'disconnected';
@@ -422,6 +427,7 @@ export default function App() {
   const [showSoloModal, setShowSoloModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showTipsModal, setShowTipsModal] = useState(false);
+  const [practiceMenuFocused, setPracticeMenuFocused] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showPauseModal, setShowPauseModal] = useState(false);
   const [showControlsOverlay, setShowControlsOverlay] = useState(false);
@@ -843,7 +849,14 @@ export default function App() {
     showControlsOverlay ||
     showSoundtrackModal ||
     showLeaderboardModal ||
-    showTouchEditor;
+    showTouchEditor ||
+    (screen === 'playing_practice' && practiceMenuFocused);
+
+  useEffect(() => {
+    if (screen !== 'playing_practice' && practiceMenuFocused) {
+      setPracticeMenuFocused(false);
+    }
+  }, [screen, practiceMenuFocused]);
 
   useEffect(() => {
     isPausedRef.current = isMatchOverlayOpen;
@@ -903,9 +916,9 @@ export default function App() {
     const activeSchemeBinds = settings.controlBindings[effectiveControlScheme];
     if (activeSchemeBinds) {
       for (const bind of Object.values(activeSchemeBinds)) {
-        if (bind?.kind === 'key') {
-          nextBound.add(bind.code);
-          if (bind.code === 'ShiftLeft') nextBound.add('ShiftRight');
+        for (const code of getBindingKeyCodes(bind)) {
+          nextBound.add(code);
+          if (code === 'ShiftLeft') nextBound.add('ShiftRight');
         }
       }
     }
@@ -1024,7 +1037,37 @@ export default function App() {
 
   // Atajos rápidos globales en partida: V (1P/3P), H (Controles), Esc (Pausa / Cerrar modales)
   useEffect(() => {
+    const heldKeys = new Set<string>();
+    const matchesShortcutKey = (bind: InputBinding | undefined, code: string): boolean => {
+      if (!bind) return false;
+      if (bind.kind === 'key') return bind.code === code;
+      if (
+        bind.kind === 'combo' &&
+        bind.first.kind === 'key' &&
+        bind.second.kind === 'key'
+      ) {
+        return (
+          (bind.first.code === code && heldKeys.has(bind.second.code)) ||
+          (bind.second.code === code && heldKeys.has(bind.first.code))
+        );
+      }
+      return false;
+    };
+    const isShortcutHeld = (bind: InputBinding | undefined): boolean => {
+      if (!bind) return false;
+      if (bind.kind === 'key') return heldKeys.has(bind.code);
+      if (
+        bind.kind === 'combo' &&
+        bind.first.kind === 'key' &&
+        bind.second.kind === 'key'
+      ) {
+        return heldKeys.has(bind.first.code) && heldKeys.has(bind.second.code);
+      }
+      return false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      heldKeys.add(e.code);
       if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
       const cur = screenRef.current;
       const inMatch =
@@ -1038,7 +1081,7 @@ export default function App() {
         effectiveControlScheme,
         'scoreboard',
       );
-      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
+      if (matchesShortcutKey(scoreboardBind, e.code)) {
         if (
           inMatch &&
           !showPauseModal &&
@@ -1059,20 +1102,28 @@ export default function App() {
       if (e.repeat) return;
       const hasSystemMod = e.ctrlKey || e.metaKey || e.altKey;
 
-      // Atajos exclusivos del modo práctica: R (reiniciar saque) / T (lanzar bola)
-      if (cur === 'playing_practice' && !isPausedRef.current) {
-        if (e.code === 'KeyR') {
+      // Atajos exclusivos del modo práctica: P (enfocar menú), R (reiniciar saque) / T (lanzar bola)
+      if (cur === 'playing_practice' && !hasSystemMod) {
+        if (e.code === 'KeyP' && !showPauseModal && !showSettingsModal && !showControlsOverlay && !showRulesModal && !showSoundtrackModal && !showTouchEditor) {
           e.preventDefault();
           soundEngine.playUiClick();
-          localEngineRef.current?.resetPracticeServe(profileRef.current.id);
-          practiceMachineTimerRef.current = 0.75;
+          setPracticeMenuFocused((v) => !v);
           return;
         }
-        if (e.code === 'KeyT') {
-          e.preventDefault();
-          soundEngine.playUiClick();
-          launchPracticeDrillBallRef.current();
-          return;
+        if (!isPausedRef.current) {
+          if (e.code === 'KeyR') {
+            e.preventDefault();
+            soundEngine.playUiClick();
+            localEngineRef.current?.resetPracticeServe(profileRef.current.id);
+            practiceMachineTimerRef.current = 0.75;
+            return;
+          }
+          if (e.code === 'KeyT') {
+            e.preventDefault();
+            soundEngine.playUiClick();
+            launchPracticeDrillBallRef.current();
+            return;
+          }
         }
       }
 
@@ -1100,8 +1151,7 @@ export default function App() {
         'toggleCam',
       );
       if (
-        toggleCamBind?.kind === 'key' &&
-        e.code === toggleCamBind.code &&
+        matchesShortcutKey(toggleCamBind, e.code) &&
         inMatch &&
         !isPausedRef.current &&
         !replayActiveRef.current
@@ -1193,7 +1243,7 @@ export default function App() {
       }
 
       const helpBind = getBinding(settings.controlBindings, effectiveControlScheme, 'help');
-      if (helpBind?.kind === 'key' && e.code === helpBind.code && inMatch) {
+      if (matchesShortcutKey(helpBind, e.code) && inMatch) {
         soundEngine.playUiClick();
         setShowControlsOverlay((open) => !open);
         return;
@@ -1228,6 +1278,10 @@ export default function App() {
         }
         if (showRulesModal) {
           setShowRulesModal(false);
+          return;
+        }
+        if (showAntennaInfo) {
+          handleCloseAntennaInfo();
           return;
         }
         if (showPlayTierInfo) {
@@ -1274,16 +1328,18 @@ export default function App() {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      heldKeys.delete(e.code);
       const scoreboardBind = getBinding(
         settings.controlBindings,
         effectiveControlScheme,
         'scoreboard',
       );
-      if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
+      if (scoreboardBind && !isShortcutHeld(scoreboardBind)) {
         setShowScoreboardHeld(false);
       }
     };
     const onWindowBlur = () => {
+      heldKeys.clear();
       setShowScoreboardHeld(false);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1326,7 +1382,7 @@ export default function App() {
     if (!isPlaying) return;
     const scoreboardBind = getBinding(settings.controlBindings, 'gamepad', 'scoreboard');
     const helpBind = getBinding(settings.controlBindings, 'gamepad', 'help');
-    if (!scoreboardBind && !helpBind) return;
+    if (!scoreboardBind && !helpBind && screen !== 'playing_practice') return;
 
     const isPadBindHeld = (pad: Gamepad, bind: ReturnType<typeof getBinding>): boolean => {
       if (!bind) return false;
@@ -1339,23 +1395,25 @@ export default function App() {
 
     let raf = 0;
     let lastHeld = false;
-    // Ignorar si el botón de ayuda ya venía pulsado al abrir el overlay (evita cerrarlo al instante)
+    // Ignorar si los botones ya venían pulsados al montar/cambiar estado
     let lastHelpHeld = false;
+    let lastPracticeToggleHeld = false;
     const initPads = navigator.getGamepads?.() ?? [];
     for (const pad of initPads) {
-      if (pad && isPadBindHeld(pad, helpBind)) {
-        lastHelpHeld = true;
-        break;
-      }
+      if (!pad) continue;
+      if (isPadBindHeld(pad, helpBind)) lastHelpHeld = true;
+      if (pad.buttons[14]?.pressed) lastPracticeToggleHeld = true;
     }
     const poll = () => {
       const pads = navigator.getGamepads?.() ?? [];
       let held = false;
       let helpHeld = false;
+      let practiceToggleHeld = false;
       for (const pad of pads) {
         if (!pad) continue;
         if (isPadBindHeld(pad, scoreboardBind)) held = true;
         if (isPadBindHeld(pad, helpBind)) helpHeld = true;
+        if (pad.buttons[14]?.pressed) practiceToggleHeld = true;
       }
       if (held !== lastHeld) {
         lastHeld = held;
@@ -1369,7 +1427,25 @@ export default function App() {
         soundEngine.playUiClick();
         setShowControlsOverlay(false);
       }
+      // En modo práctica, D← enfoca el menú (navegar adentro usa D-pad/stick; cerrar usa B/Esc)
+      if (
+        screen === 'playing_practice' &&
+        !practiceMenuFocused &&
+        practiceToggleHeld &&
+        !lastPracticeToggleHeld &&
+        !showControlsOverlay &&
+        !showPauseModal &&
+        !showSettingsModal &&
+        !showRulesModal &&
+        !showSoundtrackModal &&
+        !showTouchEditor
+      ) {
+        soundEngine.playUiClick();
+        gamepadManager.syncButtons(180);
+        setPracticeMenuFocused(true);
+      }
       lastHelpHeld = helpHeld;
+      lastPracticeToggleHeld = practiceToggleHeld;
       raf = requestAnimationFrame(poll);
     };
     raf = requestAnimationFrame(poll);
@@ -1377,7 +1453,18 @@ export default function App() {
       cancelAnimationFrame(raf);
       setShowScoreboardHeld(false);
     };
-  }, [gamepadInfo.connected, screen, settings.controlBindings, showControlsOverlay]);
+  }, [
+    gamepadInfo.connected,
+    screen,
+    practiceMenuFocused,
+    settings.controlBindings,
+    showControlsOverlay,
+    showPauseModal,
+    showSettingsModal,
+    showRulesModal,
+    showSoundtrackModal,
+    showTouchEditor,
+  ]);
 
   // Desbloqueo automático de AudioContext + arranque de música en primera interacción del usuario
   useEffect(() => {
@@ -2134,7 +2221,7 @@ export default function App() {
           }
         }
 
-        // Lógica de progreso del tutorial interactivo (10 fases)
+        // Lógica de progreso del tutorial interactivo por fases aisladas (10 ejercicios sin partido COM)
         if (curScreen === 'playing_tutorial' && !tutCtxRef.current.completed) {
           const tc = tutCtxRef.current;
           const localPlayer = snap.players.find((p) => p.id === pid);
@@ -2461,14 +2548,6 @@ export default function App() {
                     holdPrompt: !chargedEnough,
                     urgent: chargedEnough,
                   });
-                } else if (currentStep.id === 'lob') {
-                  const urgent = snap.ball.bouncesAfterFrontis >= 1 || snap.ball.z >= 13.5;
-                  setCueIfChanged(`lob-${urgent ? 'now' : 'wait'}`, {
-                    label: urgent ? '¡PULSA GLOBO AHORA!' : 'Espera el bote · Globo',
-                    tone: 'amber',
-                    glyphs: ['lob'],
-                    urgent,
-                  });
                 } else if (currentStep.id === 'effect') {
                   const effOn = sampled.effectHeld || Boolean(localPlayer?.effectActive);
                   setCueIfChanged(`eff-${effOn ? 'on' : 'off'}`, {
@@ -2592,15 +2671,6 @@ export default function App() {
                       triggerRetry(
                         'Faltó cargar potencia',
                         'Mantén pulsado antes de que llegue la bola (≥55%) y suelta al impactar.',
-                      );
-                    }
-                  } else if (currentStep.id === 'lob') {
-                    if (shot.shotType === 'alta') {
-                      triggerSuccess(false, '¡Globo perfecto!', currentStep.whenToUse);
-                    } else {
-                      triggerRetry(
-                        'Eso fue golpe rasante',
-                        'Usa específicamente el botón de Globo para mandar la parábola alta.',
                       );
                     }
                   } else if (currentStep.id === 'effect') {
@@ -4493,11 +4563,16 @@ export default function App() {
           onResetServe={() => {
             practiceMachineTimerRef.current = 0;
             localEngineRef.current?.resetPracticeServe(profileRef.current.id);
+            setPracticeMenuFocused(false);
           }}
           onLaunchBall={() => {
             practiceMachineTimerRef.current = 0;
             launchPracticeDrillBall();
+            setPracticeMenuFocused(false);
           }}
+          menuFocused={practiceMenuFocused}
+          controlScheme={effectiveControlScheme}
+          onToggleFocus={() => setPracticeMenuFocused((v) => !v)}
         />
       )}
 
@@ -4746,11 +4821,36 @@ export default function App() {
         <SettingsModal
           settings={settings}
           gamepadInfo={gamepadInfo}
+          isTouchDevice={isTouchDevice}
+          touchControlsActive={touchControlsActive}
           effectiveControlScheme={effectiveControlScheme}
-          onManualSchemeSelect={(scheme) => {
-            if (gamepadInfo.connected) {
-              setGamepadManualOverride(scheme !== 'gamepad');
+          onSelectInputDevice={(device) => {
+            if (device === 'touch') {
+              if (gamepadInfo.connected) {
+                setGamepadManualOverride(true);
+              }
+              setSettings((s) => ({
+                ...s,
+                touchControlsMode:
+                  isTouchDevice && !gamepadInfo.connected ? 'auto' : 'on',
+              }));
+              return;
             }
+            if (gamepadInfo.connected) {
+              setGamepadManualOverride(device !== 'gamepad');
+            }
+            setSettings((s) => ({
+              ...s,
+              controlScheme: device,
+              touchControlsMode: isTouchDevice ? 'off' : 'auto',
+            }));
+          }}
+          onRestoreAutoDevice={() => {
+            setGamepadManualOverride(false);
+            setSettings((s) => ({
+              ...s,
+              touchControlsMode: 'auto',
+            }));
           }}
           matchActive={
             screen === 'playing_local' ||

@@ -463,8 +463,8 @@ export function GameHUD({
         />
       )}
 
-      {/* Crosshair mínimo en cámara 360° bloqueada o mira táctil móvil */}
-      {assistsEnabled && (fpLook.pointerLocked || touchControlsActive) && (
+      {/* Crosshair mínimo en cámara 360° bloqueada, mando o mira táctil móvil */}
+      {assistsEnabled && (fpLook.pointerLocked || touchControlsActive || controlScheme === 'gamepad') && (
         <div className="fixed inset-0 flex items-center justify-center pointer-events-none">
           <div
             className={`w-2.5 h-2.5 rounded-full border-2 transition-colors ${

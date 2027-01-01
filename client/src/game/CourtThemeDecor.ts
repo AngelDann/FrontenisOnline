@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import type { LightingPreset } from '../lib/storage';
 import type { ThemedCourt } from './CourtThemeArt';
 import { addScenery } from './CourtThemeScenery';
+import { getMaxTextureAnisotropy } from './ProceduralTextures';
 
 /**
  * Decoración 3D de las canchas temáticas: neón, llamas animadas, barriles,
@@ -34,7 +35,7 @@ function rng(seed: number): () => number {
 function canvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = getMaxTextureAnisotropy();
   return tex;
 }
 

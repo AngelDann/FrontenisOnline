@@ -1,5 +1,4 @@
 import {
-  COURT_LENGTH,
   clamp,
   type AimWall,
   type CameraMode,
@@ -10,10 +9,12 @@ import {
 } from '@frontenis/shared';
 import {
   cloneDefaultBindings,
+  DEFAULT_CONTROL_BINDINGS,
   getBinding,
   type ControlAction,
   type ControlBindings,
   type InputBinding,
+  type PcInputAtom,
 } from '../lib/controls';
 import { gamepadManager } from './GamepadManager';
 
@@ -97,12 +98,8 @@ export class InputController {
   private localPlayerY = 0;
   private localPlayerZ = 18.0;
 
-  // Mira persistente para mando en 3ª persona (queda fijada al soltar RS)
+  // Indica que el jugador usó el stick derecho del mando para mover la vista/mira
   private padAimActive = false;
-  private padAimX = 0;
-  private padAimY = 0;
-  private padAimWall: AimWall = 'frontis';
-  private padAimWallZ = 0;
 
   // Solicitud de golpe, salto y plancha/salvada pendiente
   private pendingShot: { type: ShotType; side?: SwingSide; shotPower?: number } | null = null;
@@ -127,6 +124,7 @@ export class InputController {
   private chargeSource: 'mouse' | 'key' | 'pad' | 'touch' | null = null;
   private chargeKeyCode: string | null = null;
   private chargeMouseButton: number | null = null;
+  private chargeBinding: InputBinding | null = null;
 
   // Estado de controles táctiles (móvil / tablet)
   private touchActive = false;
@@ -248,6 +246,13 @@ export class InputController {
     const schemeBinds = this.bindings[this.scheme];
     for (const b of Object.values(schemeBinds)) {
       if (b?.kind === 'key' && b.code === code) return true;
+      if (
+        b?.kind === 'combo' &&
+        ((b.first.kind === 'key' && b.first.code === code) ||
+          (b.second.kind === 'key' && b.second.code === code))
+      ) {
+        return true;
+      }
     }
     return false;
   }
@@ -256,32 +261,35 @@ export class InputController {
     const schemeBinds = this.bindings[this.scheme];
     for (const b of Object.values(schemeBinds)) {
       if (b?.kind === 'mouse' && b.button === button) return true;
+      if (
+        b?.kind === 'combo' &&
+        ((b.first.kind === 'mouse' && b.first.button === button) ||
+          (b.second.kind === 'mouse' && b.second.button === button))
+      ) {
+        return true;
+      }
     }
     return false;
   }
 
-  private matchesKey(action: ControlAction, code: string): boolean {
-    const b = this.getActiveBind(action);
-    if (b?.kind !== 'key') return false;
-    if (b.code === code) return true;
-    if (b.code === 'ShiftLeft' && code === 'ShiftRight' && !this.isKeyBoundAnywhere('ShiftRight')) {
+  private matchesPcAtomKey(atom: PcInputAtom, code: string): boolean {
+    if (atom.kind !== 'key') return false;
+    if (atom.code === code) return true;
+    if (atom.code === 'ShiftLeft' && code === 'ShiftRight' && !this.isKeyBoundAnywhere('ShiftRight')) {
       return true;
     }
     return false;
   }
 
-  private matchesMouse(action: ControlAction, button: number): boolean {
-    const b = this.getActiveBind(action);
-    return b?.kind === 'mouse' && b.button === button;
+  private matchesPcAtomMouse(atom: PcInputAtom, button: number): boolean {
+    return atom.kind === 'mouse' && atom.button === button;
   }
 
-  private isActionHeld(action: ControlAction): boolean {
-    const b = this.getActiveBind(action);
-    if (!b) return false;
-    if (b.kind === 'key') {
-      if (this.keys.has(b.code)) return true;
+  private isPcAtomHeld(atom: PcInputAtom): boolean {
+    if (atom.kind === 'key') {
+      if (this.keys.has(atom.code)) return true;
       if (
-        b.code === 'ShiftLeft' &&
+        atom.code === 'ShiftLeft' &&
         this.keys.has('ShiftRight') &&
         !this.isKeyBoundAnywhere('ShiftRight')
       ) {
@@ -289,8 +297,75 @@ export class InputController {
       }
       return false;
     }
-    if (b.kind === 'mouse') {
-      return this.scheme === 'mouse-keyboard' && this.mouseButtons.has(b.button);
+    return this.scheme === 'mouse-keyboard' && this.mouseButtons.has(atom.button);
+  }
+
+  private isBindingHeld(b?: InputBinding | null): boolean {
+    if (!b) return false;
+    if (b.kind === 'key' || b.kind === 'mouse') return this.isPcAtomHeld(b);
+    if (b.kind === 'combo') return this.isPcAtomHeld(b.first) && this.isPcAtomHeld(b.second);
+    return false;
+  }
+
+  private matchesKey(action: ControlAction, code: string): boolean {
+    const b = this.getActiveBind(action);
+    if (b?.kind !== 'key') return false;
+    return this.matchesPcAtomKey(b, code);
+  }
+
+  private matchesMouse(action: ControlAction, button: number): boolean {
+    const b = this.getActiveBind(action);
+    return b?.kind === 'mouse' && b.button === button;
+  }
+
+  private matchesComboKey(action: ControlAction, code: string): boolean {
+    const b = this.getActiveBind(action);
+    if (b?.kind !== 'combo') return false;
+    return (
+      (this.matchesPcAtomKey(b.first, code) && this.isPcAtomHeld(b.second)) ||
+      (this.matchesPcAtomKey(b.second, code) && this.isPcAtomHeld(b.first))
+    );
+  }
+
+  private matchesComboMouse(action: ControlAction, button: number): boolean {
+    if (this.scheme !== 'mouse-keyboard') return false;
+    const b = this.getActiveBind(action);
+    if (b?.kind !== 'combo') return false;
+    return (
+      (this.matchesPcAtomMouse(b.first, button) && this.isPcAtomHeld(b.second)) ||
+      (this.matchesPcAtomMouse(b.second, button) && this.isPcAtomHeld(b.first))
+    );
+  }
+
+  private isAtomConsumedByActiveCombo(atom: PcInputAtom): boolean {
+    const defaults = DEFAULT_CONTROL_BINDINGS[this.scheme];
+    for (const act of Object.keys(defaults) as ControlAction[]) {
+      const b = this.getActiveBind(act);
+      if (b?.kind !== 'combo') continue;
+      if (this.isPcAtomHeld(b.first) && this.isPcAtomHeld(b.second)) {
+        const matchesFirst =
+          atom.kind === 'key'
+            ? this.matchesPcAtomKey(b.first, atom.code)
+            : this.matchesPcAtomMouse(b.first, atom.button);
+        const matchesSecond =
+          atom.kind === 'key'
+            ? this.matchesPcAtomKey(b.second, atom.code)
+            : this.matchesPcAtomMouse(b.second, atom.button);
+        if (matchesFirst || matchesSecond) return true;
+      }
+    }
+    return false;
+  }
+
+  private isActionHeld(action: ControlAction): boolean {
+    const b = this.getActiveBind(action);
+    if (!b) return false;
+    if (b.kind === 'combo') {
+      return this.isPcAtomHeld(b.first) && this.isPcAtomHeld(b.second);
+    }
+    if (b.kind === 'key' || b.kind === 'mouse') {
+      if (this.isAtomConsumedByActiveCombo(b)) return false;
+      return this.isPcAtomHeld(b);
     }
     return false;
   }
@@ -402,10 +477,6 @@ export class InputController {
     this.camPitch = 0.06;
     this.camZoom = 10.5;
     this.lookBackBlend = 0;
-    this.padAimX = 0;
-    this.padAimY = 0;
-    this.padAimWall = 'frontis';
-    this.padAimWallZ = 0;
   }
 
   public togglePointerLock(): void {
@@ -681,6 +752,7 @@ export class InputController {
     side: SwingSide,
     keyCode?: string,
     mouseButton?: number,
+    binding?: InputBinding | null,
   ): void {
     this.charging = true;
     this.chargeMode = mode;
@@ -692,6 +764,7 @@ export class InputController {
     this.chargeSource = source;
     this.chargeKeyCode = keyCode ?? null;
     this.chargeMouseButton = mouseButton ?? null;
+    this.chargeBinding = binding ?? null;
   }
 
   private releaseCharge(): void {
@@ -703,12 +776,15 @@ export class InputController {
         ? this.mouseAimY > 0.35
           ? 'alta'
           : this.chargeType
-        : this.chargeSource === 'pad' &&
-            this.cameraMode !== 'first-person' &&
-            this.padAimWall === 'frontis' &&
-            this.padAimY > 0.55
-          ? 'alta'
-          : this.chargeType;
+        : this.chargeSource === 'touch' && this.touchAimWall !== 'free'
+          ? this.touchAimY > 0.35
+            ? 'alta'
+            : this.chargeType
+          : this.chargeSource === 'pad' &&
+              this.mouseAimWall === 'frontis' &&
+              this.mouseAimY > 0.55
+            ? 'alta'
+            : this.chargeType;
     this.pendingShot = {
       type: resolvedType,
       side: this.chargeSide,
@@ -723,6 +799,7 @@ export class InputController {
     this.chargeSource = null;
     this.chargeKeyCode = null;
     this.chargeMouseButton = null;
+    this.chargeBinding = null;
   }
 
   private handleWheel(e: WheelEvent): void {
@@ -761,6 +838,38 @@ export class InputController {
 
     if (e.repeat) return;
 
+    // Prioridad 1: asignaciones combinadas (ej. Shift + C, Q + E, Shift + Clic)
+    if (this.matchesComboKey('jump', code)) {
+      if (this.charging) this.cancelCharge();
+      this.pendingJump = true;
+      return;
+    }
+    if (this.matchesComboKey('dive', code)) {
+      if (this.charging) this.cancelCharge();
+      this.pendingDive = true;
+      return;
+    }
+    if (this.matchesComboKey('freelook', code)) {
+      this.togglePointerLock();
+      return;
+    }
+    if (this.matchesComboKey('centerCam', code)) {
+      this.resetFirstPersonLook();
+      return;
+    }
+
+    let comboShot: { type: ShotType; side: SwingSide; binding?: InputBinding } | null = null;
+    if (this.matchesComboKey('backhand', code)) {
+      comboShot = { type: 'rasante', side: 'backhand', binding: this.getActiveBind('backhand') };
+    } else if (this.matchesComboKey('forehand', code)) {
+      comboShot = { type: 'rasante', side: 'forehand', binding: this.getActiveBind('forehand') };
+    }
+    if (comboShot) {
+      this.triggerPcShot('key', comboShot.type, comboShot.side, code, undefined, comboShot.binding);
+      return;
+    }
+
+    // Prioridad 2: asignaciones simples
     if (this.matchesKey('jump', code)) {
       if (this.charging) this.cancelCharge();
       this.pendingJump = true;
@@ -785,53 +894,64 @@ export class InputController {
       return;
     }
 
-    let shot: { type: ShotType; side: SwingSide } | null = null;
+    let shot: { type: ShotType; side: SwingSide; binding?: InputBinding } | null = null;
     if (
       this.matchesKey('backhand', code) ||
       (!this.isKeyBoundAnywhere(code) && (code === 'Digit1' || code === 'KeyZ'))
     ) {
-      shot = { type: 'rasante', side: 'backhand' };
+      shot = { type: 'rasante', side: 'backhand', binding: this.getActiveBind('backhand') };
     } else if (
       this.matchesKey('forehand', code) ||
       (!this.isKeyBoundAnywhere(code) && (code === 'Digit2' || code === 'KeyX'))
     ) {
-      shot = { type: 'rasante', side: 'forehand' };
-    } else if (
-      this.matchesKey('lob', code) ||
-      (!this.isKeyBoundAnywhere(code) && code === 'Digit3')
-    ) {
-      shot = { type: 'alta', side: 'forehand' };
+      shot = { type: 'rasante', side: 'forehand', binding: this.getActiveBind('forehand') };
     }
 
     if (shot) {
-      if (this.localPlayerAirborne) {
-        // En el aire el remate se dispara al instante (sin carga) para timing preciso
-        this.pendingShot = { type: shot.type, side: shot.side, shotPower: 1.0 };
-      } else if (this.canChargeServe) {
-        if (!this.charging) {
-          this.startCharge('serve', 'key', shot.type, shot.side, code);
-        }
-      } else if (this.canChargeRally) {
-        if (!this.charging) {
-          this.startCharge('rally', 'key', shot.type, shot.side, code);
-        } else if (this.chargeSource === 'key') {
-          this.chargeSide = shot.side;
-          this.chargeType = shot.type;
-          this.chargeKeyCode = code;
-        }
-      } else {
-        this.pendingShot = shot;
+      this.triggerPcShot('key', shot.type, shot.side, code, undefined, shot.binding);
+    }
+  }
+
+  private triggerPcShot(
+    source: 'key' | 'mouse',
+    type: ShotType,
+    side: SwingSide,
+    keyCode?: string,
+    mouseButton?: number,
+    binding?: InputBinding,
+  ): void {
+    if (this.localPlayerAirborne) {
+      // En el aire el remate se dispara al instante (sin carga) para timing preciso
+      this.pendingShot = { type: 'rasante', side, shotPower: 1.0 };
+    } else if (this.canChargeServe) {
+      if (!this.charging) {
+        this.startCharge('serve', source, type, side, keyCode, mouseButton, binding);
       }
+    } else if (this.canChargeRally) {
+      if (!this.charging) {
+        this.startCharge('rally', source, type, side, keyCode, mouseButton, binding);
+      } else if (this.chargeSource === source) {
+        this.chargeSide = side;
+        this.chargeType = type;
+        this.chargeKeyCode = keyCode ?? null;
+        this.chargeMouseButton = mouseButton ?? null;
+        this.chargeBinding = binding ?? null;
+      }
+    } else {
+      this.pendingShot = { type, side, shotPower: source === 'mouse' ? 0.56 : 0.62 };
     }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
     this.keys.delete(e.code);
-    if (
-      this.charging &&
-      this.chargeSource === 'key' &&
-      this.chargeKeyCode === e.code
-    ) {
+    if (!this.charging) return;
+    if (this.chargeBinding?.kind === 'combo') {
+      if (!this.isBindingHeld(this.chargeBinding)) {
+        this.releaseCharge();
+      }
+      return;
+    }
+    if (this.chargeSource === 'key' && this.chargeKeyCode === e.code) {
       this.releaseCharge();
     }
   }
@@ -898,6 +1018,48 @@ export class InputController {
 
     if (this.scheme !== 'mouse-keyboard') return;
 
+    // Prioridad 1: asignaciones combinadas con botón de mouse
+    if (this.matchesComboMouse('jump', e.button)) {
+      e.preventDefault();
+      if (this.charging) this.cancelCharge();
+      this.pendingJump = true;
+      return;
+    }
+    if (this.matchesComboMouse('dive', e.button)) {
+      e.preventDefault();
+      if (this.charging) this.cancelCharge();
+      this.pendingDive = true;
+      return;
+    }
+    if (this.matchesComboMouse('freelook', e.button)) {
+      e.preventDefault();
+      this.togglePointerLock();
+      return;
+    }
+    if (this.matchesComboMouse('centerCam', e.button)) {
+      e.preventDefault();
+      this.resetFirstPersonLook();
+      return;
+    }
+
+    let comboSide: SwingSide | null = null;
+    let comboBinding: InputBinding | undefined;
+    if (this.matchesComboMouse('backhand', e.button)) {
+      comboSide = 'backhand';
+      comboBinding = this.getActiveBind('backhand');
+    } else if (this.matchesComboMouse('forehand', e.button)) {
+      comboSide = 'forehand';
+      comboBinding = this.getActiveBind('forehand');
+    }
+    if (comboSide) {
+      if (e.button === 2 || e.button === 3 || e.button === 4) e.preventDefault();
+      const shotType: ShotType =
+        (this.mouseAimWall !== 'free' && this.mouseAimY > 0.35) || e.altKey ? 'alta' : 'rasante';
+      this.triggerPcShot('mouse', shotType, comboSide, undefined, e.button, comboBinding);
+      return;
+    }
+
+    // Prioridad 2: asignaciones simples
     if (this.matchesMouse('jump', e.button)) {
       e.preventDefault();
       if (this.charging) this.cancelCharge();
@@ -925,40 +1087,20 @@ export class InputController {
     }
 
     let side: SwingSide | null = null;
-    let baseShotType: ShotType | null = null;
+    let shotBinding: InputBinding | undefined;
     if (this.matchesMouse('backhand', e.button)) {
       side = 'backhand';
+      shotBinding = this.getActiveBind('backhand');
     } else if (this.matchesMouse('forehand', e.button)) {
       side = 'forehand';
-    } else if (this.matchesMouse('lob', e.button)) {
-      side = 'forehand';
-      baseShotType = 'alta';
+      shotBinding = this.getActiveBind('forehand');
     }
     if (!side) return;
     if (e.button === 2 || e.button === 3 || e.button === 4) e.preventDefault();
 
     const shotType: ShotType =
-      baseShotType ??
-      ((this.mouseAimWall !== 'free' && this.mouseAimY > 0.35) || e.altKey ? 'alta' : 'rasante');
-
-    if (this.localPlayerAirborne) {
-      // Remate aéreo inmediato al hacer clic en el aire (Derecha o Revés)
-      this.pendingShot = { type: 'rasante', side, shotPower: 1.0 };
-    } else if (this.canChargeServe) {
-      if (!this.charging) {
-        this.startCharge('serve', 'mouse', shotType, side, undefined, e.button);
-      }
-    } else if (this.canChargeRally) {
-      if (!this.charging) {
-        this.startCharge('rally', 'mouse', shotType, side, undefined, e.button);
-      } else if (this.chargeSource === 'mouse') {
-        this.chargeSide = side;
-        this.chargeType = shotType;
-        this.chargeMouseButton = e.button;
-      }
-    } else {
-      this.pendingShot = { type: shotType, side, shotPower: 0.56 };
-    }
+      (this.mouseAimWall !== 'free' && this.mouseAimY > 0.35) || e.altKey ? 'alta' : 'rasante';
+    this.triggerPcShot('mouse', shotType, side, undefined, e.button, shotBinding);
   }
 
   private handleMouseUp(e: MouseEvent): void {
@@ -966,7 +1108,14 @@ export class InputController {
     if (e.button === 1) {
       this.middleDragging = false;
     }
-    if (this.charging && this.chargeSource === 'mouse') {
+    if (!this.charging) return;
+    if (this.chargeBinding?.kind === 'combo') {
+      if (!this.isBindingHeld(this.chargeBinding)) {
+        this.releaseCharge();
+      }
+      return;
+    }
+    if (this.chargeSource === 'mouse') {
       if (this.chargeMouseButton === null || e.button === this.chargeMouseButton) {
         this.releaseCharge();
       }
@@ -1020,79 +1169,44 @@ export class InputController {
       this.camYaw = wrapAngle(this.camYaw + (turnLeft - turnRight) * 2.45 * dt);
     }
 
-    if (this.cameraMode === 'first-person') {
-      if (pad.connected && pad.hasRightStickAim) {
-        this.camYaw = wrapAngle(this.camYaw - pad.rawRightX * 2.8 * dt);
-        this.camPitch = clamp(this.camPitch + pad.rawRightY * 2.0 * dt, -1.15, 1.15);
-      }
-
-      if (
-        !this.pointerLocked &&
-        !this.touchActive &&
-        !this.touchModeEnabled &&
-        this.scheme === 'mouse-keyboard' &&
-        this.hasMousePos
-      ) {
-        // Giro suave más amplio (±55°) para poder mirar y apuntar directo a la pared izquierda sin pulsar teclas extra
-        const glanceLimitYaw = 0.95;
-        const targetYaw = -this.mouseNdcX * glanceLimitYaw;
-        const targetPitch = clamp(0.06 + this.mouseNdcY * 0.42, -0.55, 0.65);
-        if (Math.abs(this.camYaw) < 1.05 && turnLeft === turnRight && !pad.hasRightStickAim) {
-          this.camYaw += (targetYaw - this.camYaw) * Math.min(1, dt * 7.5);
-          this.camPitch += (targetPitch - this.camPitch) * Math.min(1, dt * 7.5);
-        }
-      }
-    }
-
     if (pad.connected && pad.hasRightStickAim) {
       this.padAimActive = true;
     }
     const usePadAimEarly =
       this.scheme === 'gamepad' || (pad.connected && this.padAimActive);
 
-    // Actualizar mira persistente del mando en 3ª persona (queda fijada en el frontis / pared izquierda al soltar RS)
+    // En mando, RS gira la cámara libremente (igual que el área de vista móvil) tanto en 1P como en 3P,
+    // permitiendo apuntar naturalmente al frontis, pared izquierda (doble pared) o dirección libre.
     const allowLeftWall = !this.canChargeServe;
-    if (usePadAimEarly && this.cameraMode !== 'first-person') {
-      if (!allowLeftWall && this.padAimWall === 'left_wall') {
-        this.padAimWall = 'frontis';
-        this.padAimWallZ = 0;
-        this.padAimX = -0.85;
-      }
-      if (pad.hasRightStickAim) {
-        const curveX = Math.sign(pad.rawRightX) * Math.pow(Math.abs(pad.rawRightX), 1.35);
-        const curveY = Math.sign(pad.rawRightY) * Math.pow(Math.abs(pad.rawRightY), 1.35);
-        const aimSpeed = 2.65 * clamp(this.sensitivity, 0.5, 2.2);
-        const nextY = clamp(this.padAimY + curveY * aimSpeed * dt, -1, 1);
-        this.padAimY = nextY;
+    if (usePadAimEarly && pad.connected && pad.hasRightStickAim) {
+      const curveX = Math.sign(pad.rawRightX) * Math.pow(Math.abs(pad.rawRightX), 1.35);
+      const curveY = Math.sign(pad.rawRightY) * Math.pow(Math.abs(pad.rawRightY), 1.35);
+      const sens = clamp(this.sensitivity, 0.5, 2.2);
+      const yawSpeed = (this.cameraMode === 'first-person' ? 2.8 : 2.35) * sens;
+      const pitchSpeed = (this.cameraMode === 'first-person' ? 2.0 : 1.55) * sens;
+      this.camYaw = wrapAngle(this.camYaw - curveX * yawSpeed * dt);
+      this.camPitch = clamp(
+        this.camPitch + curveY * pitchSpeed * dt,
+        this.cameraMode === 'first-person' ? -1.15 : -0.55,
+        this.cameraMode === 'first-person' ? 1.15 : 0.65,
+      );
+    }
 
-        if (this.padAimWall === 'left_wall') {
-          if (!allowLeftWall || this.localPlayerZ <= 2.2) {
-            this.padAimWall = 'frontis';
-            this.padAimWallZ = 0;
-            this.padAimX = -0.85;
-          } else {
-            const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(2.0, this.localPlayerZ - 1.0));
-            const nextWallZ = this.padAimWallZ - curveX * 9.5 * clamp(this.sensitivity, 0.5, 2.2) * dt;
-            if (nextWallZ <= 0.5 && pad.rawRightX > 0.1) {
-              this.padAimWall = 'frontis';
-              this.padAimWallZ = 0;
-              this.padAimX = -0.96;
-            } else {
-              this.padAimWallZ = clamp(nextWallZ, 0.55, maxWallZ);
-              this.padAimX = -1;
-            }
-          }
-        } else {
-          const nextX = this.padAimX + curveX * aimSpeed * dt;
-          if (allowLeftWall && nextX < -1.0 && pad.rawRightX < -0.35 && this.localPlayerZ > 2.2) {
-            const maxWallZ = Math.min(COURT_LENGTH - 1.2, Math.max(2.0, this.localPlayerZ - 1.0));
-            this.padAimWall = 'left_wall';
-            this.padAimX = -1;
-            this.padAimWallZ = clamp(0.75 + (-1.0 - nextX) * 6.0, 0.55, maxWallZ);
-          } else {
-            this.padAimX = clamp(nextX, -1, 1);
-          }
-        }
+    if (
+      this.cameraMode === 'first-person' &&
+      !this.pointerLocked &&
+      !this.touchActive &&
+      !this.touchModeEnabled &&
+      this.scheme === 'mouse-keyboard' &&
+      this.hasMousePos
+    ) {
+      // Giro suave más amplio (±55°) para poder mirar y apuntar directo a la pared izquierda sin pulsar teclas extra
+      const glanceLimitYaw = 0.95;
+      const targetYaw = -this.mouseNdcX * glanceLimitYaw;
+      const targetPitch = clamp(0.06 + this.mouseNdcY * 0.42, -0.55, 0.65);
+      if (Math.abs(this.camYaw) < 1.05 && turnLeft === turnRight && !pad.hasRightStickAim) {
+        this.camYaw += (targetYaw - this.camYaw) * Math.min(1, dt * 7.5);
+        this.camPitch += (targetPitch - this.camPitch) * Math.min(1, dt * 7.5);
       }
     }
 
@@ -1102,7 +1216,7 @@ export class InputController {
     if (
       this.pointerLocked ||
       (this.touchActive && !this.touchAimActive) ||
-      (this.cameraMode === 'first-person' && usePadAimEarly)
+      usePadAimEarly
     ) {
       const centerAim = this.aimResolvers.centerToAim?.(
         this.localPlayerZ,
@@ -1264,7 +1378,7 @@ export class InputController {
     let aimDirY: number | undefined;
     let aimDirZ: number | undefined;
 
-    if (this.pointerLocked || (this.cameraMode === 'first-person' && usePadAim)) {
+    if (this.pointerLocked || usePadAim) {
       aimX = this.mouseAimX;
       aimY = this.mouseAimY;
       aimWall = this.mouseAimWall;
@@ -1273,20 +1387,6 @@ export class InputController {
         aimDirX = this.mouseAimDirX;
         aimDirY = this.mouseAimDirY;
         aimDirZ = this.mouseAimDirZ;
-      }
-    } else if (this.scheme === 'gamepad' && usePadAim && this.cameraMode !== 'first-person') {
-      aimX = this.padAimX;
-      aimY = this.padAimY;
-      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
-        aimWall = 'left_wall';
-        aimWallZ = this.padAimWallZ;
-      }
-    } else if (usePadAim && this.cameraMode !== 'first-person' && this.padAimActive) {
-      aimX = this.padAimX;
-      aimY = this.padAimY;
-      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
-        aimWall = 'left_wall';
-        aimWallZ = this.padAimWallZ;
       }
     } else if (this.touchActive && !this.touchAimActive) {
       aimX = this.touchAimX;
@@ -1307,13 +1407,6 @@ export class InputController {
         aimDirX = this.touchAimDirX;
         aimDirY = this.touchAimDirY;
         aimDirZ = this.touchAimDirZ;
-      }
-    } else if (usePadAim && this.cameraMode !== 'first-person') {
-      aimX = this.padAimX;
-      aimY = this.padAimY;
-      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
-        aimWall = 'left_wall';
-        aimWallZ = this.padAimWallZ;
       }
     } else if (this.touchActive) {
       aimX = clamp(moveX * 0.85, -1, 1);

@@ -449,17 +449,15 @@ export function TouchControls({
   const sprintStyle = resolveTouchItemStyle('sprint', layout, formFactor, vpScale);
   const forehandStyle = resolveTouchItemStyle('forehand', layout, formFactor, vpScale);
   const backhandStyle = resolveTouchItemStyle('backhand', layout, formFactor, vpScale);
-  const lobStyle = resolveTouchItemStyle('lob', layout, formFactor, vpScale);
   const jumpStyle = resolveTouchItemStyle('jump', layout, formFactor, vpScale);
   const diveStyle = resolveTouchItemStyle('dive', layout, formFactor, vpScale);
   const effectStyle = resolveTouchItemStyle('effect', layout, formFactor, vpScale);
   const lookBackStyle = resolveTouchItemStyle('lookBack', layout, formFactor, vpScale);
 
   const forehandActive =
-    pressedShot === 'forehand' || (isCharging && chargingSide === 'forehand' && pressedShot !== 'lob');
+    pressedShot === 'forehand' || (isCharging && chargingSide === 'forehand');
   const backhandActive =
     pressedShot === 'backhand' || (isCharging && chargingSide === 'backhand');
-  const lobActive = pressedShot === 'lob';
 
   // Atenuación contextual en saque: los botones que no se usan para sacar casi desaparecen para despejar la cancha
   const serveDim = isMyServe && highlightControls.length === 0 ? 0.16 : 1;
@@ -680,37 +678,6 @@ export function TouchControls({
           <span className="text-[8px] font-black uppercase tracking-tight leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
             {isAirborne ? 'Remate' : 'Revés'}
           </span>
-        </button>
-      </div>
-      )}
-
-      {/* GLOBO */}
-      {!lobStyle.hidden && (
-      <div
-        data-touch-control="true"
-        className="absolute z-10 pointer-events-auto transition-opacity duration-200"
-        style={{
-          left: lobStyle.left,
-          top: lobStyle.top,
-          opacity: Number((lobStyle.opacity * serveDim).toFixed(3)),
-          transform: lobStyle.transform,
-        }}
-      >
-        <button
-          type="button"
-          {...makeShotHandlers('lob', 'alta', 'forehand')}
-          className={`relative w-[46px] h-[46px] rounded-full border backdrop-blur-sm flex flex-col items-center justify-center transition ${tutRing('lob')} ${
-            lobActive
-              ? 'bg-amber-300 text-slate-950 border-white scale-95 shadow-[0_0_18px_rgba(251,191,36,0.75)]'
-              : 'bg-slate-950/30 text-white/90 border-white/30'
-          }`}
-          aria-label="Globo alto"
-        >
-          {assistsEnabled && lobActive && isCharging && (
-            <RadialProgressRing progress={chargingPower} color="#fbbf24" strokeWidth={4.5} />
-          )}
-          <ArrowUp className="w-3.5 h-3.5 stroke-[2.8] drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]" />
-          <span className="text-[7.5px] font-black uppercase leading-none mt-0.5 drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">Globo</span>
         </button>
       </div>
       )}

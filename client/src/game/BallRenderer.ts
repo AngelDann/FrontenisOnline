@@ -283,7 +283,7 @@ export class BallRenderer {
   private ballMesh: THREE.Mesh;
   private ballMat: THREE.MeshStandardMaterial;
   private ballAlbedoTextures: Record<BallType, THREE.CanvasTexture>;
-  private activeBallType: BallType = 'olimpica';
+  private activeBallType: BallType = 'preolimpica';
   private activeBallScale = 1.0;
   private ballHalo: THREE.Mesh;
   private ballHaloMat: THREE.MeshBasicMaterial;
@@ -345,12 +345,12 @@ export class BallRenderer {
       preolimpica: makeBallAlbedoTexture('preolimpica'),
       bicolor: makeBallAlbedoTexture('bicolor'),
     };
-    const initialBallDef = getBallDef('olimpica');
+    const initialBallDef = getBallDef('preolimpica');
     this.activeBallScale = initialBallDef.physics.visualScale;
     this.ballMat = applySubsurfaceScattering(
       new THREE.MeshStandardMaterial({
         color: '#ffffff',
-        map: this.ballAlbedoTextures.olimpica,
+        map: this.ballAlbedoTextures.preolimpica,
         normalMap: ballPBR.normalMap,
         normalScale: new THREE.Vector2(0.75, 0.75),
         roughnessMap: ballPBR.roughnessMap,

@@ -2,13 +2,26 @@ import { clamp, type ShotType, type SwingSide } from '@frontenis/shared';
 import {
   DEFAULT_CONTROL_BINDINGS,
   type ControlAction,
+  type GamepadFamily,
   type InputBinding,
   type SchemeBindings,
 } from '../lib/controls';
+import { playStationHid } from './PlayStationHid';
+
+export type { GamepadFamily };
+
+export type GamepadVibrationSupport =
+  | 'dual-rumble'
+  | 'trigger-rumble'
+  | 'haptic-pulse'
+  | 'webhid-ps'
+  | 'none';
 
 export interface GamepadInfo {
   connected: boolean;
   name: string | null;
+  family: GamepadFamily;
+  vibrationSupport: GamepadVibrationSupport;
 }
 
 export interface GamepadPollResult {
@@ -52,10 +65,117 @@ function applyRadialDeadzone(val: number, deadzone: number): number {
   return Math.sign(val) * clamp(scaled, 0, 1);
 }
 
-function cleanPadName(raw: string): string {
+interface HapticActuatorLike {
+  pulse?: (value: number, duration: number) => Promise<boolean> | boolean;
+  playEffect?: (
+    type: string,
+    params: {
+      startDelay?: number;
+      duration: number;
+      weakMagnitude?: number;
+      strongMagnitude?: number;
+      leftTrigger?: number;
+      rightTrigger?: number;
+    },
+  ) => Promise<unknown>;
+  effects?: string[];
+}
+
+type ExtendedGamepad = Gamepad & {
+  vibrationActuator?: HapticActuatorLike | null;
+  hapticActuators?: ReadonlyArray<HapticActuatorLike>;
+};
+
+export function detectGamepadFamily(rawId: string): GamepadFamily {
+  const id = rawId.toLowerCase();
+  if (
+    id.includes('054c') ||
+    id.includes('dualsense') ||
+    id.includes('dualshock') ||
+    id.includes('playstation') ||
+    id.includes('ps5') ||
+    id.includes('ps4') ||
+    id.includes('ps3') ||
+    id.includes('sony') ||
+    id.includes('wireless controller')
+  ) {
+    return 'playstation';
+  }
+  if (
+    id.includes('057e') ||
+    id.includes('nintendo') ||
+    id.includes('switch') ||
+    id.includes('joy-con') ||
+    id.includes('joycon') ||
+    id.includes('pro controller')
+  ) {
+    return 'nintendo';
+  }
+  if (
+    id.includes('045e') ||
+    id.includes('xbox') ||
+    id.includes('xinput') ||
+    id.includes('microsoft')
+  ) {
+    return 'xbox';
+  }
+  return 'generic';
+}
+
+function cleanPadName(raw: string, family?: GamepadFamily): string {
+  const id = raw.toLowerCase();
+  const detected = family ?? detectGamepadFamily(raw);
+  if (id.includes('0df2') || id.includes('dualsense edge')) return 'DualSense Edge (PS5)';
+  if (id.includes('0ce6') || id.includes('dualsense')) return 'DualSense (PS5)';
+  if (id.includes('05c4') || id.includes('09cc') || id.includes('dualshock')) {
+    return 'DualShock 4 (PS4)';
+  }
+  if (id.includes('2009') || id.includes('pro controller')) return 'Switch Pro';
+  if (id.includes('2006') || id.includes('2007') || id.includes('joy-con') || id.includes('joycon')) {
+    return 'Joy-Con';
+  }
+  if (detected === 'xbox' && (id.includes('series') || id.includes('0b12') || id.includes('0b13'))) {
+    return 'Xbox Series';
+  }
+  if (detected === 'xbox' && (id.includes('one') || id.includes('02dd') || id.includes('02ea'))) {
+    return 'Xbox One';
+  }
   const trimmed = raw.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!trimmed) return 'Mando estándar';
+  if (!trimmed) {
+    return detected === 'playstation'
+      ? 'PlayStation'
+      : detected === 'nintendo'
+        ? 'Nintendo'
+        : detected === 'xbox'
+          ? 'Xbox'
+          : 'Mando estándar';
+  }
   return trimmed.length > 26 ? `${trimmed.slice(0, 25)}…` : trimmed;
+}
+
+function detectVibrationSupport(pad: Gamepad | null): GamepadVibrationSupport {
+  // Si el usuario activó WebHID directo para DualSense/DS4, priorizarlo
+  if (playStationHid.isConnected()) return 'webhid-ps';
+  if (pad) {
+    const ext = pad as ExtendedGamepad;
+    const act = ext.vibrationActuator;
+    if (act && typeof act.playEffect === 'function') {
+      const effects = Array.isArray(act.effects) ? act.effects : null;
+      if (!effects || effects.includes('dual-rumble')) return 'dual-rumble';
+      if (effects.includes('trigger-rumble')) return 'trigger-rumble';
+    }
+    const haptics = ext.hapticActuators;
+    if (haptics && haptics.length > 0 && typeof haptics[0]?.pulse === 'function') {
+      return 'haptic-pulse';
+    }
+  }
+  return 'none';
+}
+
+function padHasLiveInput(pad: Gamepad): boolean {
+  if (pad.buttons.some((b) => Boolean(b && (b.pressed || b.value > 0.3)))) return true;
+  if (pad.axes.some((a) => Math.abs(a) > 0.28)) return true;
+  return false;
 }
 
 /**
@@ -67,7 +187,7 @@ function cleanPadName(raw: string): string {
  * - LB/L1 (4): Sprint (mantener con índice izq mientras mueves LS)
  * - RB/R1 (5): Efecto + (mantener con índice der sin soltar RS)
  * - A/✕ (0): Saltar / Remate aéreo · B/○ (1): Lanzarse / Salvar (Plancha)
- * - Y/△ (3): Globo · X/□ (2): Ver atrás 180° (sin soltar LS)
+ * - X/□ (2): Ver atrás 180° (sin soltar LS) · Y/△ (3): Libre para asignar o combinar
  * - R3 (11): Centrar mira / vista · View/Select (8): Tabla del partido
  * - Menu/Start (9): Pausa / Ajustes · D↑ (12): 1P/3P · D→ (15): Mapa controles
  */
@@ -76,7 +196,12 @@ export class GamepadManager {
   private prevLtHeld = new Map<number, boolean>();
   private prevRtHeld = new Map<number, boolean>();
   private listeners = new Set<StatusListener>();
-  private lastInfo: GamepadInfo = { connected: false, name: null };
+  private lastInfo: GamepadInfo = {
+    connected: false,
+    name: null,
+    family: 'generic',
+    vibrationSupport: 'none',
+  };
   private listening = false;
   private activePadIndex: number | null = null;
   private vibrationEnabled = true;
@@ -102,6 +227,10 @@ export class GamepadManager {
         this.activePadIndex = null;
       }
     }
+    this.refreshInfo();
+  };
+  private onFocusBound = () => {
+    this.syncButtons(80);
     this.refreshInfo();
   };
   private edgeSuppressUntil = 0;
@@ -133,7 +262,31 @@ export class GamepadManager {
       this.clearPatternTimers();
       this.activeRumbleUntil = 0;
       this.activeRumblePriority = 0;
+      playStationHid.stop();
     }
+  }
+
+  public isWebHidSupported(): boolean {
+    return playStationHid.isSupported();
+  }
+
+  public async requestPlayStationHid(): Promise<{ ok: boolean; error?: string }> {
+    const res = await playStationHid.requestConnect();
+    this.refreshInfo();
+    if (res.ok) {
+      this.rumblePattern(
+        [
+          { delayMs: 0, strong: 0.35, weak: 0.6, durationMs: 75 },
+          { delayMs: 105, strong: 0.75, weak: 0.85, durationMs: 130 },
+        ],
+        { force: true, priority: 1 },
+      );
+    }
+    return res;
+  }
+
+  public getFamily(): GamepadFamily {
+    return this.lastInfo.family;
   }
 
   public isVibrationEnabled(): boolean {
@@ -152,6 +305,10 @@ export class GamepadManager {
     this.listening = true;
     window.addEventListener('gamepadconnected', this.onConnectedBound);
     window.addEventListener('gamepaddisconnected', this.onDisconnectedBound);
+    window.addEventListener('focus', this.onFocusBound);
+    playStationHid.subscribe(() => {
+      this.refreshInfo();
+    });
   }
 
   private getPads(): Array<Gamepad | null> {
@@ -166,25 +323,84 @@ export class GamepadManager {
   }
 
   private findActivePad(): Gamepad | null {
-    const pads = this.getPads();
-    if (this.activePadIndex !== null) {
-      const preferred = pads[this.activePadIndex];
-      if (preferred && preferred.connected) return preferred;
+    const pads = this.getPads().filter((p): p is Gamepad => Boolean(p && p.connected));
+    if (pads.length === 0) {
+      this.activePadIndex = null;
+      return null;
     }
-    const first = pads.find((p) => p && p.connected) ?? null;
-    this.activePadIndex = first ? first.index : null;
-    return first;
+
+    // Si otro mando recibe entrada real (ej. DualSense en índice 1), cambiar automáticamente a él
+    const livePad = pads.find(padHasLiveInput);
+    if (livePad && livePad.index !== this.activePadIndex) {
+      this.activePadIndex = livePad.index;
+      return livePad;
+    }
+
+    if (this.activePadIndex !== null) {
+      const preferred = pads.find((p) => p.index === this.activePadIndex);
+      if (preferred) return preferred;
+    }
+
+    // Priorizar el mando más reciente con soporte nativo de vibración (evita dispositivos virtuales fantasma)
+    const sorted = [...pads].sort((a, b) => {
+      const aVib = detectVibrationSupport(a) !== 'none' ? 1 : 0;
+      const bVib = detectVibrationSupport(b) !== 'none' ? 1 : 0;
+      if (aVib !== bVib) return bVib - aVib;
+      const aStd = a.mapping === 'standard' ? 1 : 0;
+      const bStd = b.mapping === 'standard' ? 1 : 0;
+      if (aStd !== bStd) return bStd - aStd;
+      return (b.timestamp ?? 0) - (a.timestamp ?? 0);
+    });
+    this.activePadIndex = sorted[0].index;
+    return sorted[0];
+  }
+
+  /**
+   * Devuelve el mismo mando activo que usa el juego (prioriza entrada real y soporte de vibración)
+   * y mantiene sincronizados los suscriptores de UI si cambió de índice o estado.
+   */
+  public getActiveGamepad(): Gamepad | null {
+    this.ensureListeners();
+    const pad = this.findActivePad();
+    if (pad) {
+      const nextFamily = detectGamepadFamily(pad.id);
+      const nextVib = detectVibrationSupport(pad);
+      if (
+        !this.lastInfo.connected ||
+        this.lastInfo.name !== cleanPadName(pad.id, nextFamily) ||
+        this.lastInfo.family !== nextFamily ||
+        this.lastInfo.vibrationSupport !== nextVib
+      ) {
+        this.refreshInfo(pad);
+      }
+    } else if (this.lastInfo.connected) {
+      this.refreshInfo();
+    }
+    return pad;
   }
 
   public getInfo(hintPad?: Gamepad): GamepadInfo {
     const pad = this.findActivePad() ?? (hintPad && hintPad.connected ? hintPad : null);
-    if (!pad) return { connected: false, name: null };
-    return { connected: true, name: cleanPadName(pad.id) };
+    if (!pad) {
+      return { connected: false, name: null, family: 'generic', vibrationSupport: 'none' };
+    }
+    const family = detectGamepadFamily(pad.id);
+    return {
+      connected: true,
+      name: cleanPadName(pad.id, family),
+      family,
+      vibrationSupport: detectVibrationSupport(pad),
+    };
   }
 
   public refreshInfo(hintPad?: Gamepad): void {
     const next = this.getInfo(hintPad);
-    if (next.connected !== this.lastInfo.connected || next.name !== this.lastInfo.name) {
+    if (
+      next.connected !== this.lastInfo.connected ||
+      next.name !== this.lastInfo.name ||
+      next.family !== this.lastInfo.family ||
+      next.vibrationSupport !== this.lastInfo.vibrationSupport
+    ) {
       this.lastInfo = next;
       for (const cb of this.listeners) {
         cb(next);
@@ -239,7 +455,14 @@ export class GamepadManager {
       };
     }
 
-    if (!this.lastInfo.connected || this.lastInfo.name !== cleanPadName(pad.id)) {
+    const nextFamily = detectGamepadFamily(pad.id);
+    const nextVib = detectVibrationSupport(pad);
+    if (
+      !this.lastInfo.connected ||
+      this.lastInfo.name !== cleanPadName(pad.id, nextFamily) ||
+      this.lastInfo.family !== nextFamily ||
+      this.lastInfo.vibrationSupport !== nextVib
+    ) {
       this.refreshInfo();
     }
 
@@ -325,30 +548,59 @@ export class GamepadManager {
       return justReleased(idx);
     };
 
-    const isBindHeld = (b?: InputBinding): boolean => {
+    const isBindHeldRaw = (b?: InputBinding): boolean => {
       if (!b) return false;
       if (b.kind === 'padButton') return isBtnHeld(b.index);
       if (b.kind === 'padCombo') return isBtnHeld(b.mod) && isBtnHeld(b.index);
       return false;
     };
-    const isBindJustPressed = (b?: InputBinding): boolean => {
+    const isBindJustPressedRaw = (b?: InputBinding): boolean => {
       if (!b) return false;
       if (b.kind === 'padButton') return isBtnJustPressed(b.index);
-      if (b.kind === 'padCombo') return isBtnHeld(b.mod) && isBtnJustPressed(b.index);
+      if (b.kind === 'padCombo') {
+        return (
+          (isBtnHeld(b.mod) && isBtnJustPressed(b.index)) ||
+          (isBtnHeld(b.index) && isBtnJustPressed(b.mod))
+        );
+      }
       return false;
     };
     const isBindJustReleased = (b?: InputBinding): boolean => {
       if (!b) return false;
       if (b.kind === 'padButton') return isBtnJustReleased(b.index);
       if (b.kind === 'padCombo') {
-        return (isBtnJustReleased(b.index) && isBtnHeld(b.mod)) || (isBtnJustReleased(b.mod) && isBtnHeld(b.index));
+        return (
+          (isBtnJustReleased(b.index) && (isBtnHeld(b.mod) || isBtnJustReleased(b.mod))) ||
+          (isBtnJustReleased(b.mod) && (isBtnHeld(b.index) || isBtnJustReleased(b.index)))
+        );
       }
       return false;
     };
 
+    // Si alguna acción combinada está activa (ej. △ + □ = Salvar), suprimir acciones de un solo botón
+    // que compartan cualquiera de esos botones en este frame.
+    const comboConsumedButtons = new Set<number>();
+    for (const act of Object.keys(DEFAULT_CONTROL_BINDINGS.gamepad) as ControlAction[]) {
+      const b = getPadBind(act);
+      if (b?.kind === 'padCombo' && (isBindHeldRaw(b) || isBindJustPressedRaw(b))) {
+        comboConsumedButtons.add(b.mod);
+        comboConsumedButtons.add(b.index);
+      }
+    }
+
+    const isBindHeld = (b?: InputBinding): boolean => {
+      if (!b) return false;
+      if (b.kind === 'padButton' && comboConsumedButtons.has(b.index)) return false;
+      return isBindHeldRaw(b);
+    };
+    const isBindJustPressed = (b?: InputBinding): boolean => {
+      if (!b) return false;
+      if (b.kind === 'padButton' && comboConsumedButtons.has(b.index)) return false;
+      return isBindJustPressedRaw(b);
+    };
+
     const forehandBind = getPadBind('forehand');
     const backhandBind = getPadBind('backhand');
-    const lobBind = getPadBind('lob');
     const diveBind = getPadBind('dive');
     const jumpBind = getPadBind('jump');
 
@@ -362,9 +614,6 @@ export class GamepadManager {
     } else if (isBindJustPressed(backhandBind)) {
       shotRequest = triggerShotType;
       swingSide = 'backhand';
-    } else if (isBindJustPressed(lobBind)) {
-      shotRequest = 'alta';
-      swingSide = 'forehand';
     }
 
     // Estado mantenido / liberado (para la barra de potencia de saque y rally)
@@ -380,10 +629,6 @@ export class GamepadManager {
       shotHeld = true;
       shotHeldSide = 'backhand';
       shotHeldType = triggerShotType;
-    } else if (isBindHeld(lobBind)) {
-      shotHeld = true;
-      shotHeldSide = 'forehand';
-      shotHeldType = 'alta';
     }
 
     let shotJustReleased = false;
@@ -398,21 +643,12 @@ export class GamepadManager {
       shotJustReleased = true;
       releasedSide = 'backhand';
       releasedType = triggerShotType;
-    } else if (isBindJustReleased(lobBind)) {
-      shotJustReleased = true;
-      releasedSide = 'forehand';
-      releasedType = 'alta';
     }
 
     const sprintHeld = isBindHeld(getPadBind('sprint'));
     const effectHeld = isBindHeld(getPadBind('effect'));
     const divePressed = isBindJustPressed(diveBind);
-    const diveBlocksJump =
-      diveBind?.kind === 'padCombo' &&
-      jumpBind?.kind === 'padButton' &&
-      diveBind.index === jumpBind.index &&
-      isBtnHeld(diveBind.mod);
-    const jumpPressed = !diveBlocksJump && isBindJustPressed(jumpBind);
+    const jumpPressed = isBindJustPressed(jumpBind);
 
     const lookBackHeld = isBindHeld(getPadBind('lookBack'));
     const centerCameraPressed = isBindJustPressed(getPadBind('centerCam'));
@@ -517,37 +753,77 @@ export class GamepadManager {
       }
     }
 
-    const pad = this.findActivePad();
-    if (!pad) return;
-    try {
-      const actuator = (
-        pad as Gamepad & {
-          vibrationActuator?: {
-            playEffect?: (
-              type: string,
-              params: {
-                startDelay?: number;
-                duration: number;
-                weakMagnitude: number;
-                strongMagnitude: number;
-              },
-            ) => Promise<unknown>;
-          };
-        }
-      ).vibrationActuator;
-      if (actuator && typeof actuator.playEffect === 'function') {
-        actuator
-          .playEffect('dual-rumble', {
-            startDelay: 0,
-            duration: dur,
-            weakMagnitude: weakClamped,
-            strongMagnitude: strongClamped,
-          })
-          .catch(() => {});
-      }
-    } catch {
-      // Navegador o mando sin soporte de vibración
+    // Si el usuario activó WebHID directo (DualSense/DualShock 4), usarlo directamente
+    if (playStationHid.isConnected() && playStationHid.sendRumble(strongClamped, weakClamped, dur)) {
+      return;
     }
+
+    const pad = this.findActivePad() as ExtendedGamepad | null;
+    const tryFallbackRumble = () => {
+      // Fallback 1: WebHID directo para DualSense (PS5 / Edge) y DualShock 4 (USB / Bluetooth)
+      if (playStationHid.sendRumble(strongClamped, weakClamped, dur)) {
+        return;
+      }
+      // Fallback 2: hapticActuators.pulse (Firefox, WebKit antiguo, mandos genéricos HID)
+      const haptics = pad?.hapticActuators;
+      if (haptics && haptics.length > 0 && typeof haptics[0]?.pulse === 'function') {
+        try {
+          void Promise.resolve(haptics[0].pulse(peak, dur)).catch(() => {});
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    if (!pad) {
+      playStationHid.sendRumble(strongClamped, weakClamped, dur);
+      return;
+    }
+
+    const actuator = pad.vibrationActuator;
+    if (actuator && typeof actuator.playEffect === 'function') {
+      const effects = Array.isArray(actuator.effects) ? actuator.effects : null;
+      const canDual = !effects || effects.includes('dual-rumble');
+      const canTrigger = Boolean(effects && effects.includes('trigger-rumble'));
+      if (canDual) {
+        try {
+          actuator
+            .playEffect('dual-rumble', {
+              startDelay: 0,
+              duration: dur,
+              weakMagnitude: weakClamped,
+              strongMagnitude: strongClamped,
+            })
+            .catch(() => {
+              tryFallbackRumble();
+            });
+          return;
+        } catch {
+          tryFallbackRumble();
+          return;
+        }
+      }
+      if (canTrigger) {
+        try {
+          actuator
+            .playEffect('trigger-rumble', {
+              startDelay: 0,
+              duration: dur,
+              leftTrigger: strongClamped * 0.75,
+              rightTrigger: weakClamped * 0.75,
+            })
+            .catch(() => {
+              tryFallbackRumble();
+            });
+          return;
+        } catch {
+          tryFallbackRumble();
+          return;
+        }
+      }
+    }
+
+    tryFallbackRumble();
   }
 
   /**

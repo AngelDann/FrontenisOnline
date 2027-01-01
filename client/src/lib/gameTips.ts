@@ -82,10 +82,10 @@ export const GAME_TIPS: readonly GameTip[] = [
   {
     id: 'globo-curveado',
     category: 'tactica',
-    title: 'Globo alto hacia el fondo',
-    summary: 'Envía una parábola alta y curveada al fondo del frontón para ganar segundos valiosos.',
+    title: 'Tiro alto hacia el fondo',
+    summary: 'Apunta a la parte alta del frontis y golpea para mandar una parábola alta y ganar segundos valiosos.',
     whenToUse: 'Si estás fuera de posición, te presionan adelante o quieres superar al delantero en 2v2.',
-    glyphs: ['lob'],
+    glyphs: ['aim', 'forehand'],
   },
   {
     id: 'salvada-plancha',

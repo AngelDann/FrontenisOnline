@@ -5,6 +5,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import type { GpuTier } from '../lib/gpuInfo';
 import type { GraphicsQuality, LightingPreset } from '../lib/storage';
 
 const CinematicGradeShader = {
@@ -148,6 +149,8 @@ export class PostProcessingPipeline {
 
   private useComposer = false;
   private quality: GraphicsQuality = 'medium';
+  private gpuTier: GpuTier = 'unknown';
+  private gtaoScale = 0.5;
   private preset: LightingPreset = 'golden';
 
   // Cached skip-list for GTAO so we never traverse the whole scene every frame
@@ -162,6 +165,7 @@ export class PostProcessingPipeline {
     width: number,
     height: number,
     initialQuality: GraphicsQuality = 'medium',
+    initialGpuTier: GpuTier = 'unknown',
   ) {
     this.renderer = renderer;
     this.scene = scene;
@@ -169,7 +173,8 @@ export class PostProcessingPipeline {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
     this.pixelRatio = renderer.getPixelRatio();
-    this.setQuality(initialQuality);
+    this.gpuTier = initialGpuTier;
+    this.setQuality(initialQuality, initialGpuTier);
   }
 
   public invalidateGtaoCache(): void {
@@ -218,13 +223,24 @@ export class PostProcessingPipeline {
 
     const w = this.width;
     const h = this.height;
+    const isDedicated = this.gpuTier === 'dedicated';
     const halfW = Math.max(1, Math.floor(w * 0.5));
     const halfH = Math.max(1, Math.floor(h * 0.5));
+    this.gtaoScale = isDedicated ? 0.75 : 0.5;
+    const gtaoW = Math.max(1, Math.floor(w * this.gtaoScale));
+    const gtaoH = Math.max(1, Math.floor(h * this.gtaoScale));
 
-    // 2x MSAA in Ultra (cuts bandwidth vs 4x), 0 samples in High to keep integrated GPUs fast
+    // MSAA real en WebGL2 para EffectComposer (antes 'high' tenía samples: 0 y anulaba antialias)
+    let samples = 0;
+    if (this.renderer.capabilities.isWebGL2) {
+      const capMax = this.renderer.capabilities.maxSamples || 0;
+      const desired = isDedicated ? 4 : 2;
+      samples = Math.min(capMax, desired);
+    }
+
     this.renderTarget = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
-      samples: withGtao ? 2 : 0,
+      samples,
     });
 
     this.composer = new EffectComposer(this.renderer, this.renderTarget);
@@ -235,8 +251,8 @@ export class PostProcessingPipeline {
     this.composer.addPass(this.renderPass);
 
     if (withGtao) {
-      // Half-resolution GTAO: ambient occlusion is low-frequency so 0.5x + spatial blur looks identical at ~4x lower GPU cost
-      const gtaoPass = new GTAOPass(this.scene, this.camera, halfW, halfH);
+      // GTAO escalado: 0.75x + 12 muestras en GPU dedicada, 0.5x + 8 muestras en integradas
+      const gtaoPass = new GTAOPass(this.scene, this.camera, gtaoW, gtaoH);
       gtaoPass.output = GTAOPass.OUTPUT.Default;
       gtaoPass.blendIntensity = 0.58;
       gtaoPass.updateGtaoMaterial({
@@ -244,7 +260,7 @@ export class PostProcessingPipeline {
         distanceExponent: 1.8,
         thickness: 1.15,
         scale: 1.0,
-        samples: 8,
+        samples: isDedicated ? 12 : 8,
       });
 
       const origOverrideVis = gtaoPass.overrideVisibility.bind(gtaoPass);
@@ -289,9 +305,11 @@ export class PostProcessingPipeline {
     this.applyPresetUniforms();
   }
 
-  public setQuality(quality: GraphicsQuality): void {
+  public setQuality(quality: GraphicsQuality, gpuTier: GpuTier = this.gpuTier): void {
     const prevQuality = this.quality;
+    const prevTier = this.gpuTier;
     this.quality = quality;
+    this.gpuTier = gpuTier;
 
     if (quality === 'medium' || quality === 'performance') {
       this.useComposer = false;
@@ -303,7 +321,7 @@ export class PostProcessingPipeline {
     this.useComposer = true;
     const needGtao = quality === 'ultra';
     const hasGtao = this.gtaoPass !== null;
-    if (!this.composer || prevQuality !== quality || hasGtao !== needGtao) {
+    if (!this.composer || prevQuality !== quality || prevTier !== gpuTier || hasGtao !== needGtao) {
       this.buildComposer(needGtao);
     }
   }
@@ -371,9 +389,11 @@ export class PostProcessingPipeline {
     if (!this.composer) return;
     const halfW = Math.max(1, Math.floor(this.width * 0.5));
     const halfH = Math.max(1, Math.floor(this.height * 0.5));
+    const gtaoW = Math.max(1, Math.floor(this.width * this.gtaoScale));
+    const gtaoH = Math.max(1, Math.floor(this.height * this.gtaoScale));
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(this.width, this.height);
-    this.gtaoPass?.setSize(halfW, halfH);
+    this.gtaoPass?.setSize(gtaoW, gtaoH);
     this.bloomPass?.setSize(halfW, halfH);
   }
 

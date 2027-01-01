@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
+import { getMaxTextureAnisotropy } from './ProceduralTextures';
 
 /**
  * Arte procedural (canvas 2D) de las canchas temáticas.
@@ -88,7 +89,7 @@ function toTexture(
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = getMaxTextureAnisotropy();
   if (repeat) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;

@@ -11,7 +11,8 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { gamepadManager, type GamepadFamily } from '../game/GamepadManager';
 import {
   formatKeyCode,
   formatMouseButton,
@@ -21,6 +22,16 @@ import {
   type InputBinding,
 } from '../lib/controls';
 
+function useGamepadFamily(): GamepadFamily {
+  const [family, setFamily] = useState<GamepadFamily>(() => gamepadManager.getFamily());
+  useEffect(() => {
+    return gamepadManager.subscribe((info) => {
+      setFamily(info.family);
+    });
+  }, []);
+  return family;
+}
+
 export type GlyphAction =
   | 'move'
   | 'sprint'
@@ -28,7 +39,6 @@ export type GlyphAction =
   | 'dive'
   | 'backhand'
   | 'forehand'
-  | 'lob'
   | 'effect'
   | 'aim'
   | 'camera'
@@ -184,6 +194,7 @@ interface BindingGlyphProps {
 }
 
 export function BindingGlyph({ binding, accent = 'neutral', size = 'sm' }: BindingGlyphProps) {
+  const family = useGamepadFamily();
   const mouseSize = size === 'xs' ? 'sm' : size === 'md' ? 'lg' : 'md';
   if (binding.kind === 'key') {
     const label = formatKeyCode(binding.code);
@@ -195,12 +206,21 @@ export function BindingGlyph({ binding, accent = 'neutral', size = 'sm' }: Bindi
     if (binding.button === 1) return <MouseGlyph highlight="middle" size={mouseSize} />;
     return <KeyCap label={formatMouseButton(binding.button)} accent={accent} size={size} wide />;
   }
+  if (binding.kind === 'combo') {
+    return (
+      <span className="inline-flex items-center gap-0.5">
+        <BindingGlyph binding={binding.first} accent="cyan" size={size} />
+        <span className="text-[10px] font-bold text-slate-400">+</span>
+        <BindingGlyph binding={binding.second} accent={accent} size={size} />
+      </span>
+    );
+  }
   if (binding.kind === 'padButton') {
-    const { label, shape } = formatPadButton(binding.index);
+    const { label, shape } = formatPadButton(binding.index, family);
     return <PadGlyph label={label} shape={shape} accent={accent} size={size} />;
   }
-  const modFmt = formatPadButton(binding.mod);
-  const btnFmt = formatPadButton(binding.index);
+  const modFmt = formatPadButton(binding.mod, family);
+  const btnFmt = formatPadButton(binding.index, family);
   return (
     <span className="inline-flex items-center gap-0.5">
       <PadGlyph label={modFmt.label} shape={modFmt.shape} accent="cyan" size={size} />
@@ -257,8 +277,6 @@ function TouchActionBadge({
       return pill('Revés', 'bg-cyan-400/20 text-cyan-200 border-cyan-300/70', <ChevronLeft className={iconClass} />);
     case 'forehand':
       return pill('Der', 'bg-limefront/20 text-limefront border-limefront/70', <ChevronRight className={iconClass} />);
-    case 'lob':
-      return pill('Globo', 'bg-amber-400/20 text-amber-200 border-amber-300/65', <ArrowUp className={iconClass} />);
     case 'effect':
       return pill('Efecto', 'bg-cyan-400/20 text-cyan-200 border-cyan-300/65', <Sparkles className={iconClass} />);
     case 'aim':
@@ -355,9 +373,6 @@ export function ActionGlyph({
 
     case 'forehand':
       return renderBound('forehand', 'lime');
-
-    case 'lob':
-      return renderBound('lob', 'amber');
 
     case 'effect':
       return renderBound('effect', 'cyan');

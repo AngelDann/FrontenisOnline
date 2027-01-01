@@ -1,5 +1,6 @@
 import { CONTRACANCHA_MAX_X } from '@frontenis/shared';
 import * as THREE from 'three';
+import type { GpuTier } from '../lib/gpuInfo';
 import type { GraphicsQuality, LightingPreset } from '../lib/storage';
 import { createCloudNoiseTexture } from './ProceduralTextures';
 
@@ -7,7 +8,7 @@ export interface EnvironmentHandle {
   sunDirection: THREE.Vector3;
   sunLight: THREE.DirectionalLight;
   update(dt: number): void;
-  setShadowQuality(quality: GraphicsQuality): void;
+  setShadowQuality(quality: GraphicsQuality, gpuTier?: GpuTier, maxTextureSize?: number): void;
   setPreset(preset: LightingPreset): void;
   getPreset(): LightingPreset;
   dispose(): void;
@@ -845,9 +846,10 @@ export function buildCourtEnvironment(
       elapsed += dt;
       skyMat.uniforms.uTime.value = elapsed;
     },
-    setShadowQuality(quality: GraphicsQuality) {
+    setShadowQuality(quality: GraphicsQuality, gpuTier: GpuTier = 'unknown', maxTextureSize = 2048) {
       currentQuality = quality;
       const isPerf = quality === 'performance';
+      const isDedicated = gpuTier === 'dedicated';
       highShadows = quality === 'ultra' || quality === 'high';
       if (isPerf) {
         sunLight.castShadow = false;
@@ -857,7 +859,12 @@ export function buildCourtEnvironment(
         }
       } else {
         sunLight.castShadow = true;
-        const targetSize = quality === 'ultra' ? 2048 : 1024;
+        let targetSize = 1024;
+        if (quality === 'ultra') {
+          targetSize = isDedicated && maxTextureSize >= 4096 ? 4096 : 2048;
+        } else if (quality === 'high' && isDedicated && maxTextureSize >= 2048) {
+          targetSize = 2048;
+        }
         if (sunLight.shadow.mapSize.x !== targetSize) {
           sunLight.shadow.mapSize.set(targetSize, targetSize);
           sunLight.shadow.map?.dispose();

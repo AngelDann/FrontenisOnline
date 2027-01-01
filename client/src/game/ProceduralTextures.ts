@@ -11,8 +11,20 @@ export interface PBRTextureSet {
 const sharedTextures = new Set<THREE.Texture>();
 let maxTextureAnisotropy = 4;
 
+export function getMaxTextureAnisotropy(): number {
+  return maxTextureAnisotropy;
+}
+
 export function setMaxTextureAnisotropy(maxAniso: number): void {
-  maxTextureAnisotropy = Math.max(1, Math.min(4, Math.floor(maxAniso)));
+  const clamped = Math.max(1, Math.min(16, Math.floor(maxAniso)));
+  if (clamped === maxTextureAnisotropy) return;
+  maxTextureAnisotropy = clamped;
+  for (const tex of sharedTextures) {
+    if (tex.anisotropy !== clamped) {
+      tex.anisotropy = clamped;
+      tex.needsUpdate = true;
+    }
+  }
 }
 
 function trackShared<T extends THREE.Texture>(tex: T): T {

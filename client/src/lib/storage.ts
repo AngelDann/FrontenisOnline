@@ -1,5 +1,6 @@
 import { COURT_THEME_IDS, LIGHTING_PRESETS, resolveCharacterId, resolveLightingPreset, resolvePlayTier, resolveRacketId, type CameraMode, type ControlScheme, type CourtThemeId, type LightingPreset, type PlayTier, type PlayerProfile } from '@frontenis/shared';
 import { cloneDefaultBindings, sanitizeControlBindings, type ControlBindings } from './controls';
+import { probeGpuInfo } from './gpuInfo';
 import {
   getTouchLayoutPreset,
   sanitizeTouchLayout,
@@ -60,12 +61,16 @@ export function detectDefaultGraphicsQuality(): GraphicsQuality {
       typeof window !== 'undefined' &&
       ((window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
         /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+    const gpu = probeGpuInfo();
+    if (gpu.isSoftware) return 'performance';
     if (isMobile) return 'medium';
+    if (gpu.isDedicated) return 'ultra';
     const nav = navigator as Navigator & { deviceMemory?: number };
     const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
     const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
     if (mem <= 2 || cores <= 2) return 'performance';
     if (mem <= 4 || cores <= 4) return 'medium';
+    if (gpu.tier === 'integrated') return 'high';
     if (mem <= 8 || cores <= 6) return 'high';
     return 'ultra';
   } catch {

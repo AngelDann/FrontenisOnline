@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ThemedCourt } from './CourtThemeArt';
+import { getMaxTextureAnisotropy } from './ProceduralTextures';
 
 /**
  * Entorno que rodea cada cancha temática (fuera de la reja y detrás de las paredes)
@@ -39,7 +40,7 @@ function rng(seed: number): () => number {
 function tex(canvas: HTMLCanvasElement, ctx: SceneryCtx): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = getMaxTextureAnisotropy();
   ctx.textures.push(t);
   return t;
 }

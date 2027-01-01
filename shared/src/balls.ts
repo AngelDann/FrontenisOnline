@@ -309,7 +309,7 @@ export function resolveBallType(raw?: string | null): BallType {
   if (raw === 'olimpica' || raw === 'preolimpica' || raw === 'bicolor') {
     return raw;
   }
-  return 'olimpica';
+  return 'preolimpica';
 }
 
 export function getBallDef(raw?: string | null): BallDefinition {

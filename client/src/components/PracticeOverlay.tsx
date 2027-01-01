@@ -1,4 +1,10 @@
-import { BALL_ROSTER, type BallType, type BotDifficulty, type RuleSet } from '@frontenis/shared';
+import {
+  BALL_ROSTER,
+  type BallType,
+  type BotDifficulty,
+  type ControlScheme,
+  type RuleSet,
+} from '@frontenis/shared';
 import {
   Bot,
   ChevronDown,
@@ -6,11 +12,13 @@ import {
   Play,
   RotateCcw,
   Target,
+  X,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { soundEngine } from '../lib/soundEngine';
 import { BallIcon } from './BallTypePicker';
+import { KeyCap, PadGlyph } from './InputGlyph';
 
 export type PracticeSubMode = 'wall' | 'machine' | 'bot';
 export type PracticeDrill = 'mixed' | 'low' | 'high' | 'fast';
@@ -31,6 +39,9 @@ interface PracticeOverlayProps {
   onChangeBallType: (ballType: BallType) => void;
   onResetServe: () => void;
   onLaunchBall: () => void;
+  menuFocused?: boolean;
+  controlScheme?: ControlScheme;
+  onToggleFocus?: () => void;
 }
 
 const SUB_MODES: { id: PracticeSubMode; label: string; icon: typeof Target }[] = [
@@ -68,41 +79,81 @@ export function PracticeOverlay({
   onChangeBallType,
   onResetServe,
   onLaunchBall,
+  menuFocused = false,
+  controlScheme = 'mouse-keyboard',
+  onToggleFocus,
 }: PracticeOverlayProps) {
   const [collapsed, setCollapsed] = useState(false);
+
+  // Si se enfoca el menú desde mando/teclado, expandirlo automáticamente
+  useEffect(() => {
+    if (menuFocused) setCollapsed(false);
+  }, [menuFocused]);
 
   const act = (fn: () => void) => () => {
     soundEngine.playUiClick();
     fn();
   };
 
+  const stopBubble = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
   return (
-    <div className="fixed top-[68px] sm:top-[76px] left-2.5 sm:left-4 z-20 pointer-events-auto max-w-[235px] sm:max-w-[260px]">
-      <div className="rounded-2xl hud-glass border border-white/15 shadow-hud overflow-hidden">
+    <div
+      data-pad-panel-active={menuFocused ? 'true' : undefined}
+      onMouseDown={stopBubble}
+      onPointerDown={stopBubble}
+      onTouchStart={stopBubble}
+      className="fixed top-[68px] sm:top-[76px] left-2.5 sm:left-4 z-[35] pointer-events-auto max-w-[235px] sm:max-w-[260px]"
+    >
+      <div
+        className={`rounded-2xl hud-glass border shadow-hud overflow-hidden transition ${
+          menuFocused
+            ? 'border-limefront/80 ring-2 ring-limefront/35'
+            : 'border-white/15'
+        }`}
+      >
         {/* Header compacto */}
-        <button
-          type="button"
-          onClick={act(() => setCollapsed((v) => !v))}
-          className="w-full px-3 py-2 flex items-center justify-between gap-2 hover:bg-white/5 transition"
-          title={collapsed ? 'Expandir panel de práctica' : 'Minimizar panel de práctica'}
-        >
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="w-full px-3 py-2 flex items-center justify-between gap-1.5 hover:bg-white/5 transition">
+          <button
+            type="button"
+            onClick={act(() => setCollapsed((v) => !v))}
+            className="flex items-center gap-2 min-w-0 flex-1 text-left"
+            title={collapsed ? 'Expandir panel de práctica' : 'Minimizar panel de práctica'}
+          >
             <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
             <span className="font-display text-xs font-extrabold tracking-wider uppercase text-white truncate">
               Práctica
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-mono font-bold text-limefront tabular-nums">
+            <span className="text-[10px] font-mono font-bold text-limefront tabular-nums ml-auto">
               {rallyCount} · ★{longestRally}
             </span>
             {collapsed ? (
-              <ChevronDown className="w-3.5 h-3.5 text-slate-300" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-300 shrink-0" />
             ) : (
-              <ChevronUp className="w-3.5 h-3.5 text-slate-300" />
+              <ChevronUp className="w-3.5 h-3.5 text-slate-300 shrink-0" />
             )}
-          </div>
-        </button>
+          </button>
+
+          {onToggleFocus && (
+            <button
+              type="button"
+              onClick={act(onToggleFocus)}
+              title={menuFocused ? 'Volver a jugar' : 'Controlar menú de práctica'}
+              aria-label={menuFocused ? 'Volver a jugar' : 'Enfocar menú de práctica'}
+              className="shrink-0 flex items-center justify-center rounded-md hover:bg-white/10 p-0.5 transition"
+            >
+              {menuFocused ? (
+                <X className="w-3.5 h-3.5 text-limefront" />
+              ) : controlScheme === 'gamepad' ? (
+                <PadGlyph label="D←" shape="pill" size="xs" />
+              ) : (
+                <KeyCap label="P" size="xs" />
+              )}
+            </button>
+          )}
+        </div>
 
         {!collapsed && (
           <div className="px-2.5 pb-2.5 space-y-2 border-t border-white/10 pt-2">

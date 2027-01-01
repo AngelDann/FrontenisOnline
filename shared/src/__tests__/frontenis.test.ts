@@ -2526,7 +2526,7 @@ test('Asistencia de posicionamiento: jugador inmóvil se acerca suavemente y esc
   assert.equal(farRes.active, true);
   assert.equal(farRes.phase, 'first_bounce');
   assert.ok(farRes.moveX > 0.3, `Debe mover hacia +X (moveX=${farRes.moveX})`);
-  assert.ok(farMag > 0.45 && farMag <= 0.65, `Velocidad suave esperada <= 0.65, got ${farMag}`);
+  assert.ok(farMag > 0.65 && farMag <= 0.85, `Velocidad asistida esperada <= 0.85, got ${farMag}`);
 
   // Cerca del bote (pero fuera de deadzone): empuje proporcionalmente menor
   p1.x = 5.4;
@@ -2629,11 +2629,11 @@ test('Asistencia de posicionamiento: no pelea contra input opuesto y conserva ma
   state.ball.y = 2.0;
   state.ball.z = 12.0;
   state.ball.vz = 14.0;
-  p1.x = 2.0;
+  p1.x = 1.0;
   p1.z = 19.0;
   const pred = { x: 8.0, z: 18.0, time: 0.7, valid: true, kind: 'normal' as const };
 
-  // Empujar fuerte en contra (-X): debe respetarse intacto
+  // Fuera de la circunferencia de retención, empujar fuerte en contra (-X): debe respetarse intacto
   const opp = computePositioningAssist({
     state,
     player: p1,
@@ -2644,6 +2644,18 @@ test('Asistencia de posicionamiento: no pelea contra input opuesto y conserva ma
   assert.equal(opp.active, false);
   assert.equal(opp.moveX, -1);
   assert.equal(opp.moveZ, 0);
+
+  // Dentro de la circunferencia de retención (HIT_ZONE_OUTER_R), frena la salida radial
+  p1.x = 2.0;
+  const retained = computePositioningAssist({
+    state,
+    player: p1,
+    input: { moveX: -1, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null },
+    predictedBounce: pred,
+    enabled: true,
+  });
+  assert.equal(retained.active, true);
+  assert.ok(retained.moveX > -1, `La retención debe frenar la salida radial (moveX=${retained.moveX})`);
 
   // Empujar en dirección parecida: guía ángulo sin alterar magnitud
   const aligned = computePositioningAssist({

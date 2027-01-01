@@ -39,10 +39,13 @@ export interface PositioningAssistParams {
 }
 
 const DEADZONE_M = 0.55;
-const FULL_RAMP_M = 4.2;
-const IDLE_MAX_MAG = 0.62; // Más suave que el COM fácil (0.72) para que el jugador siga sintiendo control
-const PRE_FRONTIS_SCALE = 0.42;
+const FULL_RAMP_M = 3.2;
+const IDLE_MAX_MAG = 0.82; // Asistencia firme pero más suave que un COM Medio (0.90)
+const PRE_FRONTIS_SCALE = 0.62;
 const CLOSE_BALL_FADE_DIST = 2.05; // Dentro de alcance de golpeo se suelta para elegir derecha/revés
+// Circunferencia de retención alrededor del punto de bote (manteniendo alcance de Derecha y Revés)
+const HIT_ZONE_INNER_R = 3.45; // Zona amplia libre para cambiar de mano (Derecha <-> Revés)
+const HIT_ZONE_OUTER_R = 6.2; // Circunferencia amplia de retención alrededor del bote
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp((x - edge0) / Math.max(1e-4, edge1 - edge0), 0, 1);
@@ -187,6 +190,40 @@ export function computePositioningAssist(
   const dz = targetZ - player.z;
   const dist = Math.hypot(dx, dz);
 
+  // Retención circular tipo "borde invisible" de Mario Kart cuando ya está en zona de golpeo:
+  // permite acomodarse libremente (Derecha <-> Revés) dentro del radio interno, pero frena/empuja
+  // con fuerza creciente si intenta salirse de la circunferencia de alcance hacia afuera.
+  const rawMag = Math.hypot(input.moveX, input.moveZ);
+  const inputMag = Math.min(1, rawMag);
+  if (
+    ball.hitFrontis &&
+    dist > HIT_ZONE_INNER_R * 0.5 &&
+    dist <= HIT_ZONE_OUTER_R &&
+    rawMag > 0.08
+  ) {
+    const outX = -dx / dist; // dirección radial hacia afuera del bote
+    const outZ = -dz / dist;
+    const radialOut = input.moveX * outX + input.moveZ * outZ; // > 0 si intenta salirse del círculo
+    if (radialOut > 0.01) {
+      const edgeT = smoothstep(HIT_ZONE_INNER_R, HIT_ZONE_OUTER_R, dist);
+      // Fuerza creciente cerca del borde (de 0.35 hasta 0.96 para evitar salirse fácil del rango)
+      const retain = 0.35 + edgeT * 0.61;
+      const clampedX = input.moveX - outX * radialOut * retain;
+      const clampedZ = input.moveZ - outZ * radialOut * retain;
+      return {
+        moveX: clamp(clampedX, -1, 1),
+        moveZ: clamp(clampedZ, -1, 1),
+        active: edgeT > 0.08,
+        strength: clamp(0.28 + edgeT * 0.72, 0, 1),
+        dirX: dx / dist,
+        dirZ: dz / dist,
+        targetX,
+        targetZ,
+        phase,
+      };
+    }
+  }
+
   if (dist <= DEADZONE_M) {
     return {
       moveX: input.moveX,
@@ -225,9 +262,6 @@ export function computePositioningAssist(
     return inactiveResult(input, player);
   }
 
-  const rawMag = Math.hypot(input.moveX, input.moveZ);
-  const inputMag = Math.min(1, rawMag);
-
   // Caso 1: Jugador inmóvil -> se acerca suavemente (como un COM más suave)
   if (inputMag < 0.08) {
     const assistMag = IDLE_MAX_MAG * baseStrength;
@@ -251,11 +285,11 @@ export function computePositioningAssist(
 
   let steerWeight: number;
   if (dot >= 0) {
-    // Moviéndose hacia la zona: guía angular suave preservando velocidad manual y sprint
-    steerWeight = 0.28 * baseStrength;
+    // Moviéndose hacia la zona: guía angular marcada preservando velocidad manual y sprint
+    steerWeight = 0.45 * baseStrength;
   } else if (dot >= -0.25) {
-    // Ajuste lateral (ej. preparar Derecha o Revés): apoyo mínimo
-    steerWeight = 0.12 * baseStrength;
+    // Ajuste lateral (ej. preparar Derecha o Revés): apoyo ligero
+    steerWeight = 0.2 * baseStrength;
   } else {
     // Empujando en contra de la asistencia: se atenúa hasta 0 para no pelear con el jugador
     const fightFade = inputMag > 0.72 && dot < -0.58 ? 0 : smoothstep(-0.7, -0.25, dot);
@@ -286,7 +320,7 @@ export function computePositioningAssist(
     moveX: clamp((blendX / blendLen) * outMag, -1, 1),
     moveZ: clamp((blendZ / blendLen) * outMag, -1, 1),
     active: steerWeight > 0.04,
-    strength: clamp(steerWeight / 0.28, 0, 1),
+    strength: clamp(steerWeight / 0.45, 0, 1),
     dirX,
     dirZ,
     targetX,

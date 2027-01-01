@@ -31,7 +31,6 @@ export interface TutorialStep {
     | 'serve'
     | 'forehand_backhand'
     | 'power_charge'
-    | 'lob'
     | 'effect'
     | 'left_wall'
     | 'jump_smash'
@@ -234,45 +233,8 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     }),
   },
   {
-    id: 'lob',
-    index: 6,
-    title: 'Globo (Golpe Alto)',
-    shortLabel: 'Globo',
-    shortGoal: 'Envía un globo alto y curveado al frontis',
-    drillKind: 'feed',
-    targetCount: 1,
-    glyphs: ['lob'],
-    touchHighlight: ['lob'],
-    startPos: { x: 4.5, z: 18.5 },
-    whenToUse: 'Úsalo cuando estás en apuros para ganar tiempo o pasar por arriba al delantero rival.',
-    schemeHint: {
-      touch: 'Pulsa el botón Globo (ámbar/blanco) cuando la bola bote hacia ti.',
-      'mouse-keyboard': 'Pulsa la tecla de Globo cuando la pelota entre en tu alcance.',
-      'keyboard-only': 'Pulsa la tecla de Globo cuando la pelota entre en tu alcance.',
-      gamepad: 'Pulsa Y / △ (Globo) cuando la pelota llegue tras el bote.',
-    },
-    struggleHint: {
-      touch: 'Deja botar la bola y toca Globo (flecha arriba) justo cuando suba a tu altura.',
-      'mouse-keyboard': 'No uses clic normal: pulsa específicamente la tecla de Globo tras el bote.',
-      'keyboard-only': 'Usa la tecla de Globo (no Derecha/Revés) justo cuando llegue la bola.',
-      gamepad: 'Pulsa Y / △ en lugar de los gatillos para lanzar la curva alta.',
-    },
-    getFeed: () => ({
-      x: 5.2,
-      y: 2.8,
-      z: 1.2,
-      vx: 0.32,
-      vy: 2.2,
-      vz: 15.6,
-      label: 'Pase · Globo',
-      dir: 'center',
-      playerPos: { x: 4.5, z: 18.5 },
-      guidePos: { x: 5.5, z: 18.4 },
-    }),
-  },
-  {
     id: 'effect',
-    index: 7,
+    index: 6,
     title: 'Efecto + (Cortada)',
     shortLabel: 'Efecto',
     shortGoal: 'Golpea con Efecto + para un bote bajo y corto',
@@ -310,7 +272,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   },
   {
     id: 'left_wall',
-    index: 8,
+    index: 7,
     title: 'Doble Pared',
     shortLabel: '2 Paredes',
     shortGoal: 'Apunta a la pared izquierda (mira cian) y golpea',
@@ -349,7 +311,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   },
   {
     id: 'jump_smash',
-    index: 9,
+    index: 8,
     title: 'Salto y Remate',
     shortLabel: 'Remate',
     shortGoal: 'Salta cuando la bola suba sobre tu cabeza y remata',
@@ -388,7 +350,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   },
   {
     id: 'dive_save',
-    index: 10,
+    index: 9,
     title: 'Salvar (Plancha)',
     shortLabel: 'Salvar',
     shortGoal: 'Lánzate al suelo para salvar la bola baja lateral',

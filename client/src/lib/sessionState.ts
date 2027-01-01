@@ -58,7 +58,7 @@ export const DEFAULT_SOLO_CONFIG: MatchConfig = {
   mode: '1v1',
   playTier: 'casual',
   ruleSet: 'olimpico',
-  ballType: 'olimpica',
+  ballType: 'preolimpica',
   format: 'quick7',
   botDifficulty: 'medio',
   timeLimitSec: 0,
@@ -69,13 +69,13 @@ export const DEFAULT_PRACTICE_CONFIG: PersistedPracticeConfig = {
   drill: 'mixed',
   difficulty: 'medio',
   ruleSet: 'olimpico',
-  ballType: 'olimpica',
+  ballType: 'preolimpica',
 };
 
 export const DEFAULT_LOBBY_DRAFT: PersistedLobbyDraft = {
   mode: '1v1',
   ruleSet: 'olimpico',
-  ballType: 'olimpica',
+  ballType: 'preolimpica',
   format: 'quick7',
   timeLimitSec: 0,
   isPublic: true,

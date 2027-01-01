@@ -29,6 +29,7 @@ import {
 } from '@frontenis/shared';
 import * as THREE from 'three';
 import { soundEngine } from '../lib/soundEngine';
+import { inspectWebGLGpu, type GpuInfo } from '../lib/gpuInfo';
 import type { CourtTheme, GraphicsQuality, LightingPreset } from '../lib/storage';
 import { BallRenderer } from './BallRenderer';
 import { applyRigPose, samplePoseForAction, updatePonytail } from './CharacterAnimator';
@@ -107,6 +108,21 @@ export class FrontenisScene {
   private footstepTimers = new Map<string, number>();
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
+  private contextLost = false;
+  private gpuInfo: GpuInfo;
+  private readonly handleContextLostBound = (e: Event) => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+  private readonly handleContextRestoredBound = () => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.gpuInfo = inspectWebGLGpu(this.renderer.getContext());
+    this.renderer.shadowMap.needsUpdate = true;
+    this.postProcessing?.invalidateGtaoCache();
+    this.setGraphicsQuality(this.graphicsQuality);
+    this.setLightingPreset(this.lightingPreset);
+  };
 
   private cameraMode: CameraMode = 'third-person';
   /** Ayudas visuales en cancha (mira, rebote predicho, zona de saque, indicador fuera de vista). */
@@ -262,9 +278,10 @@ export class FrontenisScene {
       antialias: this.graphicsQuality !== 'performance',
       powerPreference: 'high-performance',
     });
-    setMaxTextureAnisotropy(
-      this.graphicsQuality === 'performance' ? 1 : this.renderer.capabilities.getMaxAnisotropy(),
-    );
+    this.gpuInfo = inspectWebGLGpu(this.renderer.getContext());
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLostBound, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestoredBound, false);
+    setMaxTextureAnisotropy(this.getTargetAnisotropy(this.graphicsQuality));
     const initialPr = this.getTargetPixelRatio(this.graphicsQuality);
     this.renderer.setPixelRatio(initialPr);
     this.renderer.setSize(width, height);
@@ -336,6 +353,7 @@ export class FrontenisScene {
       width,
       height,
       this.graphicsQuality,
+      this.gpuInfo.tier,
     );
     this.setGraphicsQuality(this.graphicsQuality);
     this.setLightingPreset(this.lightingPreset);
@@ -400,7 +418,16 @@ export class FrontenisScene {
       onProgress?.({ progress: 90, stage: 'Afinando vista' });
       await yieldToPaint();
       if (aborted()) return abortAndDispose();
-      instance.renderer.compile(instance.scene, instance.camera);
+      if (typeof instance.renderer.compileAsync === 'function') {
+        try {
+          await instance.renderer.compileAsync(instance.scene, instance.camera);
+        } catch {
+          instance.renderer.compile(instance.scene, instance.camera);
+        }
+      } else {
+        instance.renderer.compile(instance.scene, instance.camera);
+      }
+      if (aborted()) return abortAndDispose();
       instance.renderIdleBackground(0);
 
       await yieldToPaint();
@@ -416,16 +443,25 @@ export class FrontenisScene {
     }
   }
 
+  private getTargetAnisotropy(quality: GraphicsQuality): number {
+    const maxCap = this.gpuInfo?.maxAnisotropy || this.renderer.capabilities.getMaxAnisotropy();
+    if (quality === 'performance') return 1;
+    if (quality === 'medium') return Math.min(maxCap, 4);
+    if (this.gpuInfo?.isDedicated) return Math.min(maxCap, 16);
+    return Math.min(maxCap, 8);
+  }
+
   private getTargetPixelRatio(quality: GraphicsQuality): number {
     const dpr = window.devicePixelRatio || 1;
+    const isDedicated = Boolean(this.gpuInfo?.isDedicated);
     if (quality === 'performance') {
       const w = Math.max(1, this.container.clientWidth);
       const scaleByWidth = w > 1280 ? 1280 / w : 0.75;
       return Math.max(0.58, Math.min(0.75, scaleByWidth));
     }
     if (quality === 'medium') return 1;
-    if (quality === 'high') return Math.min(dpr, 1.25);
-    return Math.min(dpr, 1.75);
+    if (quality === 'high') return Math.min(dpr, isDedicated ? 1.5 : 1.25);
+    return Math.min(dpr, isDedicated ? 2.0 : 1.75);
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
@@ -452,12 +488,12 @@ export class FrontenisScene {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
-    setMaxTextureAnisotropy(isPerf ? 1 : this.renderer.capabilities.getMaxAnisotropy());
+    setMaxTextureAnisotropy(this.getTargetAnisotropy(quality));
 
-    this.postProcessing.setQuality(quality);
+    this.postProcessing.setQuality(quality, this.gpuInfo.tier);
     this.postProcessing.setSize(width, height, pr);
-    this.court.setQuality(quality);
-    this.environment.setShadowQuality(quality);
+    this.court.setQuality(quality, this.gpuInfo.tier);
+    this.environment.setShadowQuality(quality, this.gpuInfo.tier, this.gpuInfo.maxTextureSize);
     this.particles.setEnabled(true);
     this.particles.setQuality(quality);
     this.ballRenderer.setQuality(quality);
@@ -1039,6 +1075,7 @@ export class FrontenisScene {
   }
 
   private renderWithPostProcessing(dt: number, sprintBlur: number): void {
+    if (this.contextLost || this.disposed) return;
     this.elapsedTime += dt;
     this.environment.update(dt);
     this.court.setRearWallCameraZ(this.camera.position.z);
@@ -2338,6 +2375,8 @@ export class FrontenisScene {
     this.environment?.dispose();
     this.postProcessing?.dispose();
     disposeProceduralTextures();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLostBound, false);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestoredBound, false);
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

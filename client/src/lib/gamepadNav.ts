@@ -83,6 +83,12 @@ function getFocusableIn(root: HTMLElement): HTMLElement[] {
 }
 
 function findActiveScope(): HTMLElement {
+  // Panel lateral enfocado explícitamente (ej. menú de práctica en modo mando)
+  const activePanel = document.querySelector<HTMLElement>('[data-pad-panel-active="true"]');
+  if (activePanel && getFocusableIn(activePanel).length > 0) {
+    return activePanel;
+  }
+
   const overlays = Array.from(document.querySelectorAll<HTMLElement>('div.fixed.inset-0')).filter(
     (el) => {
       if (el.hasAttribute('data-pad-overlay-ignore')) return false;
@@ -323,15 +329,7 @@ export class GamepadUINavigator {
   }
 
   private readActivePad(): Gamepad | null {
-    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-      return null;
-    }
-    try {
-      const pads = navigator.getGamepads() ?? [];
-      return Array.from(pads).find((p) => p && p.connected) ?? null;
-    } catch {
-      return null;
-    }
+    return gamepadManager.getActiveGamepad();
   }
 
   private snapshotButtons(pad: Gamepad): void {
@@ -447,13 +445,6 @@ export class GamepadUINavigator {
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastPollAt) / 1000));
     this.lastPollAt = now;
-
-    if (!this.opts.isConnected()) {
-      this.clearVisualFocus();
-      this.lastDir = null;
-      this.emitState({ active: false, hasTabs: false, canRotate3d: false, canSkip: false });
-      return;
-    }
 
     const pad = this.readActivePad();
     if (!pad) {

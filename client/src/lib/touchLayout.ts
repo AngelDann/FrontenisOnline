@@ -3,7 +3,6 @@ export type TouchControlId =
   | 'sprint'
   | 'forehand'
   | 'backhand'
-  | 'lob'
   | 'jump'
   | 'dive'
   | 'effect'
@@ -47,7 +46,6 @@ export const TOUCH_CONTROL_IDS: readonly TouchControlId[] = [
   'sprint',
   'forehand',
   'backhand',
-  'lob',
   'jump',
   'dive',
   'effect',
@@ -71,7 +69,6 @@ export const TOUCH_CONTROL_LABELS: Record<TouchControlId, string> = {
   sprint: 'Sprint',
   forehand: 'Derecha / Sacar',
   backhand: 'Revés',
-  lob: 'Globo',
   jump: 'Saltar',
   dive: 'Salvar',
   effect: 'Efecto +',
@@ -114,9 +111,8 @@ export const PHONE_LANDSCAPE_ITEMS: TouchItemsMap = {
   sprint:   { x: 12, y: 48, scale: 1.0, opacity: 1.0 },
   forehand: { x: 91, y: 80, scale: 1.0, opacity: 1.0 },
   backhand: { x: 78, y: 84, scale: 1.0, opacity: 1.0 },
-  lob:      { x: 80, y: 62, scale: 1.0, opacity: 1.0 },
   jump:     { x: 91, y: 56, scale: 1.0, opacity: 1.0 },
-  dive:     { x: 70, y: 70, scale: 1.0, opacity: 1.0 },
+  dive:     { x: 75, y: 65, scale: 1.0, opacity: 1.0 },
   effect:   { x: 89, y: 40, scale: 1.0, opacity: 1.0 },
   lookBack: { x: 76, y: 45, scale: 1.0, opacity: 1.0 },
 };
@@ -127,9 +123,8 @@ export const PHONE_PORTRAIT_ITEMS: TouchItemsMap = {
   sprint:   { x: 17, y: 71, scale: 1.0, opacity: 1.0 },
   forehand: { x: 87, y: 86, scale: 1.0, opacity: 1.0 },
   backhand: { x: 68, y: 89, scale: 1.0, opacity: 1.0 },
-  lob:      { x: 70, y: 77, scale: 1.0, opacity: 1.0 },
   jump:     { x: 88, y: 74, scale: 1.0, opacity: 1.0 },
-  dive:     { x: 52, y: 84, scale: 1.0, opacity: 1.0 },
+  dive:     { x: 68, y: 77, scale: 1.0, opacity: 1.0 },
   effect:   { x: 88, y: 63, scale: 1.0, opacity: 1.0 },
   lookBack: { x: 70, y: 66, scale: 1.0, opacity: 1.0 },
 };
@@ -140,9 +135,8 @@ export const TABLET_ITEMS: TouchItemsMap = {
   sprint:   { x: 11, y: 67, scale: 1.0, opacity: 1.0 },
   forehand: { x: 91, y: 84, scale: 1.0, opacity: 1.0 },
   backhand: { x: 81, y: 86, scale: 1.0, opacity: 1.0 },
-  lob:      { x: 82, y: 74, scale: 1.0, opacity: 1.0 },
   jump:     { x: 91, y: 71, scale: 1.0, opacity: 1.0 },
-  dive:     { x: 73, y: 78, scale: 1.0, opacity: 1.0 },
+  dive:     { x: 81, y: 74, scale: 1.0, opacity: 1.0 },
   effect:   { x: 90, y: 60, scale: 1.0, opacity: 1.0 },
   lookBack: { x: 80, y: 63, scale: 1.0, opacity: 1.0 },
 };

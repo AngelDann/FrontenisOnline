@@ -74,13 +74,6 @@ function renderControlPreview(id: TouchControlId) {
           <span className="text-[8.5px] font-black uppercase tracking-tight leading-none">Revés</span>
         </div>
       );
-    case 'lob':
-      return (
-        <div className="w-[50px] h-[50px] rounded-full border bg-slate-950/65 text-white border-white/55 backdrop-blur-md flex flex-col items-center justify-center pointer-events-none">
-          <ArrowUp className="w-4 h-4 stroke-[2.8]" />
-          <span className="text-[8px] font-black uppercase leading-none mt-0.5">Globo</span>
-        </div>
-      );
     case 'jump':
       return (
         <div className="w-[52px] h-[52px] rounded-full border-2 bg-slate-950/70 text-amber-300 border-amber-300/90 backdrop-blur-md flex flex-col items-center justify-center pointer-events-none">

@@ -6,6 +6,7 @@ interface CourtThemePickerProps {
   value: CourtTheme;
   onChange: (theme: CourtTheme) => void;
   disabled?: boolean;
+  showLabel?: boolean;
 }
 
 const THEME_ICON = {
@@ -17,7 +18,12 @@ const THEME_ICON = {
 } as const;
 
 /** Selector de cancha temática: 5 tarjetas con previsualización de color + icono. */
-export function CourtThemePicker({ value, onChange, disabled = false }: CourtThemePickerProps) {
+export function CourtThemePicker({
+  value,
+  onChange,
+  disabled = false,
+  showLabel = true,
+}: CourtThemePickerProps) {
   const active = COURT_THEME_INFO.find((t) => t.id === value) ?? COURT_THEME_INFO[0];
   return (
     <div className={disabled ? 'opacity-55' : ''}>
@@ -59,9 +65,11 @@ export function CourtThemePicker({ value, onChange, disabled = false }: CourtThe
           );
         })}
       </div>
-      <p className="mt-1.5 text-[11px] text-slate-400">
-        Cancha de <span className="font-bold text-slate-200">{active.label}</span> · {active.style}
-      </p>
+      {showLabel && (
+        <p className="mt-1.5 text-[11px] text-slate-400">
+          Cancha de <span className="font-bold text-slate-200">{active.label}</span> · {active.style}
+        </p>
+      )}
     </div>
   );
 }
