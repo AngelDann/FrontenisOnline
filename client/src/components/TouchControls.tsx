@@ -469,7 +469,10 @@ export function TouchControls({
       : '';
 
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none">
+    <div
+      data-pad-overlay-ignore="true"
+      className="fixed inset-0 z-20 pointer-events-none touch-none-deep select-none"
+    >
       {/* Zona táctil libre detrás de los botones: mueve la mira/cámara en 1P y 3P */}
       <div
         onPointerDown={handleAimDown}

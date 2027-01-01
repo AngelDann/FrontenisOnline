@@ -167,7 +167,7 @@ export function MainMenu({
           {/* Mando conectado (solo icono + tooltip) */}
           {gamepadConnected && (
             <div
-              className="w-9 h-9 rounded-full hud-glass border border-emerald-400/50 text-emerald-300 flex items-center justify-center"
+              className="w-8 h-8 sm:w-9 sm:h-9 [@media(max-height:520px)]:w-8 [@media(max-height:520px)]:h-8 rounded-full hud-glass border border-emerald-400/50 text-emerald-300 flex items-center justify-center shrink-0"
               title={gamepadName ?? 'Mando conectado'}
             >
               <Gamepad2 className="w-4 h-4" />
@@ -307,6 +307,7 @@ export function MainMenu({
         </div>
         <button
           type="button"
+          data-pad-autofocus="true"
           onClick={click(onSolo)}
           className="group w-full p-3.5 sm:p-4 [@media(max-height:520px)]:p-2.5 rounded-2xl [@media(max-height:520px)]:rounded-xl bg-limefront text-slate-950 text-left shadow-hud hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.99] transition flex items-center justify-between gap-3 animate-pulse-lime"
         >

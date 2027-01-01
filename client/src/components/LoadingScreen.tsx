@@ -137,6 +137,7 @@ export function LoadingScreen({
 
   return (
     <div
+      data-pad-overlay-ignore={status !== 'error' ? 'true' : undefined}
       role={status === 'error' ? 'alert' : 'status'}
       aria-live="polite"
       aria-busy={status === 'loading'}

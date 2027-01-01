@@ -345,9 +345,15 @@ export function SoundtrackModal({
 
         {/* Tabs */}
         <div className="shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 pt-3.5 pb-2 border-b border-white/10 bg-slate-950/30">
-          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-white/10">
+          <div
+            role="tablist"
+            aria-label="Banda sonora"
+            className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-white/10"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'tracks'}
               onClick={() => {
                 soundEngine.playUiClick();
                 setTab('tracks');
@@ -362,6 +368,8 @@ export function SoundtrackModal({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === 'credits'}
               onClick={() => {
                 soundEngine.playUiClick();
                 setTab('credits');

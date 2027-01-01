@@ -674,9 +674,15 @@ export function LobbyScreen({
           {/* Panel unificado: Chat | Gradas y Cola (sin apilar ambos bloques) */}
           {showQueueTab ? (
             <div className="space-y-2">
-              <div className="inline-flex p-1 rounded-xl bg-slate-900/75 border border-white/10 gap-1">
+              <div
+                role="tablist"
+                aria-label="Panel de sala"
+                className="inline-flex p-1 rounded-xl bg-slate-900/75 border border-white/10 gap-1"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeSideTab === 'chat'}
                   onClick={() => {
                     soundEngine.playUiClick();
                     setRoomSideTab('chat');
@@ -697,6 +703,8 @@ export function LobbyScreen({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={activeSideTab === 'queue'}
                   onClick={() => {
                     soundEngine.playUiClick();
                     setRoomSideTab('queue');

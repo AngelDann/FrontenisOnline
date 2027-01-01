@@ -77,12 +77,20 @@ const KEYUP_BLOCKED_CODES = new Set<string>([
 export function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    tag === 'SELECT' ||
-    target.isContentEditable
-  );
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) return true;
+  if (tag === 'INPUT') {
+    const type = (target as HTMLInputElement).type?.toLowerCase() ?? 'text';
+    return (
+      type !== 'range' &&
+      type !== 'checkbox' &&
+      type !== 'radio' &&
+      type !== 'button' &&
+      type !== 'submit' &&
+      type !== 'reset' &&
+      type !== 'color'
+    );
+  }
+  return false;
 }
 
 function isInteractiveControl(target: EventTarget | null): boolean {

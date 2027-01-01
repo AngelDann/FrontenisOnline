@@ -258,7 +258,15 @@ export function GameHUD({
     state.ball.hitFrontis &&
     localPlayer !== undefined;
   const requiredSide = showSideCue
-    ? getRequiredSwingSide(state.ball.x, localPlayer.x)
+    ? getRequiredSwingSide(
+        state.ball.x,
+        localPlayer.x,
+        undefined,
+        localPlayer.facingX,
+        localPlayer.facingZ,
+        state.ball.z,
+        localPlayer.z,
+      )
     : 'either';
 
   const wrongSideActive = Boolean(localPlayer && localPlayer.wrongSideTimer > 0 && localPlayer.expectedSide);

@@ -186,6 +186,7 @@ export function MatchIntroOverlay({
 
           <button
             type="button"
+            data-pad-skip="true"
             onClick={onSkip}
             disabled={waitingForOthers}
             className={`pointer-events-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-bold transition backdrop-blur-md ${

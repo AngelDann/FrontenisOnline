@@ -171,6 +171,19 @@ export function LoadoutScreen({
     }
   };
 
+  // Rotación del escenario 3D mediante el stick derecho (RS) del mando
+  useEffect(() => {
+    const onPadRotate = (e: Event) => {
+      if (tab === 'court') return;
+      const dx = (e as CustomEvent<{ dx: number }>).detail?.dx ?? 0;
+      if (Math.abs(dx) > 0.0001) {
+        setUserYaw((y) => y + dx);
+      }
+    };
+    window.addEventListener('frontenis:gamepad-rotate', onPadRotate);
+    return () => window.removeEventListener('frontenis:gamepad-rotate', onPadRotate);
+  }, [tab]);
+
   const switchTab = (next: LoadoutTab) => {
     soundEngine.playUiClick();
     setHoveredChar(null);
@@ -213,7 +226,11 @@ export function LoadoutScreen({
         </div>
 
         {/* Pestañas con contador de elementos disponibles */}
-        <div className="flex-1 sm:flex-initial min-w-0 flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl hud-glass shadow-hud">
+        <div
+          role="tablist"
+          aria-label="Categorías de equipamiento"
+          className="flex-1 sm:flex-initial min-w-0 flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl hud-glass shadow-hud"
+        >
           {(
             [
               {
@@ -244,6 +261,8 @@ export function LoadoutScreen({
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => switchTab(id)}
                 className={`flex-1 sm:flex-initial justify-center h-8 sm:h-9 px-1.5 sm:px-3 md:px-4 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 min-w-0 ${
                   active
@@ -293,6 +312,7 @@ export function LoadoutScreen({
       <div className="flex-1 min-h-0 my-1.5 sm:my-3 [@media(max-height:520px)]:my-1.5 flex flex-col [@media(max-height:520px)]:grid [@media(max-height:520px)]:grid-cols-[184px_1fr_210px] sm:[@media(max-height:520px)]:grid-cols-[196px_1fr_220px] lg:grid lg:grid-cols-[310px_1fr_310px] gap-2 sm:gap-4 [@media(max-height:520px)]:gap-2 items-stretch overflow-hidden">
         {/* ESCENARIO CENTRAL 3D INTERACTIVO */}
         <div
+          data-pad-rotate-stage={tab !== 'court' ? 'true' : undefined}
           onPointerDown={handleStagePointerDown}
           onPointerMove={handleStagePointerMove}
           onPointerUp={handleStagePointerUp}

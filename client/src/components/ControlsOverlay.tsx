@@ -90,9 +90,15 @@ export function ControlsOverlay({
             Controles
           </span>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-950/75 border border-white/10">
+          <div
+            role="tablist"
+            aria-label="Tipo de controles"
+            className="flex items-center gap-1 p-0.5 rounded-xl bg-slate-950/75 border border-white/10"
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={view === 'touch'}
               onClick={() => setView('touch')}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
                 view === 'touch'
@@ -105,6 +111,8 @@ export function ControlsOverlay({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={view === 'standard'}
               onClick={() => setView('standard')}
               className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
                 view === 'standard'

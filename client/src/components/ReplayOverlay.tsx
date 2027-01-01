@@ -254,6 +254,7 @@ export function ReplayOverlay({
 
         <button
           type="button"
+          data-pad-skip="true"
           onClick={onSkip}
           disabled={waitingForOthers}
           className={`ml-auto pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full sm:rounded-xl border font-sans text-xs font-bold tracking-normal transition backdrop-blur-md active:scale-95 ${

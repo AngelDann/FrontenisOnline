@@ -85,8 +85,47 @@ export class GamepadManager {
   private activeRumblePriority = 0;
   private patternTimers: number[] = [];
 
-  private onConnectedBound = () => this.refreshInfo();
-  private onDisconnectedBound = () => this.refreshInfo();
+  private onConnectedBound = (e: GamepadEvent) => {
+    if (e.gamepad && e.gamepad.connected) {
+      this.activePadIndex = e.gamepad.index;
+      const cur = e.gamepad.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.25)));
+      this.prevButtons.set(e.gamepad.index, cur);
+    }
+    this.refreshInfo(e.gamepad);
+  };
+  private onDisconnectedBound = (e: GamepadEvent) => {
+    if (e.gamepad) {
+      this.prevButtons.delete(e.gamepad.index);
+      this.prevLtHeld.delete(e.gamepad.index);
+      this.prevRtHeld.delete(e.gamepad.index);
+      if (this.activePadIndex === e.gamepad.index) {
+        this.activePadIndex = null;
+      }
+    }
+    this.refreshInfo();
+  };
+  private edgeSuppressUntil = 0;
+
+  /**
+   * Sincroniza el estado actual de botones y suprime flancos brevemente para evitar
+   * que pulsar A/B/Start en un menú dispare una acción inmediata en la cancha.
+   */
+  public syncButtons(suppressMs = 180): void {
+    const pads = this.getPads();
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      this.prevButtons.set(
+        pad.index,
+        pad.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.25))),
+      );
+      this.prevLtHeld.set(pad.index, (pad.buttons[6]?.value ?? 0) >= TRIGGER_PRESS_THRESHOLD);
+      this.prevRtHeld.set(pad.index, (pad.buttons[7]?.value ?? 0) >= TRIGGER_PRESS_THRESHOLD);
+    }
+    if (suppressMs > 0) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      this.edgeSuppressUntil = Math.max(this.edgeSuppressUntil, now + suppressMs);
+    }
+  }
 
   public setVibrationEnabled(enabled: boolean): void {
     this.vibrationEnabled = enabled;
@@ -137,14 +176,14 @@ export class GamepadManager {
     return first;
   }
 
-  public getInfo(): GamepadInfo {
-    const pad = this.findActivePad();
+  public getInfo(hintPad?: Gamepad): GamepadInfo {
+    const pad = this.findActivePad() ?? (hintPad && hintPad.connected ? hintPad : null);
     if (!pad) return { connected: false, name: null };
     return { connected: true, name: cleanPadName(pad.id) };
   }
 
-  public refreshInfo(): void {
-    const next = this.getInfo();
+  public refreshInfo(hintPad?: Gamepad): void {
+    const next = this.getInfo(hintPad);
     if (next.connected !== this.lastInfo.connected || next.name !== this.lastInfo.name) {
       this.lastInfo = next;
       for (const cb of this.listeners) {
@@ -206,8 +245,10 @@ export class GamepadManager {
 
     const prev = this.prevButtons.get(pad.index) ?? [];
     const cur = pad.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.25)));
-    const justPressed = (idx: number) => Boolean(cur[idx] && !prev[idx]);
-    const justReleased = (idx: number) => Boolean(!cur[idx] && prev[idx]);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const edgesSuppressed = nowMs < this.edgeSuppressUntil;
+    const justPressed = (idx: number) => !edgesSuppressed && Boolean(cur[idx] && !prev[idx]);
+    const justReleased = (idx: number) => !edgesSuppressed && Boolean(!cur[idx] && prev[idx]);
     this.prevButtons.set(pad.index, cur);
 
     // Gatillos analógicos con histéresis limpia (LT = Revés, RT = Derecha)
@@ -217,10 +258,10 @@ export class GamepadManager {
     const wasRt = this.prevRtHeld.get(pad.index) ?? false;
     const ltHeld = wasLt ? ltVal > TRIGGER_RELEASE_THRESHOLD : ltVal >= TRIGGER_PRESS_THRESHOLD;
     const rtHeld = wasRt ? rtVal > TRIGGER_RELEASE_THRESHOLD : rtVal >= TRIGGER_PRESS_THRESHOLD;
-    const ltJustPressed = ltHeld && !wasLt;
-    const rtJustPressed = rtHeld && !wasRt;
-    const ltJustReleased = !ltHeld && wasLt;
-    const rtJustReleased = !rtHeld && wasRt;
+    const ltJustPressed = !edgesSuppressed && ltHeld && !wasLt;
+    const rtJustPressed = !edgesSuppressed && rtHeld && !wasRt;
+    const ltJustReleased = !edgesSuppressed && !ltHeld && wasLt;
+    const rtJustReleased = !edgesSuppressed && !rtHeld && wasRt;
     this.prevLtHeld.set(pad.index, ltHeld);
     this.prevRtHeld.set(pad.index, rtHeld);
 

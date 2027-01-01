@@ -187,6 +187,8 @@ export class InputController {
   };
   private onTouchStartWindowBound = () => {
     this.lastTouchTime = performance.now();
+    // Si el mando está activo como prioridad, no dejar que un toque incidental en UI/móvil secuestre la mira
+    if (!this.touchModeEnabled || this.scheme === 'gamepad') return;
     this.touchActive = true;
     this.hasMousePos = false;
   };
@@ -214,6 +216,12 @@ export class InputController {
 
   public setScheme(scheme: ControlScheme): void {
     this.scheme = scheme;
+    if (scheme === 'gamepad') {
+      this.touchActive = false;
+      this.touchAimActive = false;
+      this.hasMousePos = false;
+      this.padAimActive = true;
+    }
   }
 
   public setTouchMode(active: boolean): void {
@@ -221,6 +229,10 @@ export class InputController {
     if (active) {
       this.touchActive = true;
       this.hasMousePos = false;
+    } else {
+      this.touchActive = false;
+      this.touchAimActive = false;
+      this.clearTouchState();
     }
   }
 
@@ -1206,11 +1218,15 @@ export class InputController {
       this.cancelCharge();
     }
 
-    const useTouchMove = Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.01;
+    const useTouchMove = !pad.connected && Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.01;
     const usePadMove =
-      !useTouchMove &&
-      (this.scheme === 'gamepad' ||
-        (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01)));
+      this.scheme === 'gamepad' ||
+      (pad.connected && (Math.abs(pad.moveX) > 0.01 || Math.abs(pad.moveZ) > 0.01));
+    const useTouchMoveFallback =
+      pad.connected &&
+      this.scheme !== 'gamepad' &&
+      !usePadMove &&
+      Math.hypot(this.touchMoveX, this.touchMoveZ) > 0.01;
     const usePadAim =
       this.scheme === 'gamepad' || (pad.connected && this.padAimActive);
 
@@ -1218,12 +1234,16 @@ export class InputController {
       ? this.touchMoveX
       : usePadMove && (Math.abs(pad.moveX) > 0.01 || this.scheme === 'gamepad')
         ? pad.moveX
-        : keyMoveX;
+        : useTouchMoveFallback
+          ? this.touchMoveX
+          : keyMoveX;
     let moveZ = useTouchMove
       ? this.touchMoveZ
       : usePadMove && (Math.abs(pad.moveZ) > 0.01 || this.scheme === 'gamepad')
         ? pad.moveZ
-        : keyMoveZ;
+        : useTouchMoveFallback
+          ? this.touchMoveZ
+          : keyMoveZ;
 
     // Orientar movimiento según cámara en 1P o cuando la cámara 3P está girada/orbitada
     const effYaw = wrapAngle(this.camYaw + this.lookBackBlend * Math.PI);
@@ -1253,6 +1273,20 @@ export class InputController {
         aimDirX = this.mouseAimDirX;
         aimDirY = this.mouseAimDirY;
         aimDirZ = this.mouseAimDirZ;
+      }
+    } else if (this.scheme === 'gamepad' && usePadAim && this.cameraMode !== 'first-person') {
+      aimX = this.padAimX;
+      aimY = this.padAimY;
+      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
+        aimWall = 'left_wall';
+        aimWallZ = this.padAimWallZ;
+      }
+    } else if (usePadAim && this.cameraMode !== 'first-person' && this.padAimActive) {
+      aimX = this.padAimX;
+      aimY = this.padAimY;
+      if (allowLeftWall && this.padAimWall === 'left_wall' && this.localPlayerZ > 2.2) {
+        aimWall = 'left_wall';
+        aimWallZ = this.padAimWallZ;
       }
     } else if (this.touchActive && !this.touchAimActive) {
       aimX = this.touchAimX;
@@ -1325,6 +1359,8 @@ export class InputController {
         : allowLeftWall && aimWall === 'left_wall'
           ? 'left_wall'
           : 'frontis';
+    // Voltear el cuerpo al pulsar "Ver atrás" o girar la cámara fuera del ángulo de vistazo natural (±60°)
+    const lookYaw = this.lookBackBlend > 0.02 || Math.abs(effYaw) > 1.05 ? effYaw : undefined;
 
     return {
       moveX,
@@ -1334,6 +1370,7 @@ export class InputController {
       aimWall: resolvedAimWall,
       aimWallZ: resolvedAimWall === 'left_wall' ? aimWallZ : 0,
       ...(resolvedAimWall === 'free' ? { aimDirX, aimDirY, aimDirZ } : {}),
+      ...(lookYaw !== undefined ? { lookYaw } : {}),
       sprintHeld,
       jumpRequested,
       diveRequested,

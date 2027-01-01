@@ -300,6 +300,7 @@ export interface PlayerInput {
   aimDirX?: number; // dirección 3D normalizada cuando aimWall === 'free'
   aimDirY?: number;
   aimDirZ?: number;
+  lookYaw?: number; // orientación horizontal del cuerpo en radianes (0 = frontis -Z, ±π = atrás +Z)
   sprintHeld?: boolean; // true mientras mantiene botón de correr (Sprint)
   jumpRequested?: boolean; // true al pulsar Espacio para saltar y rematar en el aire
   diveRequested?: boolean; // true al pulsar C para lanzarse al suelo y salvar una pelota baja

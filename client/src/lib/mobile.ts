@@ -36,7 +36,12 @@ export function useIsTouchDevice(): boolean {
   return isTouch;
 }
 
-export function shouldShowTouchControls(mode: TouchControlsMode, isTouchDevice: boolean): boolean {
+export function shouldShowTouchControls(
+  mode: TouchControlsMode,
+  isTouchDevice: boolean,
+  gamepadPriority = false,
+): boolean {
+  if (gamepadPriority) return false;
   if (mode === 'on') return true;
   if (mode === 'off') return false;
   return isTouchDevice;

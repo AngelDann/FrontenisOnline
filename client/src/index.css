@@ -354,3 +354,18 @@
     transform: translateX(100%);
   }
 }
+
+/* Indicador visual nítido de foco cuando se navega la UI con mando */
+:root[data-gamepad-nav='true'] [data-pad-focus='true'] {
+  outline: 2.5px solid #d9ff3f !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 5px rgba(217, 255, 63, 0.22),
+    0 0 18px rgba(217, 255, 63, 0.45) !important;
+  position: relative;
+  z-index: 2;
+}
+
+:root[data-gamepad-nav='true'] [data-pad-focus='true']:focus-visible {
+  outline: 2.5px solid #d9ff3f !important;
+}

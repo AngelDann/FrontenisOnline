@@ -176,6 +176,7 @@ export function PauseModal({
         <div className="space-y-2">
           <button
             type="button"
+            data-pad-autofocus="true"
             onClick={act(onResume)}
             className="w-full py-2.5 rounded-xl bg-limefront text-slate-950 font-display font-bold text-sm flex items-center justify-center gap-2 hover:brightness-110 transition"
           >

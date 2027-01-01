@@ -59,6 +59,7 @@ import {
   computeShotVelocity,
   createInitialBall,
   evaluateShotQuality,
+  getPreferredSwingSide,
   getRequiredSwingSide,
   predictNextBounce,
   speedToKmh,
@@ -297,6 +298,10 @@ export class FrontenisMatchEngine {
       aimDirX: input.aimDirX !== undefined ? clamp(input.aimDirX, -1, 1) : undefined,
       aimDirY: input.aimDirY !== undefined ? clamp(input.aimDirY, -1, 1) : undefined,
       aimDirZ: input.aimDirZ !== undefined ? clamp(input.aimDirZ, -1, 1) : undefined,
+      lookYaw:
+        input.lookYaw !== undefined && Number.isFinite(input.lookYaw)
+          ? clamp(input.lookYaw, -Math.PI * 2, Math.PI * 2)
+          : undefined,
       sprintHeld: Boolean(input.sprintHeld),
       jumpRequested: false,
       diveRequested: false,
@@ -344,9 +349,25 @@ export class FrontenisMatchEngine {
             airborne: true,
           });
           if (this.state.phase === 'rally') {
+            const effFx =
+              input.lookYaw !== undefined && Number.isFinite(input.lookYaw)
+                ? -Math.sin(input.lookYaw)
+                : player.facingX;
+            const effFz =
+              input.lookYaw !== undefined && Number.isFinite(input.lookYaw)
+                ? -Math.cos(input.lookYaw)
+                : player.facingZ;
             player.swingTimer = SWING_ANIM_DURATION;
             player.swingSide =
-              input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
+              input.swingSide ??
+              getPreferredSwingSide(
+                this.state.ball.x,
+                player.x,
+                effFx,
+                effFz,
+                this.state.ball.z,
+                player.z,
+              );
             player.swingType = input.shotRequest;
             player.lastSwingQuality = 'remate';
             player.chargeActive = false;
@@ -365,9 +386,25 @@ export class FrontenisMatchEngine {
         // Disparar la animación visual completa de Derecha/Revés al instante
         if (this.state.phase === 'rally') {
           if (player && player.hitCooldown <= 0) {
+            const effFx =
+              input.lookYaw !== undefined && Number.isFinite(input.lookYaw)
+                ? -Math.sin(input.lookYaw)
+                : player.facingX;
+            const effFz =
+              input.lookYaw !== undefined && Number.isFinite(input.lookYaw)
+                ? -Math.cos(input.lookYaw)
+                : player.facingZ;
             player.swingTimer = SWING_ANIM_DURATION;
             player.swingSide =
-              input.swingSide ?? (this.state.ball.x >= player.x ? 'forehand' : 'backhand');
+              input.swingSide ??
+              getPreferredSwingSide(
+                this.state.ball.x,
+                player.x,
+                effFx,
+                effFz,
+                this.state.ball.z,
+                player.z,
+              );
             player.swingType = input.shotRequest;
             player.chargeActive = false;
             player.chargeLevel = 0;
@@ -1063,8 +1100,14 @@ export class FrontenisMatchEngine {
                 dirX = bx / bLen;
                 dirZ = bz / bLen;
               } else {
-                dirX = 0;
-                dirZ = -1;
+                const fLen = Math.hypot(player.facingX, player.facingZ);
+                if (fLen > 0.05) {
+                  dirX = player.facingX / fLen;
+                  dirZ = player.facingZ / fLen;
+                } else {
+                  dirX = 0;
+                  dirZ = -1;
+                }
               }
             }
             const currentSpeed = Math.hypot(player.vx, player.vz);
@@ -1080,7 +1123,14 @@ export class FrontenisMatchEngine {
             player.sprinting = false;
             player.chargeActive = false;
             player.chargeLevel = 0;
-            player.swingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
+            player.swingSide = getPreferredSwingSide(
+              state.ball.x,
+              player.x,
+              player.facingX,
+              player.facingZ,
+              state.ball.z,
+              player.z,
+            );
             player.vx = dirX * launchSpeed;
             player.vz = dirZ * launchSpeed;
             this.shotBuffers.delete(player.id);
@@ -1344,12 +1394,17 @@ export class FrontenisMatchEngine {
         if (player.x > COURT_WIDTH - 0.6) player.x = COURT_WIDTH - 0.6;
       }
 
-      // Orientación mirando hacia el frontis ligeramente girada por desplazamiento
-      const fx = clamp(player.vx * 0.08, -0.45, 0.45);
-      const fz = -1;
-      const flen = Math.hypot(fx, fz);
-      player.facingX = fx / flen;
-      player.facingZ = fz / flen;
+      // Orientación del personaje: sigue la cámara al voltear/ver atrás, o mira al frontis con leve giro lateral
+      if (input.lookYaw !== undefined && Number.isFinite(input.lookYaw)) {
+        player.facingX = -Math.sin(input.lookYaw);
+        player.facingZ = -Math.cos(input.lookYaw);
+      } else {
+        const fx = clamp(player.vx * 0.08, -0.45, 0.45);
+        const fz = -1;
+        const flen = Math.hypot(fx, fz);
+        player.facingX = fx / flen;
+        player.facingZ = fz / flen;
+      }
     }
 
     // Separación suave entre jugadores para evitar superposiciones
@@ -1441,7 +1496,14 @@ export class FrontenisMatchEngine {
             state.ball.y >= DIVE_MIN_BALL_Y &&
             state.ball.y <= DIVE_MAX_BALL_Y + ballPhys.radius * 0.6;
           if (inDiveLowHitbox) {
-            const diveSide: SwingSide = state.ball.x >= player.x ? 'forehand' : 'backhand';
+            const diveSide: SwingSide = getPreferredSwingSide(
+              state.ball.x,
+              player.x,
+              player.facingX,
+              player.facingZ,
+              state.ball.z,
+              player.z,
+            );
             player.diveSwingUsed = true;
             this.shotBuffers.delete(player.id);
             this.executeShot(
@@ -1495,11 +1557,17 @@ export class FrontenisMatchEngine {
         }
 
         if (state.ball.hitFrontis && inReach) {
+          const defaultSide = getPreferredSwingSide(
+            state.ball.x,
+            player.x,
+            player.facingX,
+            player.facingZ,
+            state.ball.z,
+            player.z,
+          );
           const requestedSide: SwingSide = isDiveAttempt
-            ? state.ball.x >= player.x
-              ? 'forehand'
-              : 'backhand'
-            : buffered.side ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
+            ? defaultSide
+            : buffered.side ?? defaultSide;
           const requiredSide = getRequiredSwingSide(
             state.ball.x,
             player.x,
@@ -1508,6 +1576,10 @@ export class FrontenisMatchEngine {
               : isAerialAttempt
                 ? JUMP_SMASH_CENTER_TOLERANCE
                 : undefined,
+            player.facingX,
+            player.facingZ,
+            state.ball.z,
+            player.z,
           );
 
           if (!isDiveAttempt && requiredSide !== 'either' && requestedSide !== requiredSide) {
@@ -1763,7 +1835,15 @@ export class FrontenisMatchEngine {
       : 1.0) * mods.powerMult;
 
     const swingSide: SwingSide =
-      requestedSide ?? (state.ball.x >= player.x ? 'forehand' : 'backhand');
+      requestedSide ??
+      getPreferredSwingSide(
+        state.ball.x,
+        player.x,
+        player.facingX,
+        player.facingZ,
+        state.ball.z,
+        player.z,
+      );
     const distXZ = Math.hypot(state.ball.x - player.x, state.ball.z - player.z);
     const quality = evaluateShotQuality({
       isServe,

@@ -90,20 +90,53 @@ export function frontisPointToAim(x: number, y: number): { aimX: number; aimY: n
 }
 
 /**
- * Determina el lado obligatorio del golpe según la posición horizontal de la pelota respecto al jugador.
- * - Pelota a la derecha (> +0.28 m): Derecha ('forehand')
- * - Pelota a la izquierda (< -0.28 m): Revés ('backhand')
- * - Centro (±0.28 m): cualquiera ('either')
+ * Determina el lado obligatorio del golpe según la posición relativa de la pelota
+ * respecto a la orientación actual del jugador.
+ * - Pelota a la derecha (> +centerTolerance): Derecha ('forehand')
+ * - Pelota a la izquierda (< -centerTolerance): Revés ('backhand')
+ * - Centro (±centerTolerance): cualquiera ('either')
  */
 export function getRequiredSwingSide(
   ballX: number,
   playerX: number,
   centerTolerance = SWING_SIDE_CENTER_TOLERANCE,
+  facingX = 0,
+  facingZ = -1,
+  ballZ = 0,
+  playerZ = 0,
 ): SwingSide | 'either' {
-  const relX = ballX - playerX;
-  if (relX > centerTolerance) return 'forehand';
-  if (relX < -centerTolerance) return 'backhand';
+  const fLen = Math.hypot(facingX, facingZ);
+  let rightX = 1;
+  let rightZ = 0;
+  if (fLen > 1e-4) {
+    const nx = facingX / fLen;
+    const nz = facingZ / fLen;
+    // En postura normal hacia el frontis (solo inclinación leve por strafe ≤ ~25°), mantener eje horizontal puro
+    if (nz > -0.85) {
+      rightX = -nz;
+      rightZ = nx;
+    }
+  }
+  const relRight = (ballX - playerX) * rightX + (ballZ - playerZ) * rightZ;
+  if (relRight > centerTolerance) return 'forehand';
+  if (relRight < -centerTolerance) return 'backhand';
   return 'either';
+}
+
+/**
+ * Devuelve el lado natural (sin zona neutral central) respecto a la orientación del jugador.
+ */
+export function getPreferredSwingSide(
+  ballX: number,
+  playerX: number,
+  facingX = 0,
+  facingZ = -1,
+  ballZ = 0,
+  playerZ = 0,
+): SwingSide {
+  return getRequiredSwingSide(ballX, playerX, 0, facingX, facingZ, ballZ, playerZ) === 'backhand'
+    ? 'backhand'
+    : 'forehand';
 }
 
 export function createInitialBall(x: number, y: number, z: number): BallState {

@@ -159,6 +159,7 @@ export function ScreenTransitionOverlay({ active, stage }: ScreenTransitionOverl
     return (
       <div
         key={active.key}
+        data-pad-overlay-ignore="true"
         aria-hidden="true"
         className={`fixed inset-0 z-[90] overflow-hidden select-none flex items-center justify-center ${
           blockInput ? 'pointer-events-auto' : 'pointer-events-none'
@@ -250,6 +251,7 @@ export function ScreenTransitionOverlay({ active, stage }: ScreenTransitionOverl
   return (
     <div
       key={active.key}
+      data-pad-overlay-ignore="true"
       aria-hidden="true"
       className={`fixed inset-0 z-[90] overflow-hidden select-none ${
         blockInput ? 'pointer-events-auto' : 'pointer-events-none'
