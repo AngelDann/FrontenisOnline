@@ -419,6 +419,10 @@ export default function App() {
       }
       return { ...s, playTier: tier };
     });
+    if (screenRef.current === 'playing_practice' && localEngineRef.current) {
+      localEngineRef.current.state.config.playTier = tier;
+      setMatchState(localEngineRef.current.getSnapshot());
+    }
   }, []);
 
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -3698,6 +3702,7 @@ export default function App() {
       const wallOnly = subMode !== 'bot';
       const config: MatchConfig = {
         mode: '1v1',
+        playTier: resolvePlayTier(settingsRef.current.playTier),
         ruleSet,
         ballType: resolveBallType(ballType),
         format: 'quick7',
@@ -4508,6 +4513,7 @@ export default function App() {
           subMode={practiceSubMode}
           drill={practiceDrill}
           botDifficulty={practiceDifficulty}
+          playTier={activePlayTier}
           ruleSet={practiceRuleSet}
           ballType={practiceBallType}
           rallyCount={matchState.rallyCount}
@@ -4543,6 +4549,7 @@ export default function App() {
               localEngineRef.current.state.config.botDifficulty = diff;
             }
           }}
+          onChangePlayTier={handleChangePlayTier}
           onChangeRuleSet={(rs) => {
             practiceRuleSetRef.current = rs;
             setPracticeRuleSet(rs);

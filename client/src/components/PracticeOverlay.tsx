@@ -3,6 +3,7 @@ import {
   type BallType,
   type BotDifficulty,
   type ControlScheme,
+  type PlayTier,
   type RuleSet,
 } from '@frontenis/shared';
 import {
@@ -11,7 +12,9 @@ import {
   ChevronUp,
   Play,
   RotateCcw,
+  Sparkles,
   Target,
+  Trophy,
   X,
   Zap,
 } from 'lucide-react';
@@ -27,6 +30,7 @@ interface PracticeOverlayProps {
   subMode: PracticeSubMode;
   drill: PracticeDrill;
   botDifficulty: BotDifficulty;
+  playTier: PlayTier;
   ruleSet: RuleSet;
   ballType: BallType;
   rallyCount: number;
@@ -35,6 +39,7 @@ interface PracticeOverlayProps {
   onChangeSubMode: (mode: PracticeSubMode) => void;
   onChangeDrill: (drill: PracticeDrill) => void;
   onChangeDifficulty: (diff: BotDifficulty) => void;
+  onChangePlayTier: (tier: PlayTier) => void;
   onChangeRuleSet: (ruleSet: RuleSet) => void;
   onChangeBallType: (ballType: BallType) => void;
   onResetServe: () => void;
@@ -67,6 +72,7 @@ export function PracticeOverlay({
   subMode,
   drill,
   botDifficulty,
+  playTier,
   ruleSet,
   ballType,
   rallyCount,
@@ -75,6 +81,7 @@ export function PracticeOverlay({
   onChangeSubMode,
   onChangeDrill,
   onChangeDifficulty,
+  onChangePlayTier,
   onChangeRuleSet,
   onChangeBallType,
   onResetServe,
@@ -262,6 +269,40 @@ export function PracticeOverlay({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Categoría: Casual / Competitivo */}
+            <div className="grid grid-cols-2 gap-1" role="radiogroup" aria-label="Modo de juego">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={playTier === 'casual'}
+                onClick={act(() => onChangePlayTier('casual'))}
+                title="Casual: stats activos y ayudas opcionales"
+                className={`py-1 px-1.5 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1 transition ${
+                  playTier === 'casual'
+                    ? 'bg-limefront/20 text-limefront border-limefront/55'
+                    : 'bg-slate-900/45 text-slate-400 border-white/10 hover:text-white'
+                }`}
+              >
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span>Casual</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={playTier === 'competitive'}
+                onClick={act(() => onChangePlayTier('competitive'))}
+                title="Competitivo: solo cosmético y sin ayudas"
+                className={`py-1 px-1.5 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1 transition ${
+                  playTier === 'competitive'
+                    ? 'bg-amber-400/20 text-amber-200 border-amber-400/60'
+                    : 'bg-slate-900/45 text-slate-400 border-white/10 hover:text-white'
+                }`}
+              >
+                <Trophy className="w-3 h-3 shrink-0" />
+                <span>Competitivo</span>
+              </button>
             </div>
 
             {/* Reglamento */}
