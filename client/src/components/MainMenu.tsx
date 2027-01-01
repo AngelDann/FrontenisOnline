@@ -16,10 +16,12 @@ import {
   GraduationCap,
   Lightbulb,
   ListMusic,
+  Lock,
   LogIn,
   Music,
   Pause,
   Play,
+  Radio,
   Settings,
   SkipBack,
   SkipForward,
@@ -37,6 +39,7 @@ import { getLightingPresetInfo } from '../lib/lightingPresets';
 import { soundEngine } from '../lib/soundEngine';
 import type { CourtTheme, LightingPreset } from '../lib/storage';
 import { AvatarBadge } from './AvatarBadge';
+import { ToggleSwitch } from './InputGlyph';
 import type { LoadoutTab } from './LoadoutScreen';
 import { PlayTierPicker } from './PlayTierPicker';
 import { RankBadge } from './RankBadge';
@@ -50,6 +53,9 @@ interface MainMenuProps {
   playTier: PlayTier;
   onChangePlayTier: (tier: PlayTier) => void;
   onOpenTierInfo: () => void;
+  positioningAssist: boolean;
+  onTogglePositioningAssist: (enabled: boolean) => void;
+  onOpenAntennaInfo: () => void;
   serverOnline: boolean;
   pingMs: number | null;
   lightingPreset: LightingPreset;
@@ -85,6 +91,9 @@ export function MainMenu({
   playTier,
   onChangePlayTier,
   onOpenTierInfo,
+  positioningAssist,
+  onTogglePositioningAssist,
+  onOpenAntennaInfo,
   serverOnline,
   pingMs,
   lightingPreset,
@@ -303,6 +312,83 @@ export function MainMenu({
             onChange={onChangePlayTier}
             onOpenInfo={onOpenTierInfo}
             compact
+          />
+        </div>
+
+        {/* Banner compacto de Antena de Ayuda (clic explica, switch activa/apaga al instante) */}
+        <div
+          className={`flex items-center justify-between gap-2.5 px-3 py-2 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 rounded-2xl [@media(max-height:520px)]:rounded-xl hud-glass border transition ${
+            playTier === 'competitive'
+              ? 'border-amber-400/35'
+              : positioningAssist
+                ? 'border-limefront/45 shadow-[0_0_18px_rgba(217,255,63,0.12)]'
+                : 'border-white/15'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={click(onOpenAntennaInfo)}
+            className="flex items-center gap-2.5 min-w-0 flex-1 text-left group"
+            title="¿Cómo funciona la Antena de ayuda?"
+          >
+            <span
+              className={`w-8 h-8 [@media(max-height:520px)]:w-7 [@media(max-height:520px)]:h-7 rounded-xl flex items-center justify-center shrink-0 border transition ${
+                playTier === 'competitive'
+                  ? 'bg-amber-400/15 border-amber-300/40 text-amber-300'
+                  : positioningAssist
+                    ? 'bg-limefront/18 border-limefront/50 text-limefront'
+                    : 'bg-white/8 border-white/15 text-slate-400'
+              }`}
+            >
+              {playTier === 'competitive' ? (
+                <Lock className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5" />
+              ) : (
+                <Radio className="w-4 h-4 [@media(max-height:520px)]:w-3.5 [@media(max-height:520px)]:h-3.5" />
+              )}
+            </span>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="flex items-center gap-1.5">
+                <span className="font-display text-xs [@media(max-height:520px)]:text-[11px] font-extrabold text-white group-hover:text-limefront truncate transition">
+                  Antena de ayuda
+                </span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[8.5px] font-extrabold uppercase tracking-wider shrink-0 ${
+                    playTier === 'competitive'
+                      ? 'bg-amber-400/20 text-amber-200'
+                      : positioningAssist
+                        ? 'bg-limefront/20 text-limefront'
+                        : 'bg-white/10 text-slate-400'
+                  }`}
+                >
+                  {playTier === 'competitive'
+                    ? 'Solo Casual'
+                    : positioningAssist
+                      ? 'Activa'
+                      : 'Apagada'}
+                </span>
+              </div>
+              <p className="text-[10.5px] [@media(max-height:520px)]:hidden text-slate-300 truncate mt-0.5">
+                {playTier === 'competitive'
+                  ? 'Desactivada en Competitivo · Ver detalles'
+                  : 'Guía suave hacia el bote · Toca para ver cómo funciona'}
+              </p>
+            </div>
+          </button>
+
+          <ToggleSwitch
+            checked={playTier !== 'competitive' && positioningAssist}
+            disabled={playTier === 'competitive'}
+            accent={playTier === 'competitive' ? 'amber' : 'lime'}
+            ariaLabel={
+              playTier === 'competitive'
+                ? 'Antena de ayuda bloqueada en Competitivo'
+                : 'Activar o desactivar Antena de ayuda'
+            }
+            onChange={(next) => {
+              soundEngine.unlock();
+              soundEngine.playUiClick();
+              onTogglePositioningAssist(next);
+            }}
           />
         </div>
         <button

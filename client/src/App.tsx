@@ -133,6 +133,11 @@ import {
   type LightingPreset,
 } from './lib/storage';
 import { touchScaleToLegacySize } from './lib/touchLayout';
+import {
+  AntennaInfoModal,
+  hasSeenAntennaIntro,
+  setSeenAntennaIntro,
+} from './components/AntennaInfoModal';
 import { TipsModal } from './components/TipsModal';
 import {
   TUTORIAL_STEPS,
@@ -385,6 +390,23 @@ export default function App() {
   const touchControlsActiveRef = useRef(touchControlsActive);
   touchControlsActiveRef.current = touchControlsActive;
   const [showPlayTierInfo, setShowPlayTierInfo] = useState(false);
+  const [showAntennaInfo, setShowAntennaInfo] = useState(false);
+  const [hideAntennaOnStartup, setHideAntennaOnStartup] = useState<boolean>(() =>
+    hasSeenAntennaIntro(),
+  );
+  const didAutoOpenAntennaRef = useRef(false);
+  useEffect(() => {
+    if (!isSceneReady || screen !== 'menu' || didAutoOpenAntennaRef.current) return;
+    didAutoOpenAntennaRef.current = true;
+    if (!hasSeenAntennaIntro()) {
+      setHideAntennaOnStartup(true);
+      setShowAntennaInfo(true);
+    }
+  }, [isSceneReady, screen]);
+  const handleCloseAntennaInfo = useCallback(() => {
+    setSeenAntennaIntro(hideAntennaOnStartup);
+    setShowAntennaInfo(false);
+  }, [hideAntennaOnStartup]);
   const handleChangePlayTier = useCallback((tier: PlayTier) => {
     setSettings((s) => {
       if (tier === 'competitive' && s.playTier !== 'competitive' && !s.hideCompetitiveInfo) {
@@ -843,7 +865,8 @@ export default function App() {
     showAuthModal ||
     showProfileModal ||
     showSoloModal ||
-    showPlayTierInfo;
+    showPlayTierInfo ||
+    showAntennaInfo;
   const isBrowserGuardActive =
     isMatchScreen && !isAnyUiModalOpen && !chatOpen && !isMatchOver;
   const isMatchInProgress = isMatchScreen && !isMatchOver;
@@ -1215,6 +1238,10 @@ export default function App() {
           setShowTipsModal(false);
           return;
         }
+        if (cur === 'playing_practice' && practiceMenuFocused) {
+          setPracticeMenuFocused(false);
+          return;
+        }
         if (showAuthModal) {
           setShowAuthModal(false);
           return;
@@ -1276,6 +1303,8 @@ export default function App() {
     showRulesModal,
     showTipsModal,
     showPlayTierInfo,
+    showAntennaInfo,
+    handleCloseAntennaInfo,
     showAuthModal,
     showProfileModal,
     showSoloModal,
@@ -3968,6 +3997,11 @@ export default function App() {
           playTier={settings.playTier}
           onChangePlayTier={handleChangePlayTier}
           onOpenTierInfo={() => setShowPlayTierInfo(true)}
+          positioningAssist={settings.positioningAssist}
+          onTogglePositioningAssist={(positioningAssist) =>
+            setSettings((s) => ({ ...s, positioningAssist }))
+          }
+          onOpenAntennaInfo={() => setShowAntennaInfo(true)}
           serverOnline={serverOnline}
           pingMs={pingMs}
           lightingPreset={settings.lightingPreset}
@@ -4837,6 +4871,22 @@ export default function App() {
             setSettings((s) => ({ ...s, muted: !s.muted }));
           }}
           onClose={() => setShowSoundtrackModal(false)}
+        />
+      )}
+
+      {showAntennaInfo && (
+        <AntennaInfoModal
+          enabled={settings.positioningAssist}
+          playTier={activePlayTier}
+          hideOnStartup={hideAntennaOnStartup}
+          onToggleEnabled={(positioningAssist) =>
+            setSettings((s) => ({ ...s, positioningAssist }))
+          }
+          onToggleHideOnStartup={(hide) => {
+            setHideAntennaOnStartup(hide);
+            setSeenAntennaIntro(hide);
+          }}
+          onClose={handleCloseAntennaInfo}
         />
       )}
 

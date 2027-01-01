@@ -36,6 +36,14 @@ export const TIP_CATEGORY_META: Record<
 
 export const GAME_TIPS: readonly GameTip[] = [
   {
+    id: 'antena-ayuda',
+    category: 'basico',
+    title: 'Antena de ayuda 3D',
+    summary: 'La antena en tu espalda brilla en amarillo cuando te guía suavemente hacia la zona del bote.',
+    whenToUse: 'Actívala en Casual para aprender distancias; en Competitivo se apaga para control 100% manual.',
+    glyphs: ['move'],
+  },
+  {
     id: 'efecto-cortada',
     category: 'avanzado',
     title: 'Tirar con Efecto +',
