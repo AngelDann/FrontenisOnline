@@ -192,6 +192,14 @@ function makeNameBadge(text: string, ringColor: string, racketId: RacketId): THR
  * Anticipation, Hang Time, Landing Recovery, Motion Warping, Surface Normal, Hand IK,
  * Inertialization, Kinetic Chain y Active Ragdoll.
  */
+export interface PositioningAssistVisual {
+  enabled: boolean;
+  active: boolean;
+  strength: number;
+  dirX: number;
+  dirZ: number;
+}
+
 export class PlayerMesh {
   public readonly root = new THREE.Group();
   private readonly modelPivot = new THREE.Group();
@@ -199,6 +207,15 @@ export class PlayerMesh {
   private readonly ring: THREE.Mesh;
   private readonly ringMat: THREE.MeshBasicMaterial;
   private readonly ringBaseHex: string;
+  private readonly assistPivot: THREE.Group | null = null;
+  private readonly assistArc: THREE.Mesh | null = null;
+  private readonly assistArcMat: THREE.MeshBasicMaterial | null = null;
+  private readonly antennaGroup: THREE.Group | null = null;
+  private readonly antennaFlexPivot: THREE.Group | null = null;
+  private readonly antennaTip: THREE.Mesh | null = null;
+  private readonly antennaTipMat: THREE.MeshBasicMaterial | null = null;
+  private readonly antennaHalo: THREE.Mesh | null = null;
+  private readonly antennaHaloMat: THREE.MeshBasicMaterial | null = null;
   private readonly contactAo: THREE.Mesh;
   private readonly contactAoMat: THREE.MeshBasicMaterial;
   private readonly jumpAura: THREE.Mesh;
@@ -265,6 +282,27 @@ export class PlayerMesh {
     this.ring.rotation.x = -Math.PI / 2;
     this.ring.position.y = 0.025;
     this.root.add(this.ring);
+
+    // Arco direccional sutil en piso (solo jugador local): brilla en amarillo cuando actúa la asistencia de movimiento
+    if (isLocal) {
+      this.assistPivot = new THREE.Group();
+      this.assistArcMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      this.assistArc = new THREE.Mesh(
+        new THREE.RingGeometry(0.57, 0.71, 18, 1, Math.PI / 2 - 0.58, 1.16),
+        this.assistArcMat,
+      );
+      this.assistArc.rotation.x = -Math.PI / 2;
+      this.assistArc.position.y = 0.028;
+      this.assistPivot.add(this.assistArc);
+      this.assistPivot.visible = false;
+      this.root.add(this.assistPivot);
+    }
 
     // Sombra de contacto AO bajo los pies
     this.contactAoMat = new THREE.MeshBasicMaterial({
@@ -334,6 +372,68 @@ export class PlayerMesh {
     this.modelPivot.add(this.rig.root);
     this.root.add(this.modelPivot);
 
+    // Antena de ayuda estilo Mario Kart montada en la espalda del jugador local
+    if (isLocal) {
+      this.antennaGroup = new THREE.Group();
+      // En el marco local del rig (rotado 180°), -Z es la espalda que mira hacia la cámara 3P
+      this.antennaGroup.position.set(0, 0.24, -0.19);
+      this.antennaGroup.visible = false;
+
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: '#1e293b',
+        roughness: 0.45,
+        metalness: 0.65,
+      });
+      const baseMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.044, 0.055, 10),
+        baseMat,
+      );
+      baseMesh.rotation.x = Math.PI / 2;
+      this.antennaGroup.add(baseMesh);
+
+      this.antennaFlexPivot = new THREE.Group();
+      this.antennaFlexPivot.rotation.x = -0.16; // Ligera inclinación trasera natural
+
+      const mastMat = new THREE.MeshStandardMaterial({
+        color: '#475569',
+        roughness: 0.35,
+        metalness: 0.85,
+      });
+      const mastHeight = 0.78;
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.008, 0.015, mastHeight, 8),
+        mastMat,
+      );
+      mast.position.y = mastHeight * 0.5;
+      this.antennaFlexPivot.add(mast);
+
+      this.antennaTipMat = new THREE.MeshBasicMaterial({
+        color: '#e2e8f0',
+      });
+      this.antennaTip = new THREE.Mesh(
+        new THREE.SphereGeometry(0.054, 14, 14),
+        this.antennaTipMat,
+      );
+      this.antennaTip.position.y = mastHeight + 0.01;
+      this.antennaFlexPivot.add(this.antennaTip);
+
+      this.antennaHaloMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+      });
+      this.antennaHalo = new THREE.Mesh(
+        new THREE.SphereGeometry(0.098, 12, 12),
+        this.antennaHaloMat,
+      );
+      this.antennaHalo.position.y = mastHeight + 0.01;
+      this.antennaFlexPivot.add(this.antennaHalo);
+
+      this.antennaGroup.add(this.antennaFlexPivot);
+      this.rig.upperBody.add(this.antennaGroup);
+    }
+
     if (!isLocal) {
       this.badge = makeNameBadge(player.nickname, ringHex, resolvedRacket);
       this.badge.position.set(0, 2.12, 0);
@@ -346,6 +446,8 @@ export class PlayerMesh {
   public setFirstPersonHidden(hidden: boolean): void {
     this.modelPivot.visible = !hidden;
     this.ring.visible = !hidden;
+    if (this.assistPivot && hidden) this.assistPivot.visible = false;
+    if (this.antennaGroup && hidden) this.antennaGroup.visible = false;
     this.contactAo.visible = !hidden;
     if (this.badge) this.badge.visible = !hidden;
   }
@@ -442,6 +544,7 @@ export class PlayerMesh {
     dt: number,
     expectedReadySide: SwingSide | 'either' = 'either',
     ballPos?: { x: number; y: number; z: number },
+    assistHint?: PositioningAssistVisual | null,
   ): void {
     const safeDt = clamp(dt, 1 / 240, 0.08);
     const prevX = this.root.position.x;
@@ -926,6 +1029,73 @@ export class PlayerMesh {
             : 1.0;
     this.ring.scale.set(pulse, pulse, 1);
 
+    // Arco sutil de asistencia de movimiento (solo visible cuando el sistema guía al jugador local)
+    if (this.assistPivot && this.assistArcMat) {
+      const showAssist =
+        Boolean(assistHint && assistHint.active && assistHint.strength > 0.1) &&
+        this.ring.visible &&
+        !player.isDiving &&
+        !player.isJumping;
+      this.assistPivot.visible = showAssist;
+      if (showAssist && assistHint) {
+        const len = Math.hypot(assistHint.dirX, assistHint.dirZ);
+        if (len > 0.01) {
+          this.assistPivot.rotation.y = Math.atan2(-assistHint.dirX / len, -assistHint.dirZ / len);
+        }
+        const arcPulse = 0.94 + Math.sin(performance.now() * 0.01) * 0.06;
+        this.assistPivot.scale.set(arcPulse, 1, arcPulse);
+        this.assistArcMat.opacity = clamp(0.16 + assistHint.strength * 0.62, 0, 0.78);
+      } else {
+        this.assistArcMat.opacity = 0;
+      }
+    }
+
+    // Antena 3D en espalda del jugador local: siempre visible si la ayuda está activa (brilla amarillo y se flexiona al corregir)
+    if (
+      this.antennaGroup &&
+      this.antennaFlexPivot &&
+      this.antennaTip &&
+      this.antennaTipMat &&
+      this.antennaHalo &&
+      this.antennaHaloMat
+    ) {
+      const showAntenna = Boolean(assistHint?.enabled) && this.modelPivot.visible;
+      this.antennaGroup.visible = showAntenna;
+      if (showAntenna && assistHint) {
+        const isPulling = assistHint.active && assistHint.strength > 0.08;
+        const t = performance.now() * 0.012;
+        if (isPulling) {
+          // Brillo amarillo intenso y pulso tipo antena de Mario Kart
+          this.antennaTipMat.color.set('#facc15');
+          this.antennaHaloMat.color.set('#fde047');
+          const pulse = 0.5 + 0.5 * Math.sin(t);
+          this.antennaHaloMat.opacity = clamp(0.28 + assistHint.strength * 0.42 + pulse * 0.14, 0.25, 0.85);
+          const tipScale = 1.08 + assistHint.strength * 0.28 + pulse * 0.08;
+          this.antennaTip.scale.setScalar(tipScale);
+          this.antennaHalo.scale.setScalar(1.0 + assistHint.strength * 0.48 + pulse * 0.12);
+
+          // Flexión sutil hacia la dirección del empuje (en marco local de upperBody rotado 180°)
+          const len = Math.hypot(assistHint.dirX, assistHint.dirZ) || 1;
+          const ndx = assistHint.dirX / len;
+          const ndz = assistHint.dirZ / len;
+          const targetPitch = -0.16 - ndz * 0.26 * assistHint.strength;
+          const targetRoll = ndx * 0.34 * assistHint.strength;
+          this.antennaFlexPivot.rotation.x += (targetPitch - this.antennaFlexPivot.rotation.x) * Math.min(1, safeDt * 14);
+          this.antennaFlexPivot.rotation.z += (targetRoll - this.antennaFlexPivot.rotation.z) * Math.min(1, safeDt * 14);
+        } else {
+          // Estado en espera: antena visible con punta suave para indicar que está encendida
+          this.antennaTipMat.color.set('#d9ff3f');
+          this.antennaHaloMat.color.set('#d9ff3f');
+          this.antennaHaloMat.opacity = 0.14 + Math.sin(t * 0.35) * 0.05;
+          this.antennaTip.scale.setScalar(0.95);
+          this.antennaHalo.scale.setScalar(0.88);
+          const sway = Math.sin(t * 0.5) * 0.03;
+          this.antennaFlexPivot.rotation.x += (-0.16 - this.antennaFlexPivot.rotation.x) * Math.min(1, safeDt * 10);
+          this.antennaFlexPivot.rotation.z += (sway - this.antennaFlexPivot.rotation.z) * Math.min(1, safeDt * 10);
+        }
+      }
+    }
+
     // Aura aérea
     if (player.isJumping || isSmash) {
       this.jumpAura.visible = true;
@@ -1011,6 +1181,8 @@ export class PlayerMesh {
       this.ringMat.color.set(ringHex);
     }
     this.ringMat.opacity = anim === 'defeat' ? 0.45 : 0.88;
+    if (this.assistPivot) this.assistPivot.visible = false;
+    if (this.antennaGroup) this.antennaGroup.visible = false;
     const pulse = anim === 'victory' ? 1.12 + Math.sin(phase * Math.PI * 4) * 0.08 : 1.0;
     this.ring.scale.set(pulse, pulse, 1);
   }

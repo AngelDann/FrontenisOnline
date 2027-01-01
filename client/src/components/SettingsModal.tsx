@@ -21,6 +21,7 @@ import {
   Music,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Shield,
   Smartphone,
@@ -61,7 +62,13 @@ import { useTouchViewport } from './TouchControls';
 interface SettingsModalProps {
   settings: GameSettings;
   gamepadInfo: GamepadInfo;
+  /** Esquema efectivo activo (ej. 'gamepad' cuando el mando tiene prioridad automática). */
+  effectiveControlScheme?: GameSettings['controlScheme'];
+  /** Notifica cuando el usuario selecciona manualmente Mouse/Teclado/Mando. */
+  onManualSchemeSelect?: (scheme: GameSettings['controlScheme']) => void;
   matchActive?: boolean;
+  /** true si la partida actual o el modo seleccionado es Competitivo (bloquea la asistencia de movimiento). */
+  positioningAssistLocked?: boolean;
   onChange: (next: GameSettings) => void;
   onChangePlayTier?: (tier: GameSettings['playTier']) => void;
   onOpenTierInfo?: () => void;
@@ -120,7 +127,10 @@ const GAMEPAD_REMAP_ITEMS: RemapItem[] = [
 export function SettingsModal({
   settings,
   gamepadInfo,
+  effectiveControlScheme,
+  onManualSchemeSelect,
   matchActive = false,
+  positioningAssistLocked = false,
   onChange,
   onChangePlayTier,
   onOpenTierInfo,
@@ -132,6 +142,7 @@ export function SettingsModal({
   const [listeningAction, setListeningAction] = useState<ControlAction | null>(null);
   const { formFactor } = useTouchViewport();
 
+  const activeScheme = effectiveControlScheme ?? settings.controlScheme;
   const hiddenTouchCount = TOUCH_CONTROL_IDS.filter(
     (id) => getTouchItemsForForm(settings.touchLayout, formFactor)[id]?.hidden,
   ).length;
@@ -144,7 +155,7 @@ export function SettingsModal({
 
   const applyNewBinding = useCallback(
     (action: ControlAction, nextBinding: InputBinding) => {
-      const scheme = settings.controlScheme;
+      const scheme = activeScheme;
       const currentSchemeBinds = {
         ...DEFAULT_CONTROL_BINDINGS[scheme],
         ...settings.controlBindings[scheme],
@@ -173,12 +184,12 @@ export function SettingsModal({
       });
       setListeningAction(null);
     },
-    [onChange, settings],
+    [onChange, settings, activeScheme],
   );
 
   const handleClearBinding = useCallback(
     (action: ControlAction) => {
-      const scheme = settings.controlScheme;
+      const scheme = activeScheme;
       const currentSchemeBinds = {
         ...DEFAULT_CONTROL_BINDINGS[scheme],
         ...settings.controlBindings[scheme],
@@ -196,11 +207,11 @@ export function SettingsModal({
       });
       setListeningAction(null);
     },
-    [onChange, settings],
+    [onChange, settings, activeScheme],
   );
 
   const handleResetBindings = () => {
-    const scheme = settings.controlScheme;
+    const scheme = activeScheme;
     setListeningAction(null);
     update({
       controlBindings: {
@@ -212,7 +223,7 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!listeningAction) return;
-    const scheme = settings.controlScheme;
+    const scheme = activeScheme;
 
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
@@ -285,7 +296,7 @@ export function SettingsModal({
       window.removeEventListener('contextmenu', onContextMenu, true);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [listeningAction, settings.controlScheme, applyNewBinding]);
+  }, [listeningAction, activeScheme, applyNewBinding]);
 
   const handleTestSfx = () => {
     soundEngine.unlock();
@@ -326,6 +337,7 @@ export function SettingsModal({
 
   return (
     <div
+      data-gamepad-nav-paused={listeningAction ? 'true' : undefined}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-3 sm:p-4 safe-area-inset"
       onClick={onClose}
     >
@@ -349,7 +361,11 @@ export function SettingsModal({
         </div>
 
         {/* Pestañas icónicas */}
-        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-950/75 border border-white/10 mb-4">
+        <div
+          role="tablist"
+          aria-label="Secciones de ajustes"
+          className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-950/75 border border-white/10 mb-4"
+        >
           {(
             [
               { id: 'controls', label: 'Controles', icon: Gamepad2 },
@@ -360,6 +376,8 @@ export function SettingsModal({
             <button
               key={id}
               type="button"
+              role="tab"
+              aria-selected={tab === id}
               onClick={() => {
                 soundEngine.playUiClick();
                 setTab(id);
@@ -415,6 +433,38 @@ export function SettingsModal({
                     ariaLabel="Mostrar aviso al activar modo Competitivo"
                   />
                 </div>
+              </div>
+
+              {/* Antena de ayuda (asistencia de posicionamiento estilo Mario Kart) */}
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-900/70 border border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  {positioningAssistLocked ? (
+                    <Lock className="w-4 h-4 shrink-0 text-amber-300" />
+                  ) : (
+                    <Radio className="w-4 h-4 shrink-0 text-amber-300" />
+                  )}
+                  <div className="flex flex-col leading-tight min-w-0">
+                    <span className="text-xs font-bold text-white truncate">
+                      Antena de ayuda
+                    </span>
+                    <span className="text-[10px] text-slate-400 truncate">
+                      {positioningAssistLocked
+                        ? 'Bloqueado en Competitivo'
+                        : 'Posición automática suave'}
+                    </span>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={positioningAssistLocked ? false : settings.positioningAssist}
+                  disabled={positioningAssistLocked}
+                  accent={positioningAssistLocked ? 'amber' : 'lime'}
+                  ariaLabel={
+                    positioningAssistLocked
+                      ? 'Antena de ayuda bloqueada en Competitivo'
+                      : 'Antena de ayuda'
+                  }
+                  onChange={(v) => update({ positioningAssist: v })}
+                />
               </div>
 
               {/* Controles táctiles para móvil y tablet */}
@@ -630,10 +680,11 @@ export function SettingsModal({
                     type="button"
                     onClick={() => {
                       setListeningAction(null);
+                      onManualSchemeSelect?.(id);
                       update({ controlScheme: id });
                     }}
                     className={`relative py-3 px-2 rounded-xl border flex flex-col items-center gap-1.5 transition ${
-                      settings.controlScheme === id
+                      activeScheme === id
                         ? 'border-limefront bg-limefront/15 text-white'
                         : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/25'
                     }`}
@@ -657,9 +708,9 @@ export function SettingsModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     {listeningAction
-                      ? settings.controlScheme === 'gamepad'
+                      ? activeScheme === 'gamepad'
                         ? 'Pulsa botón del mando (ESC cancela)'
-                        : settings.controlScheme === 'mouse-keyboard'
+                        : activeScheme === 'mouse-keyboard'
                           ? 'Pulsa tecla o clic (ESC cancela)'
                           : 'Pulsa una tecla (ESC cancela)'
                       : 'Toca un control para cambiarlo'}
@@ -700,14 +751,14 @@ export function SettingsModal({
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(settings.controlScheme === 'gamepad'
+                  {(activeScheme === 'gamepad'
                     ? GAMEPAD_REMAP_ITEMS
                     : KEYBOARD_REMAP_ITEMS
                   ).map(({ action, label, icon: Icon, tone }) => {
                     const isListening = listeningAction === action;
                     const binding = getBinding(
                       settings.controlBindings,
-                      settings.controlScheme,
+                      activeScheme,
                       action,
                     );
                     return (
@@ -753,7 +804,7 @@ export function SettingsModal({
               </div>
 
               {/* Ajustes específicos por dispositivo */}
-              {settings.controlScheme === 'mouse-keyboard' && (
+              {activeScheme === 'mouse-keyboard' && (
                 <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3">
                   <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
                     <span className="font-semibold">Sensibilidad</span>
@@ -775,7 +826,7 @@ export function SettingsModal({
                 </div>
               )}
 
-              {settings.controlScheme === 'gamepad' && (
+              {activeScheme === 'gamepad' && (
                 <div className="rounded-xl bg-slate-900/60 border border-white/10 p-3">
                   <div className="flex items-center justify-between text-xs text-slate-300 mb-1.5">
                     <span className="font-semibold">Zona muerta</span>
@@ -797,7 +848,7 @@ export function SettingsModal({
                 </div>
               )}
 
-              {(settings.controlScheme === 'gamepad' || gamepadInfo.connected) && (
+              {(activeScheme === 'gamepad' || gamepadInfo.connected) && (
                 <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-slate-900/60 border border-white/10">
                   <span className="flex items-center gap-2 text-xs font-semibold text-white">
                     <Vibrate className="w-4 h-4 text-emerald-300" />

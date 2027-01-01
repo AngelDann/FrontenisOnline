@@ -1,6 +1,6 @@
 import cors from 'cors';
 import express from 'express';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -179,23 +179,29 @@ setInterval(() => {
 
 const clientDist = path.resolve(__dirname, '../../client/dist');
 
-function loadClientBuildId(): string | null {
+let cachedBuildId: string | null = process.env.BUILD_ID?.trim() || null;
+let cachedBuildMtimeMs = -1;
+
+function getCurrentBuildId(): string | null {
   try {
     const versionPath = path.join(clientDist, 'version.json');
     if (existsSync(versionPath)) {
-      const parsed = JSON.parse(readFileSync(versionPath, 'utf-8')) as { buildId?: unknown };
-      if (typeof parsed.buildId === 'string' && parsed.buildId.trim()) {
-        return parsed.buildId.trim();
+      const mtimeMs = statSync(versionPath).mtimeMs;
+      if (mtimeMs !== cachedBuildMtimeMs) {
+        const parsed = JSON.parse(readFileSync(versionPath, 'utf-8')) as { buildId?: unknown };
+        cachedBuildId =
+          typeof parsed.buildId === 'string' && parsed.buildId.trim()
+            ? parsed.buildId.trim()
+            : process.env.BUILD_ID?.trim() || null;
+        cachedBuildMtimeMs = mtimeMs;
       }
+      return cachedBuildId;
     }
   } catch {
-    // Ignorar error de lectura si no existe version.json
+    // Ignorar error de lectura si no existe o se está reescribiendo version.json
   }
-  const envBuild = process.env.BUILD_ID?.trim();
-  return envBuild || null;
+  return cachedBuildId ?? (process.env.BUILD_ID?.trim() || null);
 }
-
-const SERVER_BUILD_ID = loadClientBuildId();
 
 function setNoCacheHeaders(res: express.Response): void {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -207,7 +213,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'frontenis-online-server',
-    buildId: SERVER_BUILD_ID,
+    buildId: getCurrentBuildId(),
     database: 'sqlite',
     rooms: roomManager.getRoomCount(),
     users: userStore.getUserCount(),
@@ -217,7 +223,7 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/version', (_req, res) => {
   setNoCacheHeaders(res);
-  res.json({ buildId: SERVER_BUILD_ID });
+  res.json({ buildId: getCurrentBuildId() });
 });
 
 app.get('/api/auth/check-username', (req, res) => {
@@ -412,8 +418,9 @@ if (existsSync(clientDist)) {
 }
 
 io.on('connection', (socket) => {
-  if (SERVER_BUILD_ID) {
-    socket.emit('server:version', { buildId: SERVER_BUILD_ID });
+  const currentBuildId = getCurrentBuildId();
+  if (currentBuildId) {
+    socket.emit('server:version', { buildId: currentBuildId });
   }
   const cookies = parseCookies(socket.handshake.headers.cookie);
   const authPayload = socket.handshake.auth as { token?: unknown } | undefined;

@@ -2,6 +2,7 @@ import {
   CHARACTER_IDS,
   FIXED_DT,
   FrontenisMatchEngine,
+  computePositioningAssist,
   getBallDef,
   getCharacterDef,
   getRacketDef,
@@ -16,6 +17,7 @@ import {
   type AuthUser,
   type BallType,
   type BotDifficulty,
+  type ControlScheme,
   type CourtThemeId,
   type CourtVoteChoice,
   type EngineParticipant,
@@ -43,6 +45,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal, type AuthModalMode } from './components/AuthModal';
 import { ControlsOverlay } from './components/ControlsOverlay';
 import { GameHUD } from './components/GameHUD';
+import { GamepadStatusToast, GamepadUIHintBar } from './components/GamepadUIHint';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LoadingScreen, type SceneLoadStatus } from './components/LoadingScreen';
 import { LoadoutScreen, type LoadoutPreviewState, type LoadoutTab } from './components/LoadoutScreen';
@@ -113,6 +116,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { fetchRemoteBuildId, isNewerBuild, reloadToLatestVersion } from './lib/appVersion';
 import { fetchMyRanking, getCachedMyRanking } from './lib/leaderboard';
 import { getBinding } from './lib/controls';
+import { GamepadUINavigator, type GamepadNavState } from './lib/gamepadNav';
 import { getCourtThemeInfo } from './lib/courtThemes';
 import { getNextLightingPreset } from './lib/lightingPresets';
 import { shouldShowTouchControls, useIsTouchDevice } from './lib/mobile';
@@ -350,8 +354,36 @@ export default function App() {
   runTransitionRef.current = runTransition;
   const flashRevealRef = useRef(flashRevealTransition);
   flashRevealRef.current = flashRevealTransition;
+  const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({ connected: false, name: null });
+  const [gamepadManualOverride, setGamepadManualOverride] = useState(false);
+  const [gamepadToast, setGamepadToast] = useState<{
+    kind: 'connected' | 'disconnected';
+    name: string | null;
+  } | null>(null);
+  const [gamepadNavState, setGamepadNavState] = useState<GamepadNavState>({
+    active: false,
+    hasTabs: false,
+    canRotate3d: false,
+    canSkip: false,
+  });
+  const gamepadConnectedRef = useRef(false);
+  const gamepadToastTimerRef = useRef<number | null>(null);
+  const prevGamepadConnectedRef = useRef<boolean | null>(null);
+
+  const gamepadPriority = gamepadInfo.connected && !gamepadManualOverride;
+  const effectiveControlScheme: ControlScheme = gamepadPriority
+    ? 'gamepad'
+    : settings.controlScheme;
+  const effectiveControlSchemeRef = useRef<ControlScheme>(effectiveControlScheme);
+  effectiveControlSchemeRef.current = effectiveControlScheme;
   const isTouchDevice = useIsTouchDevice();
-  const touchControlsActive = shouldShowTouchControls(settings.touchControlsMode, isTouchDevice);
+  const touchControlsActive = shouldShowTouchControls(
+    settings.touchControlsMode,
+    isTouchDevice,
+    gamepadPriority,
+  );
+  const touchControlsActiveRef = useRef(touchControlsActive);
+  touchControlsActiveRef.current = touchControlsActive;
   const [showPlayTierInfo, setShowPlayTierInfo] = useState(false);
   const handleChangePlayTier = useCallback((tier: PlayTier) => {
     setSettings((s) => {
@@ -404,7 +436,6 @@ export default function App() {
 
   const [serverOnline, setServerOnline] = useState(false);
   const [pingMs, setPingMs] = useState<number | null>(null);
-  const [gamepadInfo, setGamepadInfo] = useState<GamepadInfo>({ connected: false, name: null });
   const [room, setRoom] = useState<RoomState | null>(null);
   const roomRef = useRef<RoomState | null>(null);
   const [reconnectingRoom, setReconnectingRoom] = useState<boolean>(() =>
@@ -728,8 +759,39 @@ export default function App() {
 
   useEffect(() => {
     return gamepadManager.subscribe((info) => {
+      const prev = prevGamepadConnectedRef.current;
+      prevGamepadConnectedRef.current = info.connected;
+      gamepadConnectedRef.current = info.connected;
       setGamepadInfo(info);
+
+      if (prev !== null && prev !== info.connected) {
+        // Al conectar o desconectar mando, restablecer prioridad automática
+        setGamepadManualOverride(false);
+        if (info.connected) {
+          gamepadManager.rumbleUi('confirm');
+        }
+        setGamepadToast({
+          kind: info.connected ? 'connected' : 'disconnected',
+          name: info.name,
+        });
+        if (gamepadToastTimerRef.current !== null) {
+          window.clearTimeout(gamepadToastTimerRef.current);
+        }
+        gamepadToastTimerRef.current = window.setTimeout(() => {
+          setGamepadToast(null);
+        }, info.connected ? 2600 : 2100);
+      } else if (prev === null && info.connected) {
+        setGamepadManualOverride(false);
+      }
     });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (gamepadToastTimerRef.current !== null) {
+        window.clearTimeout(gamepadToastTimerRef.current);
+      }
+    };
   }, []);
 
   const isMatchOverlayOpen =
@@ -766,6 +828,27 @@ export default function App() {
   const isBrowserGuardActive =
     isMatchScreen && !isAnyUiModalOpen && !chatOpen && !isMatchOver;
   const isMatchInProgress = isMatchScreen && !isMatchOver;
+  const isUiNavActive =
+    isSceneReady &&
+    (!isMatchScreen ||
+      isAnyUiModalOpen ||
+      chatOpen ||
+      isReplayActive ||
+      isIntroActive ||
+      isMatchOver);
+  const uiNavActiveRef = useRef(isUiNavActive);
+  uiNavActiveRef.current = isUiNavActive;
+
+  useEffect(() => {
+    const nav = new GamepadUINavigator({
+      isEnabled: () => uiNavActiveRef.current,
+      isConnected: () => gamepadConnectedRef.current,
+      deadzone: () => settingsRef.current.gamepadDeadzone,
+      onStateChange: (next) => setGamepadNavState(next),
+    });
+    nav.start();
+    return () => nav.stop();
+  }, []);
 
   const browserGuardRef = useRef<BrowserGameplayGuard | null>(null);
   const browserGuardActiveRef = useRef(isBrowserGuardActive);
@@ -775,7 +858,7 @@ export default function App() {
   const boundKeyCodesRef = useRef<Set<string>>(new Set());
   {
     const nextBound = new Set<string>();
-    const activeSchemeBinds = settings.controlBindings[settings.controlScheme];
+    const activeSchemeBinds = settings.controlBindings[effectiveControlScheme];
     if (activeSchemeBinds) {
       for (const bind of Object.values(activeSchemeBinds)) {
         if (bind?.kind === 'key') {
@@ -863,7 +946,7 @@ export default function App() {
     soundEngine.setMusicShuffle(settings.musicShuffle);
     soundEngine.setMusicAdaptive(settings.musicAdaptive);
     soundEngine.setSfxVolume(settings.sfxVolume);
-    inputRef.current?.setScheme(settings.controlScheme);
+    inputRef.current?.setScheme(effectiveControlScheme);
     inputRef.current?.setBindings(settings.controlBindings);
     inputRef.current?.setSensitivity(settings.mouseSensitivity);
     inputRef.current?.setDeadzone(settings.gamepadDeadzone);
@@ -883,7 +966,15 @@ export default function App() {
     soundEngine.setWeatherAmbience(activeLightingPreset);
     sceneRef.current?.setAssistsEnabled(assistsEnabled);
     saveSettings(settings);
-  }, [settings, assistsEnabled, touchControlsActive, activeCourtTheme, activeLightingPreset, screen]);
+  }, [
+    settings,
+    effectiveControlScheme,
+    assistsEnabled,
+    touchControlsActive,
+    activeCourtTheme,
+    activeLightingPreset,
+    screen,
+  ]);
 
   const cycleLightingPreset = useCallback(() => {
     setSettings((s) => ({ ...s, lightingPreset: getNextLightingPreset(s.lightingPreset) }));
@@ -902,7 +993,7 @@ export default function App() {
 
       const scoreboardBind = getBinding(
         settings.controlBindings,
-        settings.controlScheme,
+        effectiveControlScheme,
         'scoreboard',
       );
       if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
@@ -963,7 +1054,7 @@ export default function App() {
 
       const toggleCamBind = getBinding(
         settings.controlBindings,
-        settings.controlScheme,
+        effectiveControlScheme,
         'toggleCam',
       );
       if (
@@ -1059,7 +1150,7 @@ export default function App() {
         }
       }
 
-      const helpBind = getBinding(settings.controlBindings, settings.controlScheme, 'help');
+      const helpBind = getBinding(settings.controlBindings, effectiveControlScheme, 'help');
       if (helpBind?.kind === 'key' && e.code === helpBind.code && inMatch) {
         soundEngine.playUiClick();
         setShowControlsOverlay((open) => !open);
@@ -1095,6 +1186,10 @@ export default function App() {
         }
         if (showRulesModal) {
           setShowRulesModal(false);
+          return;
+        }
+        if (showPlayTierInfo) {
+          setShowPlayTierInfo(false);
           return;
         }
         if (showTipsModal) {
@@ -1135,7 +1230,7 @@ export default function App() {
     const onKeyUp = (e: KeyboardEvent) => {
       const scoreboardBind = getBinding(
         settings.controlBindings,
-        settings.controlScheme,
+        effectiveControlScheme,
         'scoreboard',
       );
       if (scoreboardBind?.kind === 'key' && e.code === scoreboardBind.code) {
@@ -1160,6 +1255,8 @@ export default function App() {
     showControlsOverlay,
     showSettingsModal,
     showRulesModal,
+    showTipsModal,
+    showPlayTierInfo,
     showAuthModal,
     showProfileModal,
     showSoloModal,
@@ -1167,7 +1264,7 @@ export default function App() {
     handleSkipReplay,
     handleSkipIntro,
     settings.controlBindings,
-    settings.controlScheme,
+    effectiveControlScheme,
   ]);
 
   // Soporte de botones de UI en mando (tabla mantenida + cerrar mapa de controles)
@@ -1574,14 +1671,14 @@ export default function App() {
     setSceneLoadState({ status: 'loading', progress: 6, stage: 'Preparando pista' });
 
     const inputCtrl = new InputController(
-      settingsRef.current.controlScheme,
+      effectiveControlSchemeRef.current,
       settingsRef.current.mouseSensitivity,
       settingsRef.current.gamepadDeadzone,
       settingsRef.current.controlBindings,
     );
     inputCtrl.setCameraMode(settingsRef.current.cameraMode);
     inputCtrl.setFreeLookEnabled(settingsRef.current.freeLookEnabled);
-    inputCtrl.setTouchMode(touchControlsActive);
+    inputCtrl.setTouchMode(touchControlsActiveRef.current);
     inputCtrl.setActionCallbacks({
       onToggleCamera: () => {
         soundEngine.playUiClick();
@@ -1699,7 +1796,39 @@ export default function App() {
         Boolean(localPlayerObj?.isJumping),
       );
 
-      const sampled = inputCtrl.sample(dt);
+      const sampledRaw = inputCtrl.sample(dt);
+      const assistPredBounce =
+        curScreen === 'playing_online'
+          ? onlinePredictorRef.current.getPredictedBounce()
+          : activeState?.predictedBounce ?? null;
+      const isCompetitiveTick = activeState
+        ? resolvePlayTier(activeState.config.playTier) === 'competitive'
+        : false;
+      const assistAllowed = settingsRef.current.positioningAssist && !isCompetitiveTick;
+      const assistResult =
+        activeState && localPlayerObj && !isPausedRef.current
+          ? computePositioningAssist({
+              state: activeState,
+              player: localPlayerObj,
+              input: sampledRaw,
+              predictedBounce: assistPredBounce,
+              enabled: settingsRef.current.positioningAssist,
+              isCompetitive: isCompetitiveTick,
+            })
+          : null;
+      const sampled =
+        assistResult && (assistResult.moveX !== sampledRaw.moveX || assistResult.moveZ !== sampledRaw.moveZ)
+          ? { ...sampledRaw, moveX: assistResult.moveX, moveZ: assistResult.moveZ }
+          : sampledRaw;
+      const assistVisual = assistAllowed
+        ? {
+            enabled: true,
+            active: Boolean(assistResult?.active),
+            strength: assistResult?.strength ?? 0,
+            dirX: assistResult?.dirX ?? 0,
+            dirZ: assistResult?.dirZ ?? -1,
+          }
+        : null;
       const fpLook = inputCtrl.getFirstPersonLook();
       const serveCharge = inputCtrl.getServeChargeState();
       soundEngine.setChargeAudio(serveCharge.charging, serveCharge.power);
@@ -1883,6 +2012,7 @@ export default function App() {
               fpLook,
               sampled.aimWall ?? 'frontis',
               sampled.aimWallZ ?? 0,
+              assistVisual,
             );
           }
           return;
@@ -1961,7 +2091,10 @@ export default function App() {
           const tc = tutCtxRef.current;
           const localPlayer = snap.players.find((p) => p.id === pid);
           const currentStep = TUTORIAL_STEPS[tc.stepIdx];
-          const inputMode = getTutorialInputMode(touchControlsActive, settingsRef.current.controlScheme);
+          const inputMode = getTutorialInputMode(
+            touchControlsActiveRef.current,
+            effectiveControlSchemeRef.current,
+          );
 
           const showCoach = (kind: TutorialCoachPopup['kind'], title: string, message: string, duration = 2.6) => {
             tc.popupId += 1;
@@ -2204,6 +2337,7 @@ export default function App() {
           fpLook,
           sampled.aimWall ?? 'frontis',
           sampled.aimWallZ ?? 0,
+          assistVisual,
         );
 
         uiThrottle += dt;
@@ -2483,6 +2617,7 @@ export default function App() {
               fpLook,
               sampled.aimWall ?? 'frontis',
               sampled.aimWallZ ?? 0,
+              assistVisual,
             );
             uiThrottle += dt;
             if (uiThrottle >= 0.055) {
@@ -3688,7 +3823,7 @@ export default function App() {
             state={matchState}
             localPlayerId={profile.id}
             localTeam={localTeam}
-            controlScheme={settings.controlScheme}
+            controlScheme={effectiveControlScheme}
             controlBindings={settings.controlBindings}
             cameraMode={settings.cameraMode}
             showControlsHint={settings.showControlsHint}
@@ -3774,7 +3909,15 @@ export default function App() {
             matchState.activeTeam === localTeam &&
             matchState.ball.hitFrontis &&
             localPlayer
-              ? getRequiredSwingSide(matchState.ball.x, localPlayer.x)
+              ? getRequiredSwingSide(
+                  matchState.ball.x,
+                  localPlayer.x,
+                  undefined,
+                  localPlayer.facingX,
+                  localPlayer.facingZ,
+                  matchState.ball.z,
+                  localPlayer.z,
+                )
               : 'either';
           return (
             <TouchControls
@@ -3834,7 +3977,7 @@ export default function App() {
           screen === 'playing_online') && (
           <PauseModal
             cameraMode={settings.cameraMode}
-            controlScheme={settings.controlScheme}
+            controlScheme={effectiveControlScheme}
             controlBindings={settings.controlBindings}
             playTier={activePlayTier}
             onOpenTierInfo={() => setShowPlayTierInfo(true)}
@@ -3900,7 +4043,7 @@ export default function App() {
 
       {showControlsOverlay && (
         <ControlsOverlay
-          scheme={settings.controlScheme}
+          scheme={effectiveControlScheme}
           bindings={settings.controlBindings}
           touchControlsActive={touchControlsActive}
           onClose={() => setShowControlsOverlay(false)}
@@ -3981,7 +4124,7 @@ export default function App() {
           subStage={tutSubStage}
           attempts={tutAttempts}
           completed={tutCompleted}
-          controlScheme={settings.controlScheme}
+          controlScheme={effectiveControlScheme}
           controlBindings={settings.controlBindings}
           touchControlsActive={touchControlsActive}
           liveCue={tutLiveCue}
@@ -4051,7 +4194,7 @@ export default function App() {
             isOnline={screen === 'playing_online'}
             pingMs={pingMs}
             mode="overlay"
-            controlScheme={settings.controlScheme}
+            controlScheme={effectiveControlScheme}
             controlBindings={settings.controlBindings}
             onDismiss={
               showScoreboardTouch ? () => setShowScoreboardTouch(false) : undefined
@@ -4150,7 +4293,7 @@ export default function App() {
 
       {showTipsModal && (
         <TipsModal
-          controlScheme={settings.controlScheme}
+          controlScheme={effectiveControlScheme}
           controlBindings={settings.controlBindings}
           touchControlsActive={touchControlsActive}
           onClose={() => setShowTipsModal(false)}
@@ -4161,13 +4304,35 @@ export default function App() {
         <SettingsModal
           settings={settings}
           gamepadInfo={gamepadInfo}
+          effectiveControlScheme={effectiveControlScheme}
+          onManualSchemeSelect={(scheme) => {
+            if (gamepadInfo.connected) {
+              setGamepadManualOverride(scheme !== 'gamepad');
+            }
+          }}
           matchActive={
             screen === 'playing_local' ||
             screen === 'playing_practice' ||
             screen === 'playing_tutorial' ||
             screen === 'playing_online'
           }
-          onChange={setSettings}
+          positioningAssistLocked={isCompetitiveMode}
+          onChange={(next) => {
+            if (
+              gamepadInfo.connected &&
+              next.touchControlsMode === 'on' &&
+              settings.touchControlsMode !== 'on'
+            ) {
+              setGamepadManualOverride(true);
+            } else if (
+              gamepadInfo.connected &&
+              next.touchControlsMode === 'off' &&
+              settings.touchControlsMode !== 'off'
+            ) {
+              setGamepadManualOverride(false);
+            }
+            setSettings(next);
+          }}
           onChangePlayTier={handleChangePlayTier}
           onOpenTierInfo={() => setShowPlayTierInfo(true)}
           onOpenTouchEditor={() => {
@@ -4288,6 +4453,14 @@ export default function App() {
           onClose={() => setShowPlayTierInfo(false)}
         />
       )}
+
+      {/* Estado y guía compacta cuando hay un mando conectado */}
+      <GamepadStatusToast toast={gamepadToast} />
+      <GamepadUIHintBar
+        visible={gamepadNavState.active}
+        hasTabs={gamepadNavState.hasTabs}
+        canRotate3d={gamepadNavState.canRotate3d}
+      />
 
       {/* Transiciones globales de barrido multicapa estilo broadcast deportivo */}
       <ScreenTransitionOverlay active={transitionState.active} stage={transitionState.stage} />

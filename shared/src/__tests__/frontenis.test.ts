@@ -31,6 +31,7 @@ import {
   applyPasa,
   applyPoint,
   computeBotInput,
+  computePositioningAssist,
   computeShotVelocity,
   createInitialBall,
   evaluateShotQuality,
@@ -42,6 +43,7 @@ import {
   getEffectiveModifiers,
   getLoadoutSynergy,
   getRacketModifiers,
+  getRequiredSwingSide,
   NEUTRAL_MODIFIERS,
   resolvePlayTier,
   getPerformanceScore,
@@ -426,6 +428,129 @@ test('Mecánica principal Derecha/Revés: lado incorrecto falla (swing_miss) y l
     engine.step(FIXED_DT);
     assert.ok(engine.state.ball.vz < 0, `En el centro, ${side} debe conectar`);
   }
+});
+
+test('Al voltear la vista hacia atrás (lookYaw), el personaje gira y el lado de golpeo se invierte acorde', () => {
+  const sfx: string[] = [];
+  const engine = new FrontenisMatchEngine(
+    { mode: '1v1', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'p1', nickname: 'Ana', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'solo', isBot: false },
+      { profile: { id: 'p2', nickname: 'Luis', avatarId: 1, kitColor: 'white' }, team: 'B', role: 'solo', isBot: true },
+    ],
+    { onSfx: (e) => sfx.push(e.kind) },
+  );
+  engine.state.phase = 'rally';
+  engine.state.activeTeam = 'A';
+  engine.state.ball.hitFrontis = true;
+
+  const p1 = engine.state.players.find((p) => p.id === 'p1')!;
+  p1.x = 5.0;
+  p1.y = 0;
+  p1.z = 16.0;
+  p1.vx = 0;
+  p1.vz = 0;
+  p1.hitCooldown = 0;
+
+  // Voltear 180° (ver hacia el rebote / +Z): Derecha pasa a -X, Revés pasa a +X
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.1,
+    aimDirZ: 1,
+    lookYaw: Math.PI,
+    effectHeld: false,
+    shotRequest: null,
+  });
+  engine.step(FIXED_DT);
+  assert.ok(Math.abs(p1.facingX) < 0.01, `facingX debe ser ~0 mirando atrás, fue ${p1.facingX}`);
+  assert.ok(p1.facingZ > 0.99, `facingZ debe ser +1 mirando atrás, fue ${p1.facingZ}`);
+
+  // Pelota en -X (a la derecha visual del jugador volteado): Revés debe fallar, Derecha debe conectar
+  engine.state.ball.x = 4.0;
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 16.5;
+  engine.state.ball.vx = 0;
+  engine.state.ball.vy = 0;
+  engine.state.ball.vz = -10;
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.1,
+    aimDirZ: 1,
+    lookYaw: Math.PI,
+    effectHeld: false,
+    shotRequest: 'rasante',
+    swingSide: 'backhand',
+  });
+  engine.step(FIXED_DT);
+  assert.ok(p1.wrongSideTimer > 0, 'Revés debe fallar cuando la bola está a la derecha (-X) mirando atrás');
+  assert.equal(p1.expectedSide, 'forehand');
+  assert.ok(sfx.includes('swing_miss'));
+
+  p1.hitCooldown = 0;
+  engine.state.ball.x = 4.0;
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 16.5;
+  engine.state.ball.vz = -10;
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.1,
+    aimDirZ: 1,
+    lookYaw: Math.PI,
+    effectHeld: false,
+    shotRequest: 'rasante',
+    swingSide: 'forehand',
+  });
+  engine.step(FIXED_DT);
+  assert.equal(p1.wrongSideTimer, 0, 'Derecha debe conectar en -X mirando atrás');
+  assert.ok(engine.state.ball.vz > 0, 'La pelota debe salir en la dirección libre (+Z) apuntada hacia atrás');
+
+  // Pelota en +X (a la izquierda visual del jugador volteado): Revés conecta
+  p1.hitCooldown = 0;
+  engine.state.activeTeam = 'A';
+  engine.state.ball.hitFrontis = true;
+  engine.state.ball.x = 6.0;
+  engine.state.ball.y = 1.2;
+  engine.state.ball.z = 16.5;
+  engine.state.ball.vz = -10;
+  engine.setPlayerInput('p1', {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    aimWall: 'free',
+    aimDirX: 0,
+    aimDirY: 0.1,
+    aimDirZ: 1,
+    lookYaw: Math.PI,
+    effectHeld: false,
+    shotRequest: 'rasante',
+    swingSide: 'backhand',
+  });
+  engine.step(FIXED_DT);
+  assert.equal(p1.wrongSideTimer, 0, 'Revés debe conectar en +X mirando atrás');
+  assert.ok(engine.state.ball.vz > 0);
+
+  // Giro de 90° (mirando a pared izquierda -X): -Z es Derecha, +Z es Revés
+  assert.equal(getRequiredSwingSide(4.5, 5.0, undefined, -1, 0, 15.0, 16.0), 'forehand');
+  assert.equal(getRequiredSwingSide(4.5, 5.0, undefined, -1, 0, 17.0, 16.0), 'backhand');
+
+  // Inclinación leve lateral en postura normal hacia el frontis mantiene eje X puro
+  assert.equal(getRequiredSwingSide(5.0, 5.0, undefined, 0.41, -0.91, 14.0, 16.0), 'either');
 });
 
 test('Cancha ampliada hasta Cuadro 11 (40 m)', () => {
@@ -2363,4 +2488,246 @@ test('Cámara libre (aimWall: free): respeta la dirección exacta sin redirigir 
   assert.ok((netPlayer?.aimDirX ?? 0) > 0.9);
   assert.ok(engine.state.ball.vx > 15, `El saque libre no debe redirigirse al frontis, vx=${engine.state.ball.vx.toFixed(2)}`);
   assert.ok(engine.state.ball.vz > 0, `El saque libre debe conservar componente +Z, vz=${engine.state.ball.vz.toFixed(2)}`);
+});
+
+test('Asistencia de posicionamiento: jugador inmóvil se acerca suavemente y escala por distancia', () => {
+  const engine = createTestEngine({ ruleSet: 'olimpico' });
+  const state = engine.state;
+  const p1 = state.players.find((p) => p.id === 'p1')!;
+  state.phase = 'rally';
+  state.activeTeam = 'A';
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 0;
+  state.ball.x = 6.8;
+  state.ball.y = 2.0;
+  state.ball.z = 12.0;
+  state.ball.vz = 14.0;
+  const idle = {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    effectHeld: false,
+    shotRequest: null as null,
+  };
+
+  // Lejos del bote: empuja con fuerza suave (menor que COM fácil 0.72)
+  p1.x = 2.0;
+  p1.z = 22.0;
+  const farRes = computePositioningAssist({
+    state,
+    player: p1,
+    input: idle,
+    predictedBounce: { x: 6.8, z: 18.0, time: 0.7, valid: true, kind: 'normal' },
+    enabled: true,
+    isCompetitive: false,
+  });
+  const farMag = Math.hypot(farRes.moveX, farRes.moveZ);
+  assert.equal(farRes.active, true);
+  assert.equal(farRes.phase, 'first_bounce');
+  assert.ok(farRes.moveX > 0.3, `Debe mover hacia +X (moveX=${farRes.moveX})`);
+  assert.ok(farMag > 0.45 && farMag <= 0.65, `Velocidad suave esperada <= 0.65, got ${farMag}`);
+
+  // Cerca del bote (pero fuera de deadzone): empuje proporcionalmente menor
+  p1.x = 5.4;
+  p1.z = 19.0;
+  const nearRes = computePositioningAssist({
+    state,
+    player: p1,
+    input: idle,
+    predictedBounce: { x: 6.8, z: 18.0, time: 0.7, valid: true, kind: 'normal' },
+    enabled: true,
+    isCompetitive: false,
+  });
+  const nearMag = Math.hypot(nearRes.moveX, nearRes.moveZ);
+  assert.ok(nearMag < farMag, `Cerca (${nearMag.toFixed(3)}) debe asistir menos que lejos (${farMag.toFixed(3)})`);
+
+  // Ya en la zona (deadzone): asistencia apagada
+  p1.x = 6.8;
+  p1.z = 19.1;
+  const atZoneRes = computePositioningAssist({
+    state,
+    player: p1,
+    input: idle,
+    predictedBounce: { x: 6.8, z: 18.0, time: 0.7, valid: true, kind: 'normal' },
+    enabled: true,
+    isCompetitive: false,
+  });
+  assert.equal(atZoneRes.active, false);
+  assert.equal(atZoneRes.moveX, 0);
+  assert.equal(atZoneRes.moveZ, 0);
+});
+
+test('Asistencia de posicionamiento: se desactiva en Competitivo, off, serve_ready, salto, plancha, carga y turno rival', () => {
+  const engine = createTestEngine({ ruleSet: 'olimpico' });
+  const state = engine.state;
+  const p1 = state.players.find((p) => p.id === 'p1')!;
+  const idle = {
+    moveX: 0,
+    moveZ: 0,
+    aimX: 0,
+    aimY: 0,
+    effectHeld: false,
+    shotRequest: null as null,
+  };
+  const pred = { x: 7.5, z: 18.0, time: 0.65, valid: true, kind: 'normal' as const };
+  p1.x = 2.0;
+  p1.z = 22.0;
+  state.phase = 'rally';
+  state.activeTeam = 'A';
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 0;
+
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: false }).active,
+    false,
+  );
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true, isCompetitive: true }).active,
+    false,
+  );
+  state.activeTeam = 'B';
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true }).active,
+    false,
+  );
+  state.activeTeam = 'A';
+  state.phase = 'serve_ready';
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true }).active,
+    false,
+  );
+  state.phase = 'rally';
+  p1.isJumping = true;
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true }).active,
+    false,
+  );
+  p1.isJumping = false;
+  p1.isDiving = true;
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true }).active,
+    false,
+  );
+  p1.isDiving = false;
+  p1.chargeActive = true;
+  assert.equal(
+    computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true }).active,
+    false,
+  );
+});
+
+test('Asistencia de posicionamiento: no pelea contra input opuesto y conserva magnitud manual', () => {
+  const engine = createTestEngine({ ruleSet: 'olimpico' });
+  const state = engine.state;
+  const p1 = state.players.find((p) => p.id === 'p1')!;
+  state.phase = 'rally';
+  state.activeTeam = 'A';
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 0;
+  state.ball.x = 8.0;
+  state.ball.y = 2.0;
+  state.ball.z = 12.0;
+  state.ball.vz = 14.0;
+  p1.x = 2.0;
+  p1.z = 19.0;
+  const pred = { x: 8.0, z: 18.0, time: 0.7, valid: true, kind: 'normal' as const };
+
+  // Empujar fuerte en contra (-X): debe respetarse intacto
+  const opp = computePositioningAssist({
+    state,
+    player: p1,
+    input: { moveX: -1, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null },
+    predictedBounce: pred,
+    enabled: true,
+  });
+  assert.equal(opp.active, false);
+  assert.equal(opp.moveX, -1);
+  assert.equal(opp.moveZ, 0);
+
+  // Empujar en dirección parecida: guía ángulo sin alterar magnitud
+  const aligned = computePositioningAssist({
+    state,
+    player: p1,
+    input: { moveX: 0.7, moveZ: -0.7, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null },
+    predictedBounce: pred,
+    enabled: true,
+  });
+  assert.equal(aligned.active, true);
+  const inMag = Math.hypot(0.7, -0.7);
+  const outMag = Math.hypot(aligned.moveX, aligned.moveZ);
+  assert.ok(Math.abs(outMag - inMag) < 0.01, `Debe preservar magnitud manual (${inMag.toFixed(3)} vs ${outMag.toFixed(3)})`);
+});
+
+test('Asistencia de posicionamiento: distingue pre-frontis vs rebote trasero (2.º bote)', () => {
+  const engine = createTestEngine({ ruleSet: 'olimpico' });
+  const state = engine.state;
+  const p1 = state.players.find((p) => p.id === 'p1')!;
+  state.phase = 'rally';
+  state.activeTeam = 'A';
+  p1.x = 2.5;
+  p1.z = 22.0;
+  const idle = { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null as null };
+  const pred = { x: 7.2, z: 32.0, time: 0.9, valid: true, kind: 'normal' as const };
+
+  // Pre-frontis: anticipación más suave que tras el frontis
+  state.ball.hitFrontis = false;
+  state.ball.bouncesAfterFrontis = 0;
+  const preRes = computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true });
+
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 0;
+  const postRes = computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true });
+
+  assert.equal(preRes.phase, 'pre_frontis');
+  assert.equal(postRes.phase, 'first_bounce');
+  assert.ok(
+    Math.hypot(preRes.moveX, preRes.moveZ) < Math.hypot(postRes.moveX, postRes.moveZ),
+    'Pre-frontis debe ser más suave que post-frontis',
+  );
+
+  // Tras 1.er bote con bola que ya rebotó de la pared trasera: adelanta ligeramente frente al 2.º bote
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 1;
+  state.ball.touchedBackWall = true;
+  state.ball.vz = -10.5;
+  const reboundRes = computePositioningAssist({ state, player: p1, input: idle, predictedBounce: pred, enabled: true });
+  assert.equal(reboundRes.phase, 'back_wall_rebound');
+  assert.equal(reboundRes.active, true);
+  assert.ok(reboundRes.targetZ < pred.z, `Tras rebote trasero debe colocarse delante del 2.º bote (${reboundRes.targetZ} < ${pred.z})`);
+});
+
+test('Asistencia de posicionamiento en 2v2: respeta zona delantero vs zaguero', () => {
+  const engine = new FrontenisMatchEngine(
+    { mode: '2v2', playTier: 'casual', ruleSet: 'olimpico', format: 'quick7', botDifficulty: 'medio' },
+    [
+      { profile: { id: 'a1', nickname: 'DelA', avatarId: 0, kitColor: 'dark' }, team: 'A', role: 'delantero', isBot: false },
+      { profile: { id: 'a2', nickname: 'ZagA', avatarId: 1, kitColor: 'dark' }, team: 'A', role: 'zaguero', isBot: false },
+      { profile: { id: 'b1', nickname: 'DelB', avatarId: 2, kitColor: 'white' }, team: 'B', role: 'delantero', isBot: true },
+      { profile: { id: 'b2', nickname: 'ZagB', avatarId: 3, kitColor: 'white' }, team: 'B', role: 'zaguero', isBot: true },
+    ],
+  );
+  const state = engine.state;
+  const delA = state.players.find((p) => p.id === 'a1')!;
+  const zagA = state.players.find((p) => p.id === 'a2')!;
+  delA.x = 2.0;
+  delA.z = 12.0;
+  zagA.x = 5.5;
+  zagA.z = 22.0;
+  state.phase = 'rally';
+  state.activeTeam = 'A';
+  state.ball.hitFrontis = true;
+  state.ball.bouncesAfterFrontis = 0;
+  state.ball.x = 7.5;
+  state.ball.z = 24.0;
+  state.ball.vz = 12.0;
+
+  const deepPred = { x: 7.5, z: 25.0, time: 0.7, valid: true, kind: 'normal' as const };
+  const idle = { moveX: 0, moveZ: 0, aimX: 0, aimY: 0, effectHeld: false, shotRequest: null as null };
+
+  const delRes = computePositioningAssist({ state, player: delA, input: idle, predictedBounce: deepPred, enabled: true });
+  const zagRes = computePositioningAssist({ state, player: zagA, input: idle, predictedBounce: deepPred, enabled: true });
+
+  assert.equal(delRes.active, false, 'Delantero no debe ser arrastrado al fondo cuando cubre el zaguero');
+  assert.equal(zagRes.active, true, 'Zaguero sí debe ser asistido en pelota profunda');
 });

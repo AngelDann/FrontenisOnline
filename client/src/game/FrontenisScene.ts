@@ -11,6 +11,7 @@ import {
   SWING_ANIM_DURATION,
   clamp,
   frontisPointToAim,
+  getPreferredSwingSide,
   getRequiredSwingSide,
   type AimWall,
   type CameraMode,
@@ -36,7 +37,7 @@ import { buildFrontenisCourt, type CourtHandle } from './CourtBuilder';
 import { buildCourtEnvironment, type EnvironmentHandle } from './EnvironmentBuilder';
 import { FirstPersonRacket } from './FirstPersonRacket';
 import { ParticleSystem } from './ParticleSystem';
-import { PlayerMesh } from './PlayerMesh';
+import { PlayerMesh, type PositioningAssistVisual } from './PlayerMesh';
 import { PostProcessingPipeline } from './PostProcessing';
 import { disposeProceduralTextures, setMaxTextureAnisotropy } from './ProceduralTextures';
 
@@ -1241,6 +1242,7 @@ export class FrontenisScene {
     cameraLook: { yaw: number; pitch: number; zoom?: number } = { yaw: 0, pitch: 0.06, zoom: 10.5 },
     localAimWall: AimWall = 'frontis',
     localAimWallZ = 0,
+    localAssistHint?: PositioningAssistVisual | null,
   ): void {
     this.showcaseGroup.visible = false;
     this.showcaseCamReady = false;
@@ -1274,9 +1276,17 @@ export class FrontenisScene {
         state.phase === 'rally' &&
         state.activeTeam === p.team &&
         state.ball.hitFrontis
-          ? getRequiredSwingSide(state.ball.x, p.x)
+          ? getRequiredSwingSide(
+              state.ball.x,
+              p.x,
+              undefined,
+              p.facingX,
+              p.facingZ,
+              state.ball.z,
+              p.z,
+            )
           : 'either';
-      mesh.sync(p, dt, playerReadySide, state.ball);
+      mesh.sync(p, dt, playerReadySide, state.ball, isLocal ? localAssistHint : null);
 
       // Polvo sutil en pies al correr, hacer sprint o deslizarse en plancha
       if (this.graphicsQuality !== 'performance') {
@@ -1314,9 +1324,14 @@ export class FrontenisScene {
     const localEffectSide: SwingSide = localPlayer
       ? state.phase === 'serve_ready'
         ? localPlayer.swingSide
-        : state.ball.x < localPlayer.x
-          ? 'backhand'
-          : 'forehand'
+        : getPreferredSwingSide(
+            state.ball.x,
+            localPlayer.x,
+            localPlayer.facingX,
+            localPlayer.facingZ,
+            state.ball.z,
+            localPlayer.z,
+          )
       : 'forehand';
 
     this.ballRenderer.sync(
@@ -1441,7 +1456,15 @@ export class FrontenisScene {
         state.phase === 'rally' &&
         state.activeTeam === localPlayer.team &&
         state.ball.hitFrontis
-          ? getRequiredSwingSide(state.ball.x, localPlayer.x)
+          ? getRequiredSwingSide(
+              state.ball.x,
+              localPlayer.x,
+              undefined,
+              localPlayer.facingX,
+              localPlayer.facingZ,
+              state.ball.z,
+              localPlayer.z,
+            )
           : 'either';
 
       // Counter-Rotation + Additive Lean sutiles en cámara 1P para sentir el giro de hombros en Revés vs Derecha

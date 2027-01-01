@@ -7,4 +7,5 @@ export * from './ranking.js';
 export * from './physics.js';
 export * from './rules.js';
 export * from './ai.js';
+export * from './assist.js';
 export * from './engine.js';

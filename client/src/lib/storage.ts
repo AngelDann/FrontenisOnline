@@ -92,6 +92,8 @@ export interface GameSettings {
   gamepadVibration: boolean;
   gamepadDeadzone: number;
   showControlsHint: boolean;
+  /** Ayuda suave de posicionamiento hacia la caída de la pelota (desactivable; bloqueada en Competitivo). */
+  positioningAssist: boolean;
   /** Modo experto: oculta todas las ayudas visuales (mira, medidores, consejos). */
   noAssists: boolean;
   /** Modo de juego preferido: casual (stats + ayudas opcionales) o competitivo (solo cosmético + sin ayudas). */
@@ -198,6 +200,7 @@ export function defaultSettings(): GameSettings {
     gamepadVibration: true,
     gamepadDeadzone: 0.16,
     showControlsHint: true,
+    positioningAssist: true,
     noAssists: false,
     playTier: 'casual',
     hideCompetitiveInfo: false,
@@ -291,6 +294,10 @@ export function sanitizeGameSettings(
       typeof parsed.showControlsHint === 'boolean'
         ? parsed.showControlsHint
         : base.showControlsHint,
+    positioningAssist:
+      typeof parsed.positioningAssist === 'boolean'
+        ? parsed.positioningAssist
+        : base.positioningAssist,
     noAssists: typeof parsed.noAssists === 'boolean' ? parsed.noAssists : base.noAssists,
     playTier: parsed.playTier ? resolvePlayTier(parsed.playTier) : base.playTier,
     hideCompetitiveInfo:

@@ -39,6 +39,7 @@ export function quantizePlayerInput(input: PlayerInput): PlayerInput {
           aimDirZ: input.aimDirZ !== undefined ? r3(input.aimDirZ) : -1,
         }
       : {}),
+    ...(input.lookYaw !== undefined ? { lookYaw: r3(input.lookYaw) } : {}),
     sprintHeld: input.sprintHeld,
     jumpRequested: input.jumpRequested,
     diveRequested: input.diveRequested,
@@ -73,6 +74,7 @@ export function shouldSendInputNow(
     Boolean(next.effectHeld) !== Boolean(prev.effectHeld) ||
     Boolean(next.chargeActive) !== Boolean(prev.chargeActive) ||
     Boolean(next.serveCharging) !== Boolean(prev.serveCharging) ||
+    (next.lookYaw !== undefined) !== (prev.lookYaw !== undefined) ||
     next.aimWall !== prev.aimWall ||
     next.swingSide !== prev.swingSide
   ) {
@@ -87,6 +89,7 @@ export function shouldSendInputNow(
     Math.abs((next.aimDirX ?? 0) - (prev.aimDirX ?? 0)) > 0.02 ||
     Math.abs((next.aimDirY ?? 0) - (prev.aimDirY ?? 0)) > 0.02 ||
     Math.abs((next.aimDirZ ?? -1) - (prev.aimDirZ ?? -1)) > 0.02 ||
+    Math.abs((next.lookYaw ?? 0) - (prev.lookYaw ?? 0)) > 0.08 ||
     Math.abs((next.chargeLevel ?? 0) - (prev.chargeLevel ?? 0)) > 0.04;
 
   if (aimMoved && elapsedSec >= 0.033) return true;
@@ -197,6 +200,10 @@ export class OnlineStatePredictor {
 
   public getLatestServerState(): MatchState | null {
     return this.latestServerState;
+  }
+
+  public getPredictedBounce(): BouncePrediction | null {
+    return this.latestServerState?.predictedBounce ?? this.clientBouncePred;
   }
 
   /**
@@ -341,6 +348,11 @@ export class OnlineStatePredictor {
 
           dp.x = this.localPredX;
           dp.z = this.localPredZ;
+        }
+
+        if (localInput.lookYaw !== undefined && Number.isFinite(localInput.lookYaw)) {
+          dp.facingX = -Math.sin(localInput.lookYaw);
+          dp.facingZ = -Math.cos(localInput.lookYaw);
         }
 
         if (sp.isJumping && extrapSec > 0) {
